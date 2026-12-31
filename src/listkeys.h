@@ -6,8 +6,8 @@
 // several keys, and which pane has which. It only names the action; what that
 // applies to (a folder, an item, a field) is up to the caller.
 //
-// Call reset() when the keyboard moves to another pane in the middle of a
-// command, or a `d` typed in one would count in the next.
+// Call reset() when the keyboard moves to another pane or window in the middle
+// of a command, or a `d` typed before would count after.
 class ListKeys {
 public:
     enum Pane { Sidebar, Items, Details };

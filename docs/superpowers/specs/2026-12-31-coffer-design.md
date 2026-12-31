@@ -104,6 +104,7 @@ It must work down to 360 wide. Selection, scroll position and an unsaved edit su
 |---|---|
 | `h` `l` | Previous or next pane |
 | `j` `k`, `gg` `G`, `Ctrl+D` `Ctrl+U`, counts | Move |
+| Arrow keys, `Home` `End`, `Page Down` `Page Up` | The same as `h` `j` `k` `l`, `gg` `G`, `Ctrl+D` `Ctrl+U`, counts included |
 | `/`, then `n` `N` | Search, next and previous result |
 | `Enter` | Open |
 | `yy` | Copy what is under the cursor (see Copying) |

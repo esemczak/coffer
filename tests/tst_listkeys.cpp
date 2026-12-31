@@ -35,7 +35,14 @@ ListKeys::Result press(ListKeys &list, ListKeys::Pane pane, const QString &keys,
         } else if (name == "Esc") {
             result = list.press(pane, inTrash, Qt::Key_Escape, {}, "\x1b");
         } else {
-            qFatal("Unknown key in a test");
+            static const QHash<QString, int> moving{
+                {"Left", Qt::Key_Left}, {"Down", Qt::Key_Down}, {"Up", Qt::Key_Up}, {"Right", Qt::Key_Right},
+                {"Home", Qt::Key_Home}, {"End", Qt::Key_End}, {"PageUp", Qt::Key_PageUp},
+                {"PageDown", Qt::Key_PageDown},
+            };
+            if (!moving.contains(name))
+                qFatal("Unknown key in a test");
+            result = list.press(pane, inTrash, moving[name], {}, {});
         }
     }
     return result;
@@ -167,6 +174,52 @@ private slots:
         QCOMPARE(press(list, items, "j").count, 1); // used once
     }
 
+    void movementKeys_data() {
+        QTest::addColumn<QString>("key");
+        QTest::addColumn<int>("action");
+        QTest::addColumn<int>("countIfNone");
+        QTest::newRow("Left") << "<Left>" << int(ListKeys::PaneLeft) << 1;
+        QTest::newRow("Down") << "<Down>" << int(ListKeys::Down) << 1;
+        QTest::newRow("Up") << "<Up>" << int(ListKeys::Up) << 1;
+        QTest::newRow("Right") << "<Right>" << int(ListKeys::PaneRight) << 1;
+        QTest::newRow("Home") << "<Home>" << int(ListKeys::Top) << 1;
+        QTest::newRow("End") << "<End>" << int(ListKeys::Bottom) << 0;
+        QTest::newRow("Page Up") << "<PageUp>" << int(ListKeys::HalfUp) << 1;
+        QTest::newRow("Page Down") << "<PageDown>" << int(ListKeys::HalfDown) << 1;
+    }
+    void movementKeys() {
+        QFETCH(QString, key);
+        QFETCH(int, action);
+        QFETCH(int, countIfNone);
+        for (const auto pane : {sidebar, items, details}) {
+            ListKeys list;
+            auto result = press(list, pane, key);
+            QCOMPARE(int(result.action), action);
+            QCOMPARE(result.count, countIfNone);
+            result = press(list, pane, "12" + key);
+            QCOMPARE(int(result.action), action);
+            QCOMPARE(result.count, 12);
+            for (const QString pending : {"d", "g", "y", "c", "5d"}) {
+                if (pending == "c" && pane != sidebar) // starts nothing there
+                    continue;
+                QCOMPARE(press(list, pane, pending).action, ListKeys::Pending);
+                QCOMPARE(press(list, pane, key).action, ListKeys::None);
+                result = press(list, pane, "j");
+                QCOMPARE(result.action, ListKeys::Down);
+                QCOMPARE(result.count, 1);
+            }
+        }
+    }
+    void movementKeysWithModifiers() {
+        ListKeys list;
+        for (const int key : {Qt::Key_Left, Qt::Key_Down, Qt::Key_Up, Qt::Key_Right, Qt::Key_Home, Qt::Key_End,
+                              Qt::Key_PageUp, Qt::Key_PageDown}) {
+            QVERIFY(list.press(items, false, key, Qt::KeypadModifier, {}).action != ListKeys::None);
+            for (const auto modifier : {Qt::ShiftModifier, Qt::ControlModifier, Qt::AltModifier, Qt::MetaModifier})
+                QCOMPARE(list.press(items, false, key, modifier, {}).action, ListKeys::None);
+        }
+    }
+
     // What doesn't finish a command clears it, and does nothing itself.
     void brokenOff_data() {
         QTest::addColumn<QString>("keys");
@@ -176,12 +229,18 @@ private slots:
     }
     void brokenOff() {
         QFETCH(QString, keys);
-        ListKeys list;
-        QCOMPARE(press(list, sidebar, keys).action, ListKeys::None);
-        const auto next = press(list, sidebar, "j");
-        QCOMPARE(next.action, ListKeys::Down);
-        QCOMPARE(next.count, 1);
-        QCOMPARE(press(list, sidebar, "<Esc>").action, ListKeys::Cancel);
+        for (const auto pane : {sidebar, items, details}) {
+            if (keys == "cj" && pane != sidebar) // c starts nothing there
+                continue;
+            for (const bool inTrash : {false, true}) {
+                ListKeys list;
+                QCOMPARE(press(list, pane, keys, inTrash).action, ListKeys::None);
+                const auto next = press(list, pane, "j", inTrash);
+                QCOMPARE(next.action, ListKeys::Down);
+                QCOMPARE(next.count, 1);
+                QCOMPARE(press(list, pane, "<Esc>", inTrash).action, ListKeys::Cancel);
+            }
+        }
     }
 
     void resetForgetsKeysAndCount() {
@@ -198,16 +257,29 @@ private slots:
         QCOMPARE(press(list, items, "d").action, ListKeys::Pending);
     }
 
-    void modifiersAloneChangeNothing() {
+    // They may be on the way to a character or a Ctrl command.
+    void someModifiersKeepWhatIsPending() {
         ListKeys list;
-        for (const int key : {Qt::Key_Shift, Qt::Key_Control, Qt::Key_Alt, Qt::Key_AltGr, Qt::Key_Super_L,
-                              Qt::Key_CapsLock}) {
+        for (const int key : {Qt::Key_Shift, Qt::Key_Control, Qt::Key_AltGr, Qt::Key_Mode_switch, Qt::Key_CapsLock}) {
             QCOMPARE(list.press(items, false, key, {}, {}).action, ListKeys::None);
             press(list, items, "3d");
             QCOMPARE(list.press(items, false, key, {}, {}).action, ListKeys::Pending);
             const auto result = press(list, items, "d");
             QCOMPARE(result.action, ListKeys::Delete);
             QCOMPARE(result.count, 3);
+        }
+    }
+
+    // A Super shortcut leads to another window; a d from before must not count
+    // on return.
+    void otherModifiersClearIt() {
+        ListKeys list;
+        for (const int key : {Qt::Key_Super_L, Qt::Key_Super_R, Qt::Key_Meta, Qt::Key_Alt, Qt::Key_Menu,
+                              Qt::Key_Hyper_L, Qt::Key_NumLock, Qt::Key_ScrollLock}) {
+            press(list, items, "3d");
+            QCOMPARE(list.press(items, false, key, {}, {}).action, ListKeys::None);
+            QCOMPARE(press(list, items, "d").action, ListKeys::Pending);
+            QCOMPARE(press(list, items, "d").count, 1);
         }
     }
 

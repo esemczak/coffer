@@ -74,9 +74,26 @@ ListKeys::Action find(ListKeys::Pane pane, bool inTrash, QStringView keys) {
     return ListKeys::None;
 }
 
-bool isModifier(int key) {
-    return (key >= Qt::Key_Shift && key <= Qt::Key_ScrollLock) || (key >= Qt::Key_Super_L && key <= Qt::Key_Hyper_R)
-        || key == Qt::Key_AltGr || key == Qt::Key_Mode_switch;
+// Keys on the way to a character or a Ctrl command. Super and Alt aren't: they
+// lead to another window, and a pending d must not wait there for the return.
+bool leadsToCommand(int key) {
+    return key == Qt::Key_Shift || key == Qt::Key_Control || key == Qt::Key_AltGr || key == Qt::Key_Mode_switch
+        || key == Qt::Key_CapsLock;
+}
+
+// The command an arrow key or its neighbours stand for, or nothing.
+QString movement(int key) {
+    switch (key) {
+    case Qt::Key_Left: return "h";
+    case Qt::Key_Down: return "j";
+    case Qt::Key_Up: return "k";
+    case Qt::Key_Right: return "l";
+    case Qt::Key_Home: return "gg";
+    case Qt::Key_End: return "G";
+    case Qt::Key_PageUp: return QString::fromUtf16(ctrlU);
+    case Qt::Key_PageDown: return QString::fromUtf16(ctrlD);
+    default: return {};
+    }
 }
 
 // The key as it is written in the table, or nothing if it can't be there.
@@ -104,7 +121,7 @@ QString written(int key, Qt::KeyboardModifiers modifiers, const QString &text) {
 ListKeys::Result ListKeys::press(Pane pane, bool inTrash, int key, Qt::KeyboardModifiers modifiers,
                                  const QString &text) {
     const bool waiting = !m_keys.isEmpty() || m_count > 0;
-    if (isModifier(key)) // on the way to a G or a Ctrl+D
+    if (leadsToCommand(key))
         return {waiting ? Pending : None, 1};
     modifiers &= ~(Qt::KeypadModifier | Qt::GroupSwitchModifier);
     if (key == Qt::Key_Escape && !modifiers) {
@@ -112,8 +129,10 @@ ListKeys::Result ListKeys::press(Pane pane, bool inTrash, int key, Qt::KeyboardM
         return {waiting ? None : Cancel, 1};
     }
 
-    const QString typed = written(key, modifiers, text);
-    if (typed.isEmpty()) {
+    const QString moving = modifiers ? QString() : movement(key);
+    const QString typed = moving.isEmpty() ? written(key, modifiers, text) : moving;
+    // A movement key is a whole command, never the second key of one.
+    if (typed.isEmpty() || (!moving.isEmpty() && !m_keys.isEmpty())) {
         reset();
         return {None, 1};
     }

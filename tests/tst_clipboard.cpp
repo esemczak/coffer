@@ -82,12 +82,16 @@ private slots:
     }
 
     void copyingAgainRestartsTheDelay() {
-        Clipboard clipboard(400);
+        Clipboard clipboard(750);
         clipboard.copySecret("invented-one");
-        QTest::qWait(250);
+        QTest::qWait(500);
         clipboard.copySecret("invented-two");
-        QTest::qWait(250); // past the first delay, well within the second
+        QTest::qWait(300); // past the first delay, 450 ms before the second ends
         QCOMPARE(system()->text(), QString("invented-two"));
+
+        Clipboard quick(soon);
+        quick.copySecret("invented-one");
+        quick.copySecret("invented-two");
         QTRY_COMPARE(system()->text(), QString());
     }
 
@@ -102,7 +106,7 @@ private slots:
     }
 
     void emptyTextCopiesNothing() {
-        Clipboard clipboard(soon);
+        Clipboard clipboard(150);
         clipboard.copySecret({});
         clipboard.copyPlain("");
         QCOMPARE(system()->text(), QString("before"));
@@ -132,7 +136,7 @@ private slots:
     }
 
     void countsDownOnlyWhileASecretIsOut() {
-        Clipboard clipboard(1050);
+        Clipboard clipboard(1350); // 350 ms of it with 2 seconds left
         const auto *timer = clipboard.findChild<QTimer *>();
         QVERIFY(timer && !timer->isActive());
         QList<int> seen;
