@@ -45,14 +45,8 @@ Overlay {
             color: theme.ink
         }
         MouseArea { // unlike a TapHandler, keeps the click from the panes
-            property bool begun // or the first of two clicks opened the panel
             anchors.fill: parent
-            onVisibleChanged: begun = false
-            onClicked: {
-                begun = true
-                panel.generator.click(line.number)
-            }
-            onDoubleClicked: if (begun) panel.generator.click(line.number)
+            onClicked: if (panel.meant()) panel.generator.click(line.number)
         }
     }
 
