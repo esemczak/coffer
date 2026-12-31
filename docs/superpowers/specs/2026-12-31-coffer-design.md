@@ -1,6 +1,6 @@
 # Coffer: a Bitwarden client for Omarchy
 
-Status: draft, waiting for approval. "Coffer" is a working name.
+Status: approved by the owner on 2026-12-31. "Coffer" is a working name.
 
 ## Why
 
@@ -180,11 +180,11 @@ It is ready for daily use only after all five.
 
 This is a personal app at first: installed for this user only, no package and no public repository. It follows the scaffold, including its translation files, but ships in English. The name must be final before scaffolding.
 
-## Open, for the owner
+## Decided by the owner
 
-1. What the app may do to items shared through an organisation.
-2. Whether a folder and a type can be active together.
-3. What closing the window does, and what counts as idle.
+- **Organisation items** are view and copy only in the first version.
+- **A folder and a type work together.** Pick a folder, then narrow it by type. Search covers the current selection; `g/` searches the whole vault (key: builder's call).
+- **Closing the window locks the vault and quits.** Idle means nobody using the computer for 15 minutes, taken from the compositor's idle notification.
 
 ## Left to the builder
 
