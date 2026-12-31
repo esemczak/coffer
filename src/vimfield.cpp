@@ -2,12 +2,19 @@
 
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QInputMethod>
 #include <QTextBoundaryFinder>
 #include <algorithm>
+#include <utility>
 
 namespace {
 
 constexpr int halfPage = 10; // lines
+
+bool isModifier(int key) {
+    return (key >= Qt::Key_Shift && key <= Qt::Key_ScrollLock) || key == Qt::Key_AltGr
+        || key == Qt::Key_Super_L || key == Qt::Key_Super_R;
+}
 
 // Held down, a key repeats only if all it does is move.
 bool onlyMoves(int key, const QString &text) {
@@ -62,11 +69,15 @@ void VimField::open(const QString &text, bool multiline, bool readOnly) {
 }
 
 void VimField::close() {
+    const bool unfinished = composing();
     m_vim.reset();
     m_lines.reset();
     m_shown.clear();
+    m_preedit.clear();
     m_doubles.clear();
     emit changed();
+    if (unfinished && hasActiveFocus())
+        QGuiApplication::inputMethod()->reset(); // or it would end up in what has the keyboard next
 }
 
 // Brings what is made from the text up to date.
@@ -77,10 +88,14 @@ void VimField::takeText() {
     m_doubles.clear();
     for (qsizetype at = 0; m_multiline && (at = text.indexOf("\r\n", at)) >= 0; at += 2)
         m_doubles << int(at);
+    // It stands before the cursor, and has no place in the text yet.
+    if (composing())
+        m_shown.insert(toShown(m_vim->cursor()) - int(m_preedit.size()), shown(m_preedit, false));
 }
 
 int VimField::toShown(int position) const {
-    return position - int(std::lower_bound(m_doubles.begin(), m_doubles.end(), position) - m_doubles.begin());
+    const int shown = position - int(std::lower_bound(m_doubles.begin(), m_doubles.end(), position) - m_doubles.begin());
+    return composing() && position >= m_vim->cursor() ? shown + int(m_preedit.size()) : shown;
 }
 
 int VimField::fromShown(int position) const {
@@ -133,6 +148,7 @@ QString VimField::mode() const {
 void VimField::pointAt(int position, bool select) {
     if (!m_vim)
         return;
+    commitInput(); // it keeps its place, so the position stays right
     const auto mode = m_vim->mode();
     const bool selecting = mode == VimText::Visual || mode == VimText::VisualLine;
     if (select != selecting && mode != VimText::Insert)
@@ -154,6 +170,8 @@ void VimField::keyPressEvent(QKeyEvent *event) {
         event->ignore();
         return;
     }
+    if (!isModifier(event->key()))
+        commitInput();
     if (!event->isAutoRepeat())
         m_fresh = false;
     else if (m_fresh && m_vim->mode() == VimText::Insert)
@@ -200,13 +218,30 @@ void VimField::paste() {
 void VimField::inputMethodEvent(QInputMethodEvent *event) {
     const QString typed = event->commitString();
     if (m_vim && m_vim->mode() == VimText::Insert) {
-        m_vim->insertText(typed);
+        if (!typed.isEmpty())
+            m_vim->insertText(typed);
+        m_preedit = event->preeditString();
         takeText();
         emit changed();
     } else {
         press(typed);
     }
     event->accept();
+}
+
+void VimField::commitInput() {
+    if (!composing())
+        return;
+    if (hasActiveFocus())
+        QGuiApplication::inputMethod()->commit(); // comes back as an event
+    if (!composing() || !m_vim)
+        return;
+    // Not every input method does that.
+    m_vim->insertText(std::exchange(m_preedit, {}));
+    takeText();
+    emit changed();
+    if (hasActiveFocus())
+        QGuiApplication::inputMethod()->reset();
 }
 
 QVariant VimField::inputMethodQuery(Qt::InputMethodQuery query) const {

@@ -1,3 +1,5 @@
+#include <QInputMethodEvent>
+
 #include "browsefixture.h"
 #include "editor.h"
 
@@ -53,6 +55,8 @@ private:
     void reach(const QString &key) {
         for (int i = 0; i < 60 && editor()->current() != key; ++i)
             press(Qt::Key_Tab);
+        for (int i = 0; i < 60 && editor()->current() != key; ++i)
+            press(Qt::Key_Backtab, Qt::ShiftModifier);
         QCOMPARE(editor()->current(), key);
         settle();
     }
@@ -70,6 +74,10 @@ private:
         type(keys);
         press(Qt::Key_Return);
         settle();
+    }
+    void compose(const QString &preedit) {
+        QInputMethodEvent event(preedit, {});
+        QCoreApplication::sendEvent(item("formText"), &event);
     }
     void answerChoice(int row) {
         QVERIFY(shown("choicePanel"));
@@ -835,6 +843,305 @@ private slots:
         }
     }
 
+    void hidingLeavesAnEmptySecretItsKeyboard() {
+        openVault();
+        type("o");
+        press(Qt::Key_Return);
+        settle();
+        QVERIFY(!shown("formShow:login.password")); // nothing to show
+        reach("login.password");
+        type("ipw0");
+        QVERIFY(shown("formShow:login.password"));
+        click("formShow:login.password");
+        press(Qt::Key_Escape);
+        type("cc");
+        press(Qt::Key_Escape);
+        settle();
+        QCOMPARE(draft("login.password"), QString());
+        QVERIFY(!shown("formShow:login.password"));
+        reach("login.totp");
+        type("iSEED");
+        press(Qt::Key_Escape);
+        press(Qt::Key_Backtab, Qt::ShiftModifier); // the generator
+        press(Qt::Key_Backtab, Qt::ShiftModifier); // the empty password
+        settle();
+        click("formShow:login.totp"); // hide
+        settle();
+        QVERIFY(typesHere());
+        type("ipw1");
+        QCOMPARE(draft("login.password"), QString("pw1"));
+        press(Qt::Key_Escape);
+        command(":q!");
+        QVERIFY(!editor()->isOpen());
+
+        edit("nopass"); // it has no one-time code either
+        reach("login.password");
+        type("ipw");
+        press(Qt::Key_Escape);
+        reach("login.totp");
+        click("formShow:login.password");
+        click("formShow:login.password");
+        settle();
+        type("iSEED");
+        QCOMPARE(draft("login.totp"), QString("SEED"));
+        press(Qt::Key_Tab);
+        QCOMPARE(editor()->current(), QString("login.uris.0.uri"));
+    }
+
+    void hidingLeavesTheSecretThatIsTypedIn() {
+        openVault();
+        edit("alpha");
+        reach("fields.0.value");
+        type("i");
+        settle();
+        click("formShow:fields.0.value"); // show all
+        QVERIFY(editor()->revealed());
+        click("formShow:fields.0.value"); // and hide
+        QVERIFY(!editor()->revealed());
+        settle();
+        type("add");
+        QCOMPARE(open()->value("fields").toInt(), 3);
+        QCOMPARE(draft("fields.0.value"), QString("addhidden-value-9"));
+        QVERIFY(typesHere());
+        QVERIFY(!anywhere("SEEDALPHA"));
+        press(Qt::Key_Tab);
+        settle();
+        QVERIFY(!anywhere("hidden-value-9"));
+    }
+
+    void aRebaseStartsTheFormAnew_data() {
+        QTest::addColumn<bool>("during"); // the save, or later
+        QTest::newRow("during the save") << true;
+        QTest::newRow("later") << false;
+    }
+
+    void aRebaseStartsTheFormAnew() {
+        QFETCH(bool, during);
+        QPointer<Draft> saving;
+        openVault();
+        editor()->setSaver([&](Draft *draft, std::function<void(bool, QString)> done) {
+            saving = draft;
+            m_answer = std::move(done);
+        });
+        edit("alpha");
+        type("x");
+        reach("fields.1.type");
+        type("gr"); // all are shown
+        press(Qt::Key_S, Qt::ControlModifier);
+        const auto rebase = [&] {
+            QJsonObject theirs = Fake::items()[0].toObject();
+            theirs["revisionDate"] = "2026-12-31T00:00:00.000Z";
+            theirs["fields"] = QJsonArray{QJsonObject{{"name", "New"}, {"value", "theirs-plain-1"}, {"type", 0}},
+                                          QJsonObject{{"name", "Recovery"}, {"value", "was-hidden-2"}, {"type", 0}},
+                                          QJsonObject{{"name", "Third"}, {"value", "theirs-plain-3"}, {"type", 0}}};
+            const auto comparison = saving->compare(theirs);
+            QVERIFY(comparison && saving->rebase(*comparison, {}));
+        };
+        if (during)
+            rebase();
+        m_answer(false, "Changed elsewhere.");
+        settle();
+        if (!during) {
+            QCOMPARE(editor()->current(), QString("fields.1.type"));
+            type("d"); // half a command
+            rebase();
+            editor()->rebased();
+            settle();
+        }
+        QCOMPARE(editor()->pending(), QString());
+        QCOMPARE(text("formProblem"), QString("Changed elsewhere."));
+        QCOMPARE(editor()->current(), QString("name"));
+        QVERIFY(typesHere());
+        QCOMPARE(draft("name"), QString("lpha"));
+        for (const char *value : {"theirs-plain-1", "was-hidden-2", "theirs-plain-3"})
+            QVERIFY2(!anywhere(value), value);
+        type("d"); // is for the name only
+        press(Qt::Key_Escape);
+        QCOMPARE(open()->value("fields").toInt(), 3);
+        reach("fields.1.value");
+        QCOMPARE(drawn("fields.1.value"), dots);
+        press(Qt::Key_Return);
+        settle();
+        QVERIFY(anywhere("was-hidden-2"));
+    }
+
+    void aClickEndsAHalfTypedCommand() {
+        openVault();
+        edit("alpha");
+        reach("login.uris.0.match");
+        type("d");
+        QCOMPARE(editor()->pending(), QString("d"));
+        click("form:login.uris.1.uri");
+        settle();
+        QCOMPARE(editor()->pending(), QString());
+        type("iX");
+        press(Qt::Key_Escape);
+        press(Qt::Key_Tab);
+        QCOMPARE(editor()->current(), QString("login.uris.1.match"));
+        type("d");
+        QCOMPARE(open()->value("login.uris").toInt(), 2);
+        press(Qt::Key_Escape);
+        reach("login.totp"); // brings its button into view
+        reach("login.uris.0.match");
+        type("d");
+        click("formShow:login.totp"); // a click that moves nothing
+        QVERIFY(editor()->revealed());
+        type("d");
+        QCOMPARE(open()->value("login.uris").toInt(), 2);
+        press(Qt::Key_Escape);
+    }
+
+    void compositionIsPartOfWhatIsTyped() {
+        openVault();
+        edit("alpha");
+        type("i");
+        compose("ni");
+        click("form:login.username"); // another row
+        settle();
+        QCOMPARE(draft("name"), QString("niAlpha"));
+        QCOMPARE(draft("login.username"), QString("ann@example.com"));
+        press(Qt::Key_Escape);
+        command(":q!");
+
+        edit("alpha");
+        type("i");
+        compose("ni");
+        click("item:diary"); // counts as unsaved
+        settle();
+        QVERIFY(shown("choicePanel"));
+        QCOMPARE(draft("name"), QString("niAlpha"));
+        press(Qt::Key_Escape);
+        press(Qt::Key_Escape);
+        command(":q!");
+
+        edit("alpha");
+        type("i");
+        compose("ni");
+        m_window->close();
+        settle();
+        QVERIFY(m_window->isVisible() && shown("choicePanel"));
+        press(Qt::Key_Escape);
+        press(Qt::Key_Escape);
+        takeSaves();
+        type("i");
+        compose("ha");
+        click("formSave");
+        QCOMPARE(m_saves, 1);
+        QVERIFY2(m_sent["name"].toString().contains("ha"), qPrintable(m_sent["name"].toString()));
+    }
+
+    void anEmptyWebsiteIsNotSaved() {
+        QJsonObject mine = Fake::items()[5].toObject(); // has one website, and gets an empty one of its own
+        QJsonObject login = mine["login"].toObject();
+        login["uris"] = QJsonArray{Fake::site("https://nopass.example"), Fake::site("")};
+        mine["login"] = login;
+        serve({mine});
+        openVault();
+        takeSaves();
+        edit("nopass");
+        const auto addSite = [&] {
+            reach("add:login.uris");
+            press(Qt::Key_Return);
+            settle();
+        };
+        addSite();
+        command(":w"); // it was the only change
+        QCOMPARE(m_saves, 0);
+        QCOMPARE(message(), QString("Nothing was changed."));
+        QCOMPARE(open()->value("login.uris").toInt(), 2);
+        QVERIFY(!editor()->dirty());
+
+        addSite(); // stays empty
+        addSite();
+        type("ihttps://x.example");
+        press(Qt::Key_Escape);
+        addSite();
+        press(Qt::Key_Tab);
+        type("l"); // only its match is set
+        press(Qt::Key_Backtab, Qt::ShiftModifier);
+        press(Qt::Key_Backtab, Qt::ShiftModifier);
+        press(Qt::Key_Backtab, Qt::ShiftModifier);
+        settle();
+        QCOMPARE(draft(editor()->current()), QString("https://x.example"));
+        command(":w");
+        QCOMPARE(m_saves, 1);
+        const QJsonArray sent = m_sent["login"].toObject()["uris"].toArray();
+        QCOMPARE(sent.size(), 4);
+        QCOMPARE(sent[1].toObject()["uri"].toString(), QString()); // was there before
+        QCOMPARE(sent[2].toObject()["uri"].toString(), QString("https://x.example"));
+        QCOMPARE(sent[3].toObject()["match"].toInt(-1), 0);
+        m_answer(false, {});
+        settle();
+        QCOMPARE(draft(editor()->current()), QString("https://x.example"));
+        QVERIFY(typesHere());
+        type("x");
+        QCOMPARE(draft("login.uris.2.uri"), QString("ttps://x.example"));
+    }
+
+    void aLatePasswordComesToNothing() {
+        const QByteArray path = "GET /generate?length=20&uppercase=true&lowercase=true&number=true&special=true";
+        for (const char *made : {"made-LATE", "made-SECOND"})
+            api().reply(path, {ApiReply::Ok, QJsonObject{{"data", made}}, {}});
+        openVault();
+        edit("alpha");
+        reach("generate");
+        api().hold = true;
+        press(Qt::Key_Return);
+        press(Qt::Key_Escape);
+        press(Qt::Key_Return); // asks for another
+        QTest::qWait(20);
+        api().releaseOne();
+        QVERIFY(!editor()->generator()->ready());
+        type("G");
+        press(Qt::Key_Return);
+        QCOMPARE(draft("login.password"), QString("pw-alpha-1234"));
+        api().release();
+        QVERIFY(editor()->generator()->ready());
+        press(Qt::Key_Return);
+        QCOMPARE(draft("login.password"), QString("made-SECOND"));
+    }
+
+    void removingAFieldLeavesTheOthersHidden() {
+        openVault();
+        edit("alpha");
+        reach("add:fields");
+        press(Qt::Key_Return);
+        settle();
+        type("iLast");
+        press(Qt::Key_Tab);
+        press(Qt::Key_Tab);
+        type("ionce-hidden");
+        press(Qt::Key_Escape);
+        reach("fields.3.type");
+        type("lh"); // hidden, and a text again, which stays dots
+        QCOMPARE(open()->value("fields.3.type").toInt(), 0);
+        QCOMPARE(drawn("fields.3.value"), dots);
+        reach("fields.1.type");
+        type("dd"); // one before it
+        QCOMPARE(draft("fields.2.value"), QString("once-hidden"));
+        QCOMPARE(drawn("fields.2.value"), dots);
+        QVERIFY(!anywhere("once-hidden"));
+    }
+
+    void anotherFormsAnswerComesToNothing() {
+        openVault();
+        takeSaves();
+        edit("alpha");
+        type("x");
+        press(Qt::Key_S, Qt::ControlModifier);
+        const auto first = m_answer;
+        m_backend->lock();
+        unlock();
+        edit("diary");
+        type("x");
+        press(Qt::Key_S, Qt::ControlModifier);
+        QCOMPARE(m_saves, 2);
+        first(true, "The first.");
+        settle();
+        QVERIFY(editor()->isOpen() && editor()->saving());
+        QCOMPARE(draft("name"), QString("iary"));
+    }
+
     void copyingFromTheForm() {
         openVault();
         edit("alpha");
@@ -852,6 +1159,10 @@ private slots:
         QCOMPARE(clip(), QString("pw-alpha-1234"));
         QVERIFY(clipIsSecret());
         QCOMPARE(browser()->secretCopied(), QString("Password"));
+        reach("fields.1.value"); // by its own name, as in the details
+        press(Qt::Key_C, both);
+        QCOMPARE(clip(), QString("Platform"));
+        QCOMPARE(message(), QString("Team copied"));
     }
 
     void lockingForgetsTheDraft() {

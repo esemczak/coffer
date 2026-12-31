@@ -73,6 +73,8 @@ public:
     // the question or the save. Never, if the form stays. Several run in turn,
     // such as the two of a double click.
     void leave(Then then);
+    // The draft was rebased, other than during a save: its rows are others now.
+    void rebased();
     // Without asking, for locking and quitting.
     void forget();
 
@@ -95,7 +97,7 @@ public:
     // It or a question of its own has the keyboard.
     bool busy() const { return isOpen() || m_choices.isOpen(); }
     QString heading() const;
-    bool dirty() const { return m_draft && m_draft->dirty(); }
+    bool dirty() const { return m_draft && (m_draft->dirty() || (m_text && m_text->composing())); }
     bool saving() const { return m_saving; }
     QString problem() const { return m_problem; }
     bool revealed() const { return m_revealed; }
@@ -144,7 +146,10 @@ private:
     QList<Option> options(const QString &path) const;
     int optionOf(const QString &path, const QList<Option> &options) const;
 
-    void goTo(const QString &key);
+    void goTo(QString key); // by value: the rows it may come from change
+    void startOn(QString key);
+    void endCommand();
+    void commitInput();
     void moveBy(int rows);
     void activate();
     void reveal(const QString &keys);
@@ -155,9 +160,10 @@ private:
     void ask(int event);
     void save(bool close);
     void saved(bool worked, const QString &message);
+    void leaveOutEmptySites();
     void takeText();
     void dropText();
-    void startCustom();
+    void startLists();
 
     void say(const QString &message) { emit said(message, false); }
     void refuse(const QString &message) { emit said(message, true); }
@@ -174,6 +180,7 @@ private:
     QList<std::pair<QString, QString>> m_folderNames;
     QList<Row> m_rows;
     QList<Custom> m_custom; // one for each row of "fields"
+    QList<bool> m_added;    // for each website, whether it was added here
     int m_form = 0; // raised when one opens or closes, so a late answer finds none
 
     QString m_current;

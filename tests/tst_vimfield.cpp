@@ -306,6 +306,42 @@ private slots:
         QCOMPARE(m_field->text(), QString("xxone"));
     }
 
+    void compositionShowsUntilItIsCommitted() {
+        const auto compose = [&](const QString &preedit, const QString &commit) {
+            QInputMethodEvent event(preedit, {});
+            event.setCommitString(commit);
+            QCoreApplication::sendEvent(m_field, &event);
+        };
+        m_field->open("one two", false, false);
+        compose("ni", {}); // in normal mode it is no text
+        QCOMPARE(m_field->shownText(), QString("one two"));
+        type("wi");
+        compose("ni", {});
+        QCOMPARE(m_field->shownText(), QString("one nitwo"));
+        QCOMPARE(m_field->cursorStart(), 6);
+        QCOMPARE(m_field->text(), QString("one two"));
+        QVERIFY(m_field->composing());
+        compose("x", "N");
+        QCOMPARE(m_field->text(), QString("one Ntwo"));
+        QCOMPARE(m_field->shownText(), QString("one Nxtwo"));
+        compose("", "");
+        QCOMPARE(m_field->shownText(), QString("one Ntwo"));
+        QVERIFY(!m_field->composing());
+        compose("ab", {});
+        m_field->commitInput();
+        QCOMPARE(m_field->text(), QString("one Nabtwo"));
+        QVERIFY(!m_field->composing());
+        compose("cd", {});
+        m_field->pointAt(0, false); // a click ends it too
+        QCOMPARE(m_field->text(), QString("one Nabcdtwo"));
+        QCOMPARE(m_field->cursorStart(), 0);
+        compose("secret", {});
+        m_field->close();
+        QCOMPARE(m_field->shownText(), QString());
+        m_field->open("new", false, false);
+        QCOMPARE(m_field->shownText(), QString("new"));
+    }
+
     void closingForgets() {
         open("invented secret");
         type("v");

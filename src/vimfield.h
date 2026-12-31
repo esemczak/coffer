@@ -30,6 +30,9 @@ public:
     void open(const QString &text, bool multiline, bool readOnly);
     void close(); // forgets the text
     void press(const QString &keys); // as if typed
+    // What an input method is still working on, which shows but isn't in text().
+    bool composing() const { return !m_preedit.isEmpty(); }
+    void commitInput(); // makes it part of the text
     QString text() const { return m_vim ? m_vim->text() : QString(); }
 
     // The mouse: puts the cursor there, or selects up to there.
@@ -78,5 +81,6 @@ private:
     bool m_readOnly = true;
     bool m_fresh = true; // no key went down since open()
     QString m_shown;
+    QString m_preedit;
     QList<int> m_doubles; // where each \r\n is, that shows as one character
 };

@@ -97,6 +97,7 @@ void Editor::open(std::unique_ptr<Draft> draft, const QString &path) {
     m_draft = std::move(draft);
     m_folderNames = m_folders ? m_folders() : QList<std::pair<QString, QString>>();
     m_custom.clear();
+    m_added.clear();
     m_problem.clear();
     m_current = "name";
     update();
@@ -118,6 +119,7 @@ void Editor::close() {
     m_draft.reset();
     m_folderNames.clear();
     m_custom.clear();
+    m_added.clear();
     m_revealed = m_entered = m_saving = false;
     m_leaving = false;
     m_after.clear();
@@ -134,6 +136,8 @@ void Editor::forget() {
 }
 
 void Editor::leave(Then then) {
+    endCommand();
+    commitInput();
     if (!m_leaving && !m_saving)
         m_after.clear();
     if (then)
@@ -182,10 +186,14 @@ QString Editor::heading() const {
 void Editor::save(bool closing) {
     if (!m_draft || m_saving)
         return;
+    endCommand();
+    commitInput();
     m_problem = m_draft->problems().join(' ');
+    if (m_problem.isEmpty())
+        leaveOutEmptySites();
     if (m_problem.isEmpty() && !dirty() && !m_draft->isNew()) {
         if (closing)
-            close();
+            closeAndGoOn();
         else
             say(tr("Nothing was changed."));
         return;
@@ -200,10 +208,37 @@ void Editor::save(bool closing) {
     m_choices.dismiss();
     m_saving = true;
     emit changed();
-    m_saver(m_draft.get(), [self = QPointer<Editor>(this), form = m_form](bool worked, const QString &message) {
-        if (self && self->m_form == form && self->m_saving)
-            self->saved(worked, message);
+    const auto revision = [](const Draft &draft) { return draft.toJson().value("revisionDate").toString(); };
+    m_saver(m_draft.get(), [self = QPointer<Editor>(this), form = m_form, revision,
+                            before = revision(*m_draft)](bool worked, const QString &message) {
+        if (!self || self->m_form != form || !self->m_saving)
+            return;
+        const bool merged = !worked && revision(*self->m_draft) != before;
+        self->saved(worked, message);
+        if (merged)
+            self->rebased();
     });
+}
+
+// Those that were added here and never filled in.
+void Editor::leaveOutEmptySites() {
+    QString current = m_current;
+    for (int i = int(m_added.size()) - 1; i >= 0; --i) {
+        const QString row = QString("%1.%2.").arg(sites).arg(i);
+        if (!m_added[i] || !m_draft->value(row + "uri").toString().isEmpty() || m_draft->value(row + "match").isValid()
+            || !m_draft->removeRow(sites, i))
+            continue;
+        m_added.removeAt(i);
+        const int at = current.startsWith(sites + ".") ? current.section('.', 2, 2).toInt() : -1;
+        if (at == i)
+            current = "add:" + sites;
+        else if (at > i)
+            current = QString("%1.%2.%3").arg(sites).arg(at - 1).arg(current.section('.', 3));
+    }
+    if (current != m_current)
+        startOn(current);
+    else
+        update();
 }
 
 void Editor::saved(bool worked, const QString &message) {
@@ -215,13 +250,27 @@ void Editor::saved(bool worked, const QString &message) {
     m_after.clear();
     m_saving = false;
     m_problem = message.isEmpty() ? tr("The item was not saved.") : message;
-    // The draft may have been merged with the server's version.
-    if (m_text && m_text->text() != m_draft->value(m_current).toString())
-        dropText();
+    endCommand();
     update();
     emit changed();
     if (typing() && !m_text)
-        goTo({}); // to have a new text made
+        startOn(m_current);
+}
+
+// Which row is which is not known any more, so nothing that was remembered of
+// one may be used for another.
+void Editor::rebased() {
+    if (!m_draft)
+        return;
+    m_generator.close();
+    m_choices.dismiss();
+    endCommand();
+    m_commands.setText({});
+    m_revealed = false;
+    m_custom.fill({true, {}}, m_draft->value(customs).toInt());
+    m_added.fill(false, m_draft->value(sites).toInt());
+    startOn("name");
+    emit moved();
 }
 
 // The rows
@@ -281,7 +330,8 @@ QList<Editor::Row> Editor::layout() const {
 }
 
 // Once hidden, a value stays so until it is shown, whatever its type is now.
-void Editor::startCustom() {
+void Editor::startLists() {
+    m_added.resize(m_draft ? m_draft->value(sites).toInt() : 0);
     const int count = m_draft ? m_draft->value(customs).toInt() : 0;
     m_custom.resize(count);
     for (int i = 0; i < count; ++i)
@@ -304,7 +354,7 @@ QString Editor::drawn(const Row &row) const {
         return {};
     // While it is typed in, the text itself is what shows.
     if (isHidden(row) || (row.secret && row.key == m_current && typing()))
-        return QString(12, u'•');
+        return m_draft->value(row.key).toString().isEmpty() ? QString() : QString(12, u'•');
     if (row.kind == "choice") {
         const auto all = options(row.key);
         const int at = optionOf(row.key, all);
@@ -317,7 +367,7 @@ QString Editor::drawn(const Row &row) const {
 }
 
 void Editor::update() {
-    startCustom();
+    startLists();
     const int before = int(std::find_if(m_rows.begin(), m_rows.end(), [this](const Row &row) {
         return row.key == m_current;
     }) - m_rows.begin());
@@ -405,23 +455,41 @@ void Editor::change(int by) {
 
 // Moving about
 
-void Editor::goTo(const QString &key) {
+void Editor::goTo(QString key) {
     if (key == m_current)
         return;
+    endCommand();
+    commitInput();
     dropText();
     m_entered = false;
-    if (!key.isEmpty()) {
-        m_current = key;
-        m_commands.setText({});
-        say({});
-        emit moved();
-    } else { // away and back
-        const QString here = std::exchange(m_current, {});
-        emit changed();
-        m_current = here;
-    }
+    m_current = key;
+    m_commands.setText({});
+    say({});
+    emit moved();
     update();
     emit changed();
+}
+
+// Away and back, so that a new text is made even for the same row.
+void Editor::startOn(QString key) {
+    dropText();
+    m_entered = false;
+    m_current.clear();
+    emit changed();
+    m_current = key;
+    update();
+    emit changed();
+}
+
+void Editor::endCommand() {
+    m_keys.reset();
+    m_pending.clear();
+}
+
+// What an input method has not finished counts as typed.
+void Editor::commitInput() {
+    if (m_text && !m_saving)
+        m_text->commitInput();
 }
 
 void Editor::moveBy(int rows) {
@@ -440,13 +508,15 @@ void Editor::reveal(const QString &keys) {
 void Editor::toggleSecrets() {
     if (!m_draft || m_saving)
         return;
-    if (m_revealed) {
-        const Row *const row = find(m_current);
-        if (row && row->secret)
-            dropText();
-        m_entered = false;
-    }
+    endCommand();
     m_revealed = !m_revealed;
+    // The row that is typed in stays open until it is left.
+    if (!m_revealed && !(m_text && (m_text->mode() != "normal" || m_text->text().isEmpty()))) {
+        m_entered = false;
+        const Row *const row = find(m_current);
+        if (row && isHidden(*row))
+            dropText();
+    }
     update();
     emit changed();
 }
@@ -490,6 +560,8 @@ void Editor::add(const QString &list) {
     }
     m_problem.clear();
     update();
+    if (list == sites)
+        m_added[index] = true;
     goTo(QString("%1.%2.%3").arg(list).arg(index).arg(list == sites ? "uri" : "name"));
 }
 
@@ -497,6 +569,7 @@ void Editor::remove(const QString &key) {
     const Row *const found = find(key);
     if (!found || m_saving)
         return;
+    endCommand();
     if (found->index < 0) {
         refuse(tr("Only websites and custom fields can be removed."));
         return;
@@ -509,6 +582,8 @@ void Editor::remove(const QString &key) {
     }
     if (row.list == customs)
         m_custom.removeAt(row.index);
+    else
+        m_added.removeAt(row.index);
     m_entered = false;
     m_problem.clear();
     update();
@@ -520,6 +595,7 @@ void Editor::remove(const QString &key) {
 void Editor::click(const QString &key) {
     if (!find(key) || m_saving)
         return;
+    endCommand();
     const bool here = key == m_current;
     goTo(key);
     const Row *const row = find(key);
@@ -666,8 +742,11 @@ void Editor::attach(VimField *text) {
     connect(text, &VimField::changed, this, &Editor::takeText);
     connect(text, &VimField::asked, this, &Editor::ask);
     connect(text, &VimField::leaving, this, &Editor::moveBy);
-    connect(text, &VimField::copying, this, [this, label = row.label, secret = row.secret](const QString &part) {
-        emit copying(label, part, secret);
+    connect(text, &VimField::copying, this, [this, row](const QString &part) {
+        // As the details call it.
+        const bool custom = row.list == customs && row.key.endsWith(".value");
+        const QString name = custom ? m_draft->value(row.key.chopped(5) + "name").toString() : row.label;
+        emit copying(name.isEmpty() ? tr("Custom field") : VimField::shown(name, false), part, row.secret);
     });
     text->press(keys); // no changed(): QML is in the middle of making this
 }
