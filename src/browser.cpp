@@ -549,22 +549,25 @@ void Browser::press(int key, int modifiers, const QString &text, bool repeated, 
     emit keyPressed();
     if (m_session->state() != Session::Unlocked || asking() || m_helping || m_editor.busy() || panelOpen())
         return;
-    ++m_moves;
     const bool inTrash = m_vault.filter().place == Filter::Trash;
     const auto [action, count] = m_keys.press(ListKeys::Pane(m_pane), inTrash, key, held, text);
+    if (m_flow.reading()) { // the rest is meant for the form, which isn't there yet
+        m_keys.reset();
+        if (action == ListKeys::Cancel) {
+            m_flow.giveUp();
+            say(tr("The item was not opened."));
+        } else if (action == ListKeys::Lock) {
+            act(action, count, rows);
+        }
+        return;
+    }
+    ++m_moves;
     if (action == ListKeys::Pending) {
         m_pending += text;
         emit changed();
         return;
     }
     m_pending.clear();
-    if (action != ListKeys::None && action != ListKeys::Edit && m_flow.reading()) {
-        m_flow.giveUp(); // or a form would come over what is done now
-        if (action == ListKeys::Cancel) {
-            say(tr("The item was not opened."));
-            return;
-        }
-    }
     if (action != ListKeys::None) {
         say({});
         act(action, count, rows);

@@ -66,11 +66,9 @@ private slots:
         QVERIFY(editor()->isOpen());
         command(":q");
         type("i");
-        type("j"); // moving on gives it up too: no form comes over what is done now
-        done();
-        QVERIFY(!editor()->isOpen());
-        type("i");
-        type("yy");
+        type("d"); // half a command is none, and Esc is for the opening
+        press(Qt::Key_Escape);
+        QCOMPARE(message(), QString("The item was not opened."));
         done();
         QVERIFY(!editor()->isOpen());
         type("i");
@@ -78,6 +76,73 @@ private slots:
         done();
         QVERIFY(!editor()->isOpen());
         QCOMPARE(browser()->openPlace(), "folder:" + home);
+    }
+
+    // What is typed for a form that isn't there yet is no command.
+    void keysWhileReadingDoNothing_data() {
+        QTest::addColumn<QString>("typed");
+        QTest::newRow("a password") << "hunter2";
+        QTest::newRow("to the trash") << "jdd";
+        QTest::newRow("half a command") << "d";
+        QTest::newRow("a number") << "3";
+        QTest::newRow("copying") << "yyyp";
+        QTest::newRow("a search") << "/abc";
+        QTest::newRow("another form") << "o";
+        QTest::newRow("panels") << "?g,ms";
+    }
+
+    void keysWhileReadingDoNothing() {
+        QFETCH(QString, typed);
+        openDemo();
+        m_demo->setDelay(60);
+        select(github);
+        clearClip();
+        const bool terminal = m_settings->terminal(), effects = m_settings->effects();
+        const int trashed = browser()->vault()->count({Filter::Trash});
+        type("i");
+        type(typed);
+        QVERIFY(!editor()->isOpen()); // or this proves nothing
+        QCOMPARE(browser()->pane(), int(ListKeys::Items));
+        QCOMPARE(message(), QString("Reading the item…"));
+        QVERIFY(browser()->idle()); // no search, help, panel or half a command
+        QVERIFY(!editor()->busy());
+        done();
+        QVERIFY(editor()->isOpen());
+        QCOMPARE(editor()->pending(), QString());
+        QCOMPARE(browser()->item()->id(), github);
+        QCOMPARE(clip(), QString("before"));
+        QVERIFY(m_settings->terminal() == terminal && m_settings->effects() == effects);
+        QCOMPARE(browser()->vault()->count({Filter::Trash}), trashed);
+        QVERIFY(!editor()->dirty());
+    }
+
+    void lockingWhileReading_data() {
+        QTest::addColumn<bool>("window"); // which takes the key first, or the list
+        QTest::newRow("window") << true;
+        QTest::newRow("list") << false;
+    }
+
+    void lockingWhileReading() {
+        QFETCH(bool, window);
+        openDemo();
+        m_demo->setDelay(60);
+        select(github);
+        type("i");
+        if (window)
+            press(Qt::Key_L, Qt::ControlModifier);
+        else
+            browser()->press(Qt::Key_L, Qt::ControlModifier, "\x0c", false, 10);
+        QCOMPARE(m_backend->session()->state(), Session::Locked);
+    }
+
+    void quittingWhileReading() {
+        openDemo();
+        m_demo->setDelay(60);
+        select(github);
+        type("i");
+        type("Q");
+        settle();
+        QVERIFY(!m_window->isVisible());
     }
 
     void commandsAfterGivingUp() {
