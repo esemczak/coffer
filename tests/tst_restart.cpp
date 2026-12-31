@@ -387,6 +387,51 @@ private slots:
         QVERIFY(!browser()->refused());
     }
 
+    // Two things to know: one doesn't hide the other, and both can be read.
+    void saysBothThatALockLosesAndThatSyncingFailed_data() {
+        QTest::addColumn<bool>("waiting");
+        QTest::newRow("nothing kept") << false;
+        QTest::newRow("a draft still kept") << true;
+    }
+
+    void saysBothThatALockLosesAndThatSyncingFailed() {
+        QFETCH(bool, waiting);
+        const ApiReply lost{ApiReply::Unknown, {}, {}};
+        serve(Fake::items());
+        openVault();
+        if (waiting) {
+            select("alpha");
+            type("i");
+            settle();
+            put("name", "Typed name");
+        }
+        lock();
+        settle();
+        browser()->sealed()->setWork(3); // no key
+        api().reply("POST /sync", lost);
+        unlock();
+        QTRY_VERIFY(browser()->sealed()->ready() && !browser()->syncing());
+        settle();
+        type("j"); // so what the unlock said is over
+        QVERIFY(browser()->vault()->offline());
+        const QString about = waiting ? "still kept" : "would be lost at a lock";
+        QVERIFY2(browser()->problem().contains(about), qPrintable(browser()->problem()));
+        QVERIFY2(browser()->problem().contains("Syncing failed"), qPrintable(browser()->problem()));
+        for (const int width : widths) {
+            m_window->resize(width, 460);
+            checkInside(QString("both at %1").arg(width));
+            QVERIFY(shown("problem"));
+            QVERIFY2(!item("problem")->property("truncated").toBool(), qPrintable(QString::number(width)));
+        }
+        // Each goes when it is no longer so.
+        api().reply("POST /sync", {ApiReply::Ok, {}, {}});
+        type("gs");
+        settle();
+        type("j");
+        QVERIFY2(browser()->problem().contains(about) && !browser()->problem().contains("Syncing failed"),
+                 qPrintable(browser()->problem()));
+    }
+
     // Never "nothing was saved" of a save that may have arrived.
     void doubtfulDraftComesBackOffline_data() {
         QTest::addColumn<bool>("isNew");

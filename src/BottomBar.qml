@@ -79,6 +79,7 @@ Rectangle {
             objectName: "problem"
             visible: bar.browser.pending === "" && bar.said === "" && text !== "" && !bar.editor.open
             text: bar.browser.problem
+            maximumLineCount: 6 // there may be two, in a narrow window
             color: theme.alarm
             Accessible.role: Accessible.AlertMessage
         }

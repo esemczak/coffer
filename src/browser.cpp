@@ -383,9 +383,11 @@ QString Browser::problem() const {
         return m_failure;
     if (m_failed)
         return tr("The vault could not be read. Press gs to try again.");
-    if (const QString why = draftProblem(); !why.isEmpty())
-        return why;
-    return m_vault.offline() ? tr("Syncing failed, so this may be out of date. Press gs to try again.") : QString();
+    QStringList problems{draftProblem()};
+    if (m_vault.offline())
+        problems << tr("Syncing failed, so this may be out of date. Press gs to try again.");
+    problems.removeAll(QString());
+    return problems.join(' ');
 }
 
 // The vault's contents or what is shown of them changed: finds the cursors'
