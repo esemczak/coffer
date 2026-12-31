@@ -17,6 +17,7 @@
 #include "demoengine.h"
 #include "fakeengine.h"
 #include "locksignals.h"
+#include "oneinstance.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -811,6 +812,58 @@ private slots:
         }
     }
 
+    // Coffer was started again while this window is open.
+    void comesForwardAsItWas_data() {
+        QTest::addColumn<bool>("locked");
+        QTest::addColumn<bool>("behind");
+        QTest::newRow("in front") << false << false;
+        QTest::newRow("behind another window") << false << true;
+        QTest::newRow("locked, and behind") << true << true;
+    }
+
+    void comesForwardAsItWas() {
+        QFETCH(bool, locked);
+        QFETCH(bool, behind);
+        if (locked) {
+            open();
+            type("half");
+        } else {
+            openVault();
+            type("/ab"); // in the search of the items
+        }
+        QWindow other;
+        if (behind) {
+            other.show();
+            other.requestActivate();
+            QVERIFY(QTest::qWaitForWindowActive(&other));
+            QTRY_VERIFY(!m_window->isActive());
+        }
+        const QStringList before = m_engine->log;
+        comeForward(m_window, "invented-token");
+        QTRY_VERIFY(m_window->isActive());
+        QVERIFY(!qEnvironmentVariableIsSet("XDG_ACTIVATION_TOKEN")); // nor for any later window
+        QCOMPARE(m_engine->log, before);
+        if (locked) {
+            QCOMPARE(m_backend->session()->state(), Session::Locked);
+            QCOMPARE(text("masterPassword"), QString("half"));
+        } else {
+            QCOMPARE(text("itemSearch"), QString("ab"));
+            QVERIFY(item("itemSearch")->hasActiveFocus());
+        }
+    }
+
+    void comesForwardWithHalfACommand() {
+        openVault();
+        type("j5y");
+        const QString pending = m_backend->browser()->pending();
+        const int pane = m_backend->browser()->pane();
+        QCOMPARE(pending, QString("5y"));
+        comeForward(m_window, "invented-token");
+        QCoreApplication::processEvents();
+        QCOMPARE(m_backend->browser()->pending(), pending);
+        QCOMPARE(m_backend->browser()->pane(), pane);
+    }
+
     // The real program, to its end: after its window was closed, and after
     // a screenshot. Neither may be held up by the window, which refuses to
     // close by itself.
@@ -826,7 +879,7 @@ private slots:
         QFETCH(int, shotAfter);
         QProcess program;
         auto environment = QProcessEnvironment::systemEnvironment();
-        for (const char *name : {"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"})
+        for (const char *name : {"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR"})
             environment.insert(name, m_dir->path());
         environment.insert("OMARCHY_LOOK_SCREENSHOT", m_dir->filePath("shot.png"));
         environment.insert("OMARCHY_LOOK_KEYS", keys);
@@ -843,7 +896,7 @@ private slots:
     void noScreenshotWithoutDemo() {
         QProcess program;
         auto environment = QProcessEnvironment::systemEnvironment();
-        for (const char *name : {"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "PATH"})
+        for (const char *name : {"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "PATH"})
             environment.insert(name, m_dir->path()); // an empty PATH, so no `bw` either
         environment.insert("OMARCHY_LOOK_SCREENSHOT", m_dir->filePath("shot.png"));
         environment.insert("OMARCHY_LOOK_DELAY_MS", "0");

@@ -31,6 +31,7 @@ public:
     Q_INVOKABLE void lock() { lock(true); }
     // Locks, ends `bw` and then emits finished().
     Q_INVOKABLE void quit();
+    bool isQuitting() const { return m_quitLimit.isActive() || m_finished; }
 
 signals:
     // The open vault was just locked. `calmly` if somebody may be watching.

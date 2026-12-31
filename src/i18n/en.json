@@ -88,6 +88,7 @@
   "Coffer can't make this kind of item.": "Coffer can't make this kind of item.",
   "Coffer can't use its data folder.": "Coffer can't use its data folder.",
   "Coffer doesn't know this kind of item, so it can't be changed here.": "Coffer doesn't know this kind of item, so it can't be changed here.",
+  "Coffer is already running, but it doesn't answer.": "Coffer is already running, but it doesn't answer.",
   "COFFER//UPLINK": "COFFER//UPLINK",
   "COMMAND": "COMMAND",
   "Company": "Company",

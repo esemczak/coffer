@@ -48,7 +48,7 @@ void Backend::lock(bool calmly) {
 }
 
 void Backend::quit() {
-    if (m_quitLimit.isActive() || m_finished)
+    if (isQuitting())
         return;
     m_quitLimit.start();
     m_browser.forget(); // or the lock would keep an unsaved draft

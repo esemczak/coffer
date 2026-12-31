@@ -14,6 +14,7 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <cstdio>
 #include <memory>
 #include <optional>
 
@@ -24,6 +25,7 @@
 #include "demoengine.h"
 #include "endsignals.h"
 #include "locksignals.h"
+#include "oneinstance.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -82,6 +84,9 @@ int main(int argc, char *argv[]) {
     // of this user may read its memory.
     prctl(PR_SET_DUMPABLE, 0);
 
+    // From the launcher, for a window that comes forward. Left for Qt too.
+    const QByteArray activationToken = qgetenv("XDG_ACTIVATION_TOKEN");
+
     QGuiApplication app(argc, argv);
     app.setApplicationName("coffer");
     app.setApplicationVersion("0.1.0");
@@ -107,6 +112,29 @@ int main(int argc, char *argv[]) {
     if (demo)
         demoFolder.emplace();
 
+    // Before anything touches the data, and until `bw` is gone.
+    const QString data = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    std::optional<OneInstance> instance;
+    if (!demo) {
+        QString problem;
+        switch (instance.emplace(data, qEnvironmentVariable("XDG_RUNTIME_DIR")).claim(activationToken)) {
+        case OneInstance::First:
+            break;
+        case OneInstance::Forwarded:
+            return 0;
+        case OneInstance::NoAnswer:
+            problem = OneInstance::tr("Coffer is already running, but it doesn't answer.");
+            break;
+        case OneInstance::NoFolder:
+            problem = OneInstance::tr("Coffer can't use its data folder.");
+            break;
+        }
+        if (!problem.isEmpty()) {
+            std::fprintf(stderr, "%s\n", qPrintable(problem));
+            return 1;
+        }
+    }
+
     Theme theme;
     Settings settings(demo ? demoFolder->filePath("settings.ini") : QString());
     std::unique_ptr<Engine> bw;
@@ -117,7 +145,7 @@ int main(int argc, char *argv[]) {
                                           : option.endsWith("=broken") ? DemoEngine::WithoutBw
                                                                        : DemoEngine::AtUnlock);
     } else {
-        bw = std::make_unique<BwEngine>(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/bw");
+        bw = std::make_unique<BwEngine>(data + "/bw");
     }
     LockSignals lockSignals(demo ? LockSignals::Sources() : LockSignals::system());
     Backend backend(bw.get(), &lockSignals, &settings);
@@ -135,6 +163,14 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+
+    if (instance)
+        instance->setForward([&](const QByteArray &token) {
+            if (backend.isQuitting())
+                return false; // the other one waits for the lock then
+            comeForward(qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()), token);
+            return true;
+        });
 
     // The system asks, and won't wait: out as when the window is closed, but
     // without a question about unsaved changes.

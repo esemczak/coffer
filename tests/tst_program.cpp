@@ -38,6 +38,7 @@ private:
                     found << std::pair(call["args"].toArray().first().toString(), pid_t(call["pid"].toInteger()));
         return found;
     }
+    // One start makes two: `bw login --check`, and `bw serve`.
     pid_t serving() const {
         const auto all = calls();
         return !all.isEmpty() && all.last().first == "serve" ? all.last().second : 0;
@@ -67,6 +68,7 @@ private:
         environment.insert("DBUS_SESSION_BUS_ADDRESS", "unix:path=" + path("none"));
         program->setProcessEnvironment(environment);
         program->start(COFFER_BINARY, arguments);
+        program->waitForStarted();
         return program;
     }
 
@@ -77,6 +79,95 @@ private slots:
             QVERIFY(QDir(m_root->path()).mkdir(folder, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
         QVERIFY(QFile::link(QFINDTESTDATA("fake-bw"), path("bin/bw")));
         tell("account", "in");
+    }
+
+    // A second start
+
+    void aSecondStartComesForwardInTheFirst() {
+        const auto one = start();
+        QTRY_VERIFY(serving());
+        const auto two = start();
+        QVERIFY(two->waitForFinished(6000));
+        QCOMPARE(two->exitStatus(), QProcess::NormalExit);
+        QCOMPARE(two->exitCode(), 0);
+        QCOMPARE(two->readAllStandardError(), QByteArray());
+        QCOMPARE(one->state(), QProcess::Running);
+        QCOMPARE(calls().size(), 2); // no `bw` for the second
+    }
+
+    // Both at once, as with an impatient double click: one of them runs.
+    void twoStartsAtOnce() {
+        const auto one = start(), two = start();
+        QTRY_VERIFY_WITH_TIMEOUT((one->state() == QProcess::NotRunning) != (two->state() == QProcess::NotRunning), 6000);
+        const auto &ended = one->state() == QProcess::NotRunning ? one : two;
+        QCOMPARE(ended->exitCode(), 0);
+        QTRY_VERIFY(serving());
+        QTest::qWait(300);
+        QCOMPARE(calls().size(), 2);
+    }
+
+    void aKilledOneLeavesNoLock() {
+        auto one = start();
+        QTRY_VERIFY(serving());
+        const pid_t bw = serving();
+        one->signal(SIGKILL);
+        QVERIFY(one->waitForFinished());
+        QTRY_VERIFY(gone(bw));
+        const auto two = start();
+        QTRY_COMPARE(calls().size(), 4);
+        QCOMPARE(two->state(), QProcess::Running);
+    }
+
+    void withoutAnAnswerItSaysSo_data() {
+        QTest::addColumn<bool>("stopped");
+        QTest::newRow("no runtime folder") << false;
+        QTest::newRow("the first one hangs") << true;
+    }
+
+    void withoutAnAnswerItSaysSo() {
+        QFETCH(bool, stopped);
+        if (!stopped)
+            QVERIFY(QDir(path("run")).removeRecursively());
+        const auto one = start();
+        QTRY_VERIFY(serving());
+        if (stopped)
+            one->signal(SIGSTOP);
+        const auto two = start();
+        const bool ended = two->waitForFinished(8000);
+        if (stopped)
+            one->signal(SIGCONT);
+        QVERIFY(ended);
+        QCOMPARE(two->exitStatus(), QProcess::NormalExit);
+        QCOMPARE(two->exitCode(), 1);
+        QCOMPARE(two->readAllStandardError(), QByteArray("Coffer is already running, but it doesn't answer.\n"));
+        QCOMPARE(calls().size(), 2);
+    }
+
+    // It gives no answer, and the second takes its place once it is gone.
+    void aSecondStartWhileTheFirstQuits() {
+        tell("serve", "stubborn"); // a second, until it is killed
+        const auto one = start();
+        QTRY_VERIFY(serving());
+        const pid_t bw = serving();
+        QTest::qWait(100);
+        one->signal(SIGTERM);
+        QTest::qWait(100);
+        QCOMPARE(one->state(), QProcess::Running);
+        const auto two = start();
+        QTRY_VERIFY(serving() && serving() != bw);
+        QVERIFY(gone(bw));
+        QTRY_COMPARE(one->state(), QProcess::NotRunning);
+        QCOMPARE(one->exitCode(), 0);
+        QCOMPARE(two->state(), QProcess::Running);
+    }
+
+    void theDemoIsNotLimited() {
+        const auto one = start();
+        QTRY_VERIFY(serving());
+        const auto two = start({"--demo"}), three = start({"--demo"});
+        QTest::qWait(1000);
+        for (const auto &program : {one.get(), two.get(), three.get()})
+            QCOMPARE(program->state(), QProcess::Running);
     }
 
     // Ending

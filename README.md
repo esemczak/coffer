@@ -49,6 +49,8 @@ rm -r ~/.local/share/licenses/coffer ~/.local/share/coffer ~/.config/coffer ~/.c
 2. If your account only has Duo or a passkey, or logs in by single sign-on, or `bw` refuses the login, choose "Use an API key". You find the key in Bitwarden's web vault, in the security settings.
 3. Look around. **Editing is off** until you turn it on: press `g,`, then `Enter`, and choose "Turn editing on".
 
+Coffer runs once. Starting it again brings its window to the front, as it was. If Hyprland doesn't allow that, the window asks for attention instead. If the running one doesn't answer within 5 seconds, the second start says so in the terminal and ends.
+
 To try it with an invented vault and without `bw`, run `coffer --demo`. Any password but `wrong` opens it.
 
 ## Keys
