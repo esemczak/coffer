@@ -39,6 +39,7 @@ signals:
 
 private:
     void lock(bool calmly);
+    void countItems();
     void setItemCount(int count);
     void finish();
 

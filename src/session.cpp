@@ -10,6 +10,7 @@ Session::Session(Engine *engine, QObject *parent) : QObject(parent), m_engine(en
     m_lockLimit.setSingleShot(true);
     connect(&m_lockLimit, &QTimer::timeout, this, &Session::endEngine);
     connect(m_engine, &Engine::died, this, &Session::died);
+    connect(m_engine->api(), &VaultApi::lost, this, &Session::lost);
 }
 
 QString Session::stage() const {
@@ -42,7 +43,20 @@ void Session::setExposed(bool exposed) {
     if (m_exposed == exposed)
         return;
     m_exposed = exposed;
-    emit exposedChanged();
+    updateGuarded();
+}
+
+void Session::dropPassword() {
+    m_password.clear();
+    updateGuarded();
+}
+
+void Session::updateGuarded() {
+    const bool guarded = m_exposed || m_loggingIn || !m_password.isEmpty();
+    if (m_guarded == guarded)
+        return;
+    m_guarded = guarded;
+    emit guardedChanged();
 }
 
 void Session::begin() {
@@ -76,9 +90,12 @@ void Session::start() {
     ++m_epoch;
     setState(Starting);
     m_engine->start(current([this](bool ok, const QString &error) {
-        if (!ok)
+        if (!ok) {
             m_message = error;
+            dropPassword();
+        }
         setState(ok ? Locked : Broken);
+        unlock(QString(m_password)); // if there is one
     }));
 }
 
@@ -112,6 +129,8 @@ void Session::logIn(const Engine::Login &login) {
     m_loggingIn = true;
     m_needsMethod = false;
     m_message.clear();
+    m_password = login.password;
+    updateGuarded();
     emit changed();
     m_engine->login(
         login,
@@ -126,6 +145,7 @@ void Session::logIn(const Engine::Login &login) {
                 start();
                 return;
             }
+            dropPassword();
             m_message = error;
             m_needsMethod = error == BwProcess::needsMethod();
             emit changed();
@@ -135,6 +155,7 @@ void Session::logIn(const Engine::Login &login) {
 void Session::forgetLogin() {
     m_loggingIn = false;
     m_codeAsked.clear();
+    updateGuarded();
 }
 
 void Session::sendCode(const QString &code) {
@@ -154,7 +175,9 @@ void Session::cancelLogin() {
     if (!m_loggingIn || m_quitting)
         return;
     ++m_epoch;
+    m_message.clear();
     forgetLogin();
+    dropPassword();
     m_engine->cancelLogin();
     // It may have got through just before.
     check();
@@ -191,6 +214,7 @@ void Session::unlock(const QString &password) {
     ++m_epoch;
     m_message.clear();
     setExposed(true);
+    dropPassword(); // `password` is a copy
     setState(Unlocking);
     m_engine->api()->call("POST", "/unlock", QJsonObject{{"password", password}},
                           current([this](const ApiReply &reply) { unlocked(reply); }));
@@ -198,10 +222,20 @@ void Session::unlock(const QString &password) {
 
 void Session::unlocked(const ApiReply &reply) {
     if (reply.kind == ApiReply::Ok) {
-        m_engine->api()->call("POST", "/sync", std::nullopt, current([this](const ApiReply &sync) {
+        m_offline = false;
+        // Told before the sync is sent, so that whoever reads the vault now
+        // goes ahead of it: requests are answered in order.
+        const auto synchronised = current([this](const ApiReply &sync) {
             m_offline = sync.kind != ApiReply::Ok;
-            setState(Unlocked);
-        }));
+            emit changed();
+            if (!m_offline)
+                emit synced();
+        });
+        const auto stillOpen = current([this, synchronised] {
+            m_engine->api()->call("POST", "/sync", std::nullopt, synchronised);
+        });
+        setState(Unlocked);
+        stillOpen();
         return;
     }
     if (reply.kind == ApiReply::Unknown) {
@@ -222,6 +256,7 @@ void Session::unlocked(const ApiReply &reply) {
 void Session::lock() {
     if (m_quitting)
         return;
+    dropPassword(); // a start after a login goes on, but unlocks nothing
     if (m_loggingIn) {
         cancelLogin();
         return;
@@ -301,6 +336,7 @@ void Session::quit(std::function<void()> done) {
         forgetLogin();
         m_engine->cancelLogin();
     }
+    dropPassword();
     if (m_state == Unlocking || m_state == Unlocked)
         emit aboutToLock();
     setState(Starting);
@@ -316,6 +352,17 @@ void Session::quit(std::function<void()> done) {
 void Session::finishQuit() {
     if (const auto done = std::exchange(m_quitDone, {}))
         done();
+}
+
+// `bw` may still run, and hold the keys, but nobody can reach it any more.
+void Session::lost() {
+    if (m_quitting || m_state == Starting || !m_exposed)
+        return; // being dealt with, or nothing to lose: died() comes if it ended
+    if (m_state == Unlocked)
+        m_message = tr("bw stopped answering, so the vault was locked.");
+    else if (m_state == Unlocking)
+        m_message = tr("bw did not answer. Try again.");
+    endEngine();
 }
 
 void Session::died() {

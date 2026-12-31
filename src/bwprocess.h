@@ -48,7 +48,8 @@ public:
         Unknown, // it could not be found out, and the error says why
     };
 
-    // dataDir becomes `bw`'s own data folder, and is made if missing.
+    // dataDir becomes `bw`'s own data folder, with a home for it inside, and is
+    // made if missing.
     explicit BwProcess(const QString &dataDir, const QString &program = "bw", QObject *parent = nullptr);
     ~BwProcess() override;
 

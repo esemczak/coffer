@@ -10,6 +10,7 @@
   "bw did not answer. Try again.": "bw did not answer. Try again.",
   "bw did not open a private connection to Coffer.": "bw did not open a private connection to Coffer.",
   "bw is missing or can't be run. Run bin/get-bw to install it.": "bw is missing or can't be run. Run bin/get-bw to install it.",
+  "bw stopped answering, so the vault was locked.": "bw stopped answering, so the vault was locked.",
   "bw stopped unexpectedly. Your vault is locked.": "bw stopped unexpectedly. Your vault is locked.",
   "bw took too long and was stopped.": "bw took too long and was stopped.",
   "bw was stopped.": "bw was stopped.",

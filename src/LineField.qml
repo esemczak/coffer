@@ -17,6 +17,12 @@ FocusScope {
     implicitHeight: 46
     activeFocusOnTab: false // the input is
 
+    // Qt tells screen readers nothing about a secret input except that it is
+    // one, not even its name. So the name is on a group around it.
+    Accessible.role: Accessible.Grouping
+    Accessible.name: label
+    Accessible.ignored: !secret
+
     Mono {
         id: caption
         width: parent.width
@@ -32,6 +38,8 @@ FocusScope {
         anchors { left: parent.left; right: parent.right; top: caption.bottom; topMargin: 5 }
         focus: true
         activeFocusOnTab: true
+        Accessible.role: Accessible.EditableText
+        Accessible.name: field.label
         clip: true
         selectByMouse: true
         color: theme.foreground

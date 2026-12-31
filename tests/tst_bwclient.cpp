@@ -231,6 +231,47 @@ private slots:
         QVERIFY(pair.closedByClient());
     }
 
+    void tellsWhenTheConnectionIsLost_data() {
+        QTest::addColumn<QByteArray>("how");
+        QTest::addColumn<int>("told");
+        for (const char *how : {"no answer", "hung up", "hung up between", "garbage", "answered, then hung up"})
+            QTest::newRow(how) << QByteArray(how) << 1;
+        for (const char *how : {"detached", "attached anew", "deleted"})
+            QTest::newRow(how) << QByteArray(how) << 0;
+    }
+
+    void tellsWhenTheConnectionIsLost() {
+        QFETCH(QByteArray, how);
+        QFETCH(int, told);
+        Pair pair(how == "no answer" ? 50 : 60000);
+        int lost = 0;
+        connect(pair.client, &VaultApi::lost, this, [&] { ++lost; });
+        if (how != "hung up between")
+            pair.call("GET", "/one");
+        if (how == "garbage")
+            pair.say("nonsense\r\n\r\n");
+        if (how == "answered, then hung up")
+            pair.say(fine);
+        if (how.contains("hung up"))
+            pair.hangUp();
+        int fds[2];
+        QCOMPARE(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds), 0);
+        if (how == "detached")
+            pair.client->detach();
+        else if (how == "attached anew")
+            pair.client->attach(dup(fds[0]));
+        else if (how == "deleted")
+            delete std::exchange(pair.client, nullptr);
+        if (told)
+            QTRY_COMPARE(lost, told);
+        QTest::qWait(30);
+        QCOMPARE(lost, told);
+        if (how != "hung up between")
+            QCOMPARE(pair.replies.size(), 1);
+        close(fds[0]);
+        close(fds[1]);
+    }
+
     void timesOutOnlyWhileRunning() {
         Pair pair(50);
         QTest::qWait(80);

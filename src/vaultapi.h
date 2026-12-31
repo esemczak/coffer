@@ -34,4 +34,9 @@ public:
     // latest when this object goes. It may make another call or delete this.
     virtual void call(const QByteArray &method, const QByteArray &path, const std::optional<QJsonObject> &body,
                       Done done) = 0;
+
+signals:
+    // The connection failed by itself, and nothing works until there is a new
+    // one. Not told when it was closed on purpose.
+    void lost();
 };

@@ -40,6 +40,9 @@ private:
     };
     using Notifier = std::unique_ptr<QSocketNotifier, LaterDeleter>;
 
+    // The same, when it was not asked for: tells of it first, so that nobody
+    // takes the calls' ends for the whole story.
+    void lose();
     // Closes the socket and returns every call's end, for the caller to run
     // once nothing of this object is needed any more.
     QList<Finished> disconnectAll();

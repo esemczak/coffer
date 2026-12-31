@@ -1,3 +1,4 @@
+#include <QDir>
 #include <QFile>
 #include <QJsonObject>
 #include <QTemporaryDir>
@@ -75,27 +76,129 @@ private slots:
     }
 
     void unlockThenSync_data() {
-        QTest::addColumn<bool>("synced");
+        QTest::addColumn<bool>("works");
         QTest::newRow("online") << true;
         QTest::newRow("offline") << false;
     }
 
+    // Open as soon as `bw` says so. Whoever hears of it asks before the sync.
     void unlockThenSync() {
-        QFETCH(bool, synced);
-        if (!synced)
+        QFETCH(bool, works);
+        if (!works)
             m_engine->vault.replies["POST /sync"] = rawError;
+        QSignalSpy synced(m_session.get(), &Session::synced);
+        connect(m_session.get(), &Session::stateChanged, this, [this] {
+            if (m_session->state() == Session::Unlocked)
+                m_engine->vault.call("GET", "/first", std::nullopt, [](const ApiReply &) {});
+        });
         m_session->begin();
         m_engine->vault.hold = true;
         m_session->unlock(password);
         QCOMPARE(m_session->state(), Session::Unlocking);
         QCOMPARE(m_engine->vault.bodies.last(), (QJsonObject{{"password", password}}));
         m_engine->vault.release();
-        QCOMPARE(m_session->state(), Session::Unlocking); // not before the sync was tried
+        QCOMPARE(m_session->state(), Session::Unlocked);
+        QCOMPARE(m_engine->log, (QStringList{"check", "start", "POST /unlock", "GET /first", "POST /sync"}));
+        m_engine->vault.release();
+        QCOMPARE(synced.count(), 0);
+        QVERIFY(!m_session->offline());
         m_engine->vault.release();
         QCOMPARE(m_session->state(), Session::Unlocked);
-        QCOMPARE(m_engine->log, (QStringList{"check", "start", "POST /unlock", "POST /sync"}));
-        QCOMPARE(m_session->offline(), !synced);
+        QCOMPARE(m_session->offline(), !works);
+        QCOMPARE(synced.count(), works ? 1 : 0);
         QCOMPARE(m_session->message(), QString());
+    }
+
+    void lockedByAListenerIsNotSynced() {
+        connect(m_session.get(), &Session::stateChanged, this, [this] {
+            if (m_session->state() == Session::Unlocked)
+                m_session->lock();
+        });
+        m_session->begin();
+        m_session->unlock(password);
+        QCOMPARE(m_session->state(), Session::Locked);
+        QCOMPARE(m_engine->log, (QStringList{"check", "start", "POST /unlock", "POST /lock"}));
+    }
+
+    void syncEndsWithTheLock() {
+        m_session->begin();
+        m_engine->vault.hold = true;
+        m_session->unlock(password);
+        m_engine->vault.release();
+        QSignalSpy synced(m_session.get(), &Session::synced);
+        m_session->lock();
+        m_engine->vault.release();
+        QCOMPARE(synced.count(), 0);
+    }
+
+    void lostConnectionLocks_data() {
+        QTest::addColumn<QString>("during");
+        QTest::newRow("sync") << "sync";
+        QTest::newRow("another request") << "request";
+        QTest::newRow("nothing") << "nothing";
+        QTest::newRow("password check") << "check";
+    }
+
+    void lostConnectionLocks() {
+        QFETCH(QString, during);
+        m_session->begin();
+        if (during == "sync") {
+            m_engine->vault.hold = true;
+            m_session->unlock(password);
+            m_engine->vault.release();
+        } else {
+            m_session->unlock(password);
+            m_engine->vault.hold = true;
+        }
+        QCOMPARE(m_session->state(), Session::Unlocked);
+        if (during == "request")
+            m_engine->vault.call("GET", "/other", std::nullopt, [](const ApiReply &) {});
+        QList<bool> right;
+        if (during == "check")
+            m_session->checkPassword(password, [&](bool yes) { right << yes; });
+        QSignalSpy about(m_session.get(), &Session::aboutToLock);
+        m_engine->log.clear();
+        m_engine->holdStop = true;
+        m_engine->vault.lose();
+        QCOMPARE(about.count(), 1);
+        QCOMPARE(m_engine->log, QStringList{"stop"});
+        QCOMPARE(m_session->state(), Session::Starting);
+        QVERIFY(m_session->exposed());
+        m_engine->stopping();
+        QVERIFY(!m_session->exposed());
+        QCOMPARE(m_session->state(), Session::Locked);
+        QCOMPARE(m_session->message(), QString("bw stopped answering, so the vault was locked."));
+        QCOMPARE(right, during == "check" ? QList<bool>{false} : QList<bool>());
+    }
+
+    void lostWhileUnlockingOrLocking_data() {
+        QTest::addColumn<bool>("locking");
+        QTest::newRow("unlocking") << false;
+        QTest::newRow("locking") << true;
+    }
+
+    void lostWhileUnlockingOrLocking() {
+        QFETCH(bool, locking);
+        m_session->begin();
+        m_engine->vault.hold = true;
+        m_session->unlock(password);
+        if (locking)
+            m_session->lock();
+        m_engine->log.clear();
+        m_engine->vault.lose();
+        QCOMPARE(m_engine->log, (QStringList{"stop", "start"}));
+        QCOMPARE(m_session->state(), Session::Locked);
+        QVERIFY(!m_session->exposed());
+        // Locked when asked to: nothing to explain.
+        QCOMPARE(m_session->message().isEmpty(), locking);
+    }
+
+    void lostWhileLockedIsNothing() {
+        m_session->begin();
+        m_engine->log.clear();
+        m_engine->vault.lose();
+        QCOMPARE(m_engine->log, QStringList());
+        QCOMPARE(m_session->state(), Session::Locked);
     }
 
     void wrongPassword_data() {
@@ -265,10 +368,97 @@ private slots:
         m_session->sendCode("654321");
         QCOMPARE(m_engine->codes, (QStringList{"123456", "654321"}));
         m_engine->endLogin(true);
-        QCOMPARE(m_session->state(), Session::Locked);
         QVERIFY(!m_session->loggingIn());
         QCOMPARE(saved.count(), 1);
         QCOMPARE(saved[0], (QVariantList{"https://vault.example.com", "a@example.com"}));
+    }
+
+    // The password just given, and only once.
+    void loginUnlocks() {
+        m_engine->account = Engine::Account::LoggedOut;
+        m_session->begin();
+        m_session->logIn({}, "a@example.com", password, {});
+        m_engine->endLogin(true);
+        QCOMPARE(m_session->state(), Session::Unlocked);
+        QCOMPARE(m_engine->vault.bodies.first(), (QJsonObject{{"password", password}}));
+        QCOMPARE(m_engine->log.count("POST /unlock"), 1);
+        // Every later start waits for the person.
+        m_engine->account = Engine::Account::LoggedIn;
+        emit m_engine->died();
+        m_session->retry();
+        QCOMPARE(m_session->state(), Session::Locked);
+        QCOMPARE(m_engine->log.count("POST /unlock"), 1);
+    }
+
+    void keyLoginAsksForThePassword() {
+        m_engine->account = Engine::Account::LoggedOut;
+        m_session->begin();
+        m_session->logInWithKey({}, "user.1", "secret");
+        QVERIFY(m_session->guarded());
+        m_engine->endLogin(true);
+        QCOMPARE(m_session->state(), Session::Locked);
+        QVERIFY(!m_session->guarded());
+        QVERIFY(!m_engine->log.contains("POST /unlock"));
+    }
+
+    void loginPasswordIsDropped_data() {
+        QTest::addColumn<QString>("by");
+        for (const char *by : {"failed login", "cancel", "lock during login", "lock during start", "failed start",
+                               "quit during login", "quit during start"})
+            QTest::newRow(by) << by;
+    }
+
+    void loginPasswordIsDropped() {
+        QFETCH(QString, by);
+        m_engine->account = Engine::Account::LoggedOut;
+        m_session->begin();
+        m_engine->holdStart = true;
+        m_session->logIn({}, "a@example.com", password, {});
+        // From here on the account counts as logged in, so what follows starts
+        // `bw` and would unlock with a password still kept.
+        m_engine->account = Engine::Account::LoggedIn;
+        if (by == "failed login") {
+            m_engine->endLogin(false, "Wrong.");
+            QVERIFY(!m_session->guarded());
+            m_session->logInWithKey({}, "user.1", "secret");
+            m_engine->endLogin(true);
+        } else if (by == "cancel") {
+            m_session->cancelLogin();
+        } else if (by == "lock during login") {
+            m_session->lock();
+        } else if (by == "quit during login") {
+            m_session->quit([] {});
+        } else {
+            m_engine->endLogin(true);
+            QCOMPARE(m_session->state(), Session::Starting);
+            if (by == "lock during start")
+                m_session->lock();
+            if (by == "quit during start")
+                m_session->quit([] {});
+        }
+        if (m_engine->starting)
+            std::exchange(m_engine->starting, {})(by != "failed start", by == "failed start" ? "No." : "");
+        if (by == "failed start") {
+            QCOMPARE(m_session->state(), Session::Broken);
+            m_session->retry();
+            std::exchange(m_engine->starting, {})(true, {});
+        }
+        if (!by.startsWith("quit"))
+            QCOMPARE(m_session->state(), Session::Locked);
+        QVERIFY(!m_engine->log.contains("POST /unlock"));
+        QVERIFY(!m_session->guarded()); // nothing kept
+    }
+
+    void cancelClearsTheMessage() {
+        m_engine->account = Engine::Account::LoggedOut;
+        m_session->begin();
+        m_session->logIn({}, "a@example.com", password, {});
+        m_engine->ask(Engine::Code::TwoStep);
+        m_session->sendCode("bad");
+        QVERIFY(!m_session->message().isEmpty());
+        m_session->cancelLogin();
+        QCOMPARE(m_session->state(), Session::LoggedOut);
+        QCOMPARE(m_session->message(), QString());
     }
 
     void failedLoginSaysWhy() {
@@ -406,8 +596,6 @@ private slots:
         session.begin();
         QTRY_COMPARE(session.state(), Session::LoggedOut);
         session.logIn({}, "a@example.com", password, {});
-        QTRY_COMPARE(session.state(), Session::Locked);
-        session.unlock(password);
         QTRY_COMPARE(session.state(), Session::Unlocked);
         session.lock();
         QTRY_VERIFY(!session.exposed());
@@ -418,6 +606,38 @@ private slots:
         bool ended = false;
         session.quit([&] { ended = true; });
         QTRY_VERIFY(ended);
+    }
+
+    // `bw` takes the request and never answers it.
+    void silentBwLocks_data() {
+        QTest::addColumn<QByteArray>("path");
+        QTest::newRow("sync") << QByteArray("/sync");
+        QTest::newRow("another request") << QByteArray("/list/object/items");
+    }
+
+    void silentBwLocks() {
+        QFETCH(QByteArray, path);
+        QTemporaryDir dir;
+        const QString data = dir.filePath("bw");
+        QVERIFY(QDir().mkpath(data));
+        for (const auto &[name, text] : {std::pair<QString, QByteArray>{"account", "in"}, {"mute", path}}) {
+            QFile file(data + "/" + name);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(text);
+        }
+        BwEngine engine(data, QFINDTESTDATA("fake-bw"), 300);
+        Session session(&engine);
+        session.begin();
+        QTRY_COMPARE(session.state(), Session::Locked);
+        session.unlock(password);
+        QTRY_COMPARE(session.state(), Session::Unlocked);
+        if (path != "/sync")
+            engine.api()->call("GET", path, std::nullopt, [](const ApiReply &) {});
+        QTRY_COMPARE(session.state(), Session::Locked);
+        QVERIFY2(session.message().contains("stopped answering"), qPrintable(session.message()));
+        QVERIFY(!session.exposed());
+        session.unlock(password); // on the new connection
+        QTRY_COMPARE(session.state(), Session::Unlocked);
     }
 
     void settingsKeepTheirValues() {

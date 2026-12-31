@@ -1,3 +1,4 @@
+#include <QAccessible>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -34,6 +35,23 @@ QQuickItem *find(QQuickItem *from, const QString &name) {
     return nullptr;
 }
 
+class FakeIdle : public IdleWatch {
+public:
+    void watch(int ms) override { watched << ms; }
+    QList<int> watched;
+};
+
+QStringList spoken; // what screen readers were told of changes
+
+void hear(QAccessibleEvent *event) {
+    if (event->type() == QAccessible::TextInserted)
+        spoken << static_cast<QAccessibleTextInsertEvent *>(event)->textInserted();
+    else if (event->type() == QAccessible::TextUpdated)
+        spoken << static_cast<QAccessibleTextUpdateEvent *>(event)->textInserted();
+    else if (event->type() == QAccessible::ValueChanged)
+        spoken << static_cast<QAccessibleValueChangeEvent *>(event)->value().toString();
+}
+
 } // namespace
 
 // The real window, with a fake `bw` behind it.
@@ -46,6 +64,7 @@ private:
     std::unique_ptr<Theme> m_theme;
     std::unique_ptr<Settings> m_settings;
     std::unique_ptr<FakeEngine> m_engine;
+    FakeIdle *m_idle = nullptr;
     std::unique_ptr<LockSignals> m_signals;
     std::unique_ptr<Backend> m_backend;
     std::unique_ptr<QQmlApplicationEngine> m_qml;
@@ -119,7 +138,10 @@ private slots:
         m_engine = std::make_unique<FakeEngine>();
         m_engine->vault.replies["GET /list/object/items"] = {
             ApiReply::Ok, QJsonObject{{"object", "list"}, {"data", QJsonArray{1, 2, 3}}}, {}};
-        m_signals = std::make_unique<LockSignals>(LockSignals::Sources());
+        LockSignals::Sources sources;
+        sources.idle = m_idle = new FakeIdle;
+        sources.minuteMs = 1;
+        m_signals = std::make_unique<LockSignals>(sources);
     }
 
     void cleanup() {
@@ -151,10 +173,9 @@ private slots:
             QCOMPARE(scene(), QString("breach"));
             QVERIFY(!shown("granted"));
             QVERIFY(!shown("vault"));
-            if (i == 0)
-                m_engine->vault.release(); // unlocked, but not synced
         }
-        m_engine->vault.release();
+        m_engine->vault.release(); // unlocked; the sync may take its time
+        QCOMPARE(m_engine->log.mid(2), (QStringList{"POST /unlock", "GET /list/object/items", "POST /sync"}));
         QTRY_COMPARE(scene(), QString("granted"));
         QVERIFY(shown("granted"));
         QVERIFY(!shown("vault"));
@@ -162,6 +183,12 @@ private slots:
         QVERIFY(shown("vault"));
         m_engine->vault.release();
         QCOMPARE(text("itemCount"), QString("3 items"));
+        // A sync that worked may have brought more.
+        m_engine->vault.replies["GET /list/object/items"].data = QJsonObject{{"data", QJsonArray{1, 2, 3, 4}}};
+        m_engine->vault.release();
+        QCOMPARE(m_engine->log.last(), QString("GET /list/object/items"));
+        m_engine->vault.release();
+        QCOMPARE(text("itemCount"), QString("4 items"));
     }
 
     // The answer comes before most cells have locked.
@@ -322,6 +349,82 @@ private slots:
         QCOMPARE(shown("lockEffect"), effect);
     }
 
+    // The wiring all automatic locking hangs on.
+    void idleLocks() {
+        m_settings->setIdleMinutes(7);
+        open();
+        QCOMPARE(m_idle->watched, QList<int>());
+        m_engine->vault.hold = true;
+        submit();
+        QCOMPARE(m_idle->watched, QList<int>{7}); // from the password on
+        m_engine->vault.release();
+        m_settings->setIdleMinutes(9);
+        QCOMPARE(m_idle->watched, (QList<int>{7, 9}));
+        m_engine->vault.release();
+        m_engine->vault.release();
+        m_engine->vault.release();
+        m_engine->log.clear();
+        emit m_idle->idle();
+        QCOMPARE(m_backend->session()->state(), Session::Locked);
+        QCOMPARE(m_engine->log, QStringList{"POST /lock"});
+        QCOMPARE(m_idle->watched, (QList<int>{7, 9})); // not before `bw` agrees
+        m_engine->vault.release();
+        QCOMPARE(m_idle->watched, (QList<int>{7, 9, 0}));
+    }
+
+    void idleCancelsLogin_data() {
+        QTest::addColumn<bool>("starting");
+        QTest::newRow("at the code") << false;
+        QTest::newRow("while bw starts") << true;
+    }
+
+    void idleCancelsLogin() {
+        QFETCH(bool, starting);
+        m_engine->account = Engine::Account::LoggedOut;
+        open();
+        m_engine->holdStart = true;
+        type("a@example.com");
+        press(Qt::Key_Return);
+        submit();
+        QCOMPARE(m_idle->watched, QList<int>{15});
+        if (starting)
+            m_engine->endLogin(true);
+        else
+            m_engine->ask(Engine::Code::TwoStep);
+        QCOMPARE(m_idle->watched, QList<int>{15});
+        emit m_idle->idle();
+        QCOMPARE(m_idle->watched, (QList<int>{15, 0}));
+        if (starting)
+            std::exchange(m_engine->starting, {})(true, {});
+        QVERIFY(shown(starting ? "masterPassword" : "email"));
+        QVERIFY(!m_engine->log.contains("POST /unlock"));
+    }
+
+    void lockKeyDuringTheEffect_data() {
+        QTest::addColumn<bool>("answered");
+        QTest::newRow("before the reply") << false;
+        QTest::newRow("after the reply") << true;
+    }
+
+    void lockKeyDuringTheEffect() {
+        QFETCH(bool, answered);
+        open();
+        item("gate")->setProperty("tick", 1000);
+        m_engine->vault.hold = true;
+        submit();
+        if (answered)
+            m_engine->vault.release();
+        QCOMPARE(scene(), QString("breach"));
+        QTest::keyClick(m_window, Qt::Key_L, Qt::ControlModifier);
+        QCOMPARE(m_engine->log.last(), QString("POST /lock"));
+        QCOMPARE(scene(), QString("prompt"));
+        while (!m_engine->vault.waiting.isEmpty())
+            m_engine->vault.release();
+        QCOMPARE(m_backend->session()->state(), Session::Locked);
+        QVERIFY(!m_backend->session()->exposed());
+        QVERIFY(!shown("vault"));
+    }
+
     void lockDuringTheEffect() {
         open();
         m_engine->vault.hold = true;
@@ -359,9 +462,10 @@ private slots:
         QVERIFY(text("codeQuestion").contains("authenticator"));
         type("654321");
         press(Qt::Key_Return);
+        m_engine->vault.hold = true;
         m_engine->endLogin(true);
-        QVERIFY(shown("masterPassword"));
-        submit();
+        // Straight on to the vault, with the effect.
+        QCOMPARE(scene(), QString("breach"));
         QCOMPARE(m_engine->vault.bodies.first()["password"].toString(), password);
 
         QCOMPARE(m_settings->server(), QString("https://vault.bitwarden.com"));
@@ -406,6 +510,19 @@ private slots:
         press(Qt::Key_Escape);
         QVERIFY(m_engine->log.contains("cancel"));
         QVERIFY(shown("email"));
+        // The method was that account's.
+        type(password);
+        click("email");
+        type("x");
+        click("logIn");
+        QCOMPARE(m_engine->given.method, QString());
+        m_engine->endLogin(false, BwProcess::needsMethod());
+        QCOMPARE(item("method")->property("index").toInt(), 0);
+        item("method")->setProperty("index", 1);
+        type(password);
+        item("server")->setProperty("index", 0);
+        click("logIn");
+        QCOMPARE(m_engine->given.method, QString());
     }
 
     void logsInWithKey() {
@@ -473,6 +590,46 @@ private slots:
         QTRY_COMPARE(finished.count(), 1);
         QTest::qWait(120);
         QCOMPARE(finished.count(), 1);
+    }
+
+    void screenReadersKnowTheControls() {
+        QAccessible::setActive(true);
+        const auto old = QAccessible::installUpdateHandler(hear);
+        spoken.clear();
+        m_engine->account = Engine::Account::LoggedOut;
+        open();
+        const auto spokenOf = [](QQuickItem *target) { return QAccessible::queryAccessibleInterface(target); };
+        const auto check = [&](QQuickItem *target, QAccessible::Role role, const QString &name) {
+            auto *found = spokenOf(target);
+            QVERIFY2(found, qPrintable(name));
+            QCOMPARE(found->role(), role);
+            QCOMPARE(found->text(QAccessible::Name), name);
+        };
+        check(item("logIn"), QAccessible::Button, "Log in");
+        check(item("server"), QAccessible::Grouping, "Server");
+        check(find(item("server"), "option1"), QAccessible::RadioButton, "bitwarden.eu");
+        QVERIFY(spokenOf(find(item("server"), "option0"))->state().checked);
+        check(item("emailInput"), QAccessible::EditableText, "Email");
+        // Qt gives a secret input no name, so the group around it has it.
+        check(item("loginPassword"), QAccessible::Grouping, "Master password");
+        QCOMPARE(spokenOf(item("loginPasswordInput"))->role(), QAccessible::EditableText);
+        QVERIFY(!spokenOf(item("emailInput"))->state().passwordEdit);
+        QVERIFY(spokenOf(item("loginPasswordInput"))->state().passwordEdit);
+
+        item("loginPassword")->forceActiveFocus();
+        type(password);
+        QCOMPARE(text("loginPassword"), password);
+        auto *secret = spokenOf(item("loginPasswordInput"));
+        for (int kind = QAccessible::Name; kind <= QAccessible::Accelerator; ++kind)
+            QVERIFY(!secret->text(QAccessible::Text(kind)).contains("invented"));
+        if (auto *whole = secret->textInterface())
+            QVERIFY(!whole->text(0, whole->characterCount()).contains("invented"));
+        if (auto *value = secret->valueInterface())
+            QVERIFY(!value->currentValue().toString().contains("invented"));
+        // Said letter by letter, it would be the same.
+        QVERIFY2(!spoken.join(QString()).contains("invented"), qPrintable(spoken.join('|')));
+        QAccessible::installUpdateHandler(old);
+        QAccessible::setActive(false);
     }
 
     void staysInsideTheWindow_data() {

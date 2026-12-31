@@ -11,6 +11,10 @@ FocusScope {
 
     implicitHeight: row.y + row.implicitHeight + 4
     activeFocusOnTab: true
+    Accessible.role: Accessible.Grouping
+    Accessible.name: label
+    Accessible.description: options[index] ?? ""
+    Accessible.focusable: true
     Keys.onLeftPressed: index = Math.max(0, index - 1)
     Keys.onRightPressed: index = Math.min(options.length - 1, index + 1)
 
@@ -32,9 +36,15 @@ FocusScope {
             model: choice.options
             delegate: Rectangle {
                 id: option
+                objectName: "option" + index
                 required property int index
                 required property string modelData
                 readonly property bool chosen: index === choice.index
+                Accessible.role: Accessible.RadioButton
+                Accessible.name: modelData
+                Accessible.checkable: true
+                Accessible.checked: chosen
+                Accessible.onPressAction: choice.index = index
                 width: name.implicitWidth + 14
                 height: 26
                 radius: theme.radius

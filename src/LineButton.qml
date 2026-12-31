@@ -14,6 +14,11 @@ Rectangle {
     color: activeFocus ? theme.accent : pointer.hovered ? theme.line : "transparent"
     border { width: 1; color: activeFocus ? theme.accent : theme.dim }
 
+    Accessible.role: Accessible.Button
+    Accessible.name: text
+    Accessible.focusable: true
+    Accessible.onPressAction: button.clicked()
+
     Keys.onReturnPressed: button.clicked()
     Keys.onEnterPressed: button.clicked()
     Keys.onSpacePressed: button.clicked()

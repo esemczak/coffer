@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDBusConnection>
+#include <QDBusMessage>
 #include <QLocalSocket>
 #include <QObject>
 #include <QTimer>
@@ -37,9 +38,10 @@ signals:
 
 private slots:
     void sleeping(bool before);
-    void screenLocking();
+    void sessionLocking(const QDBusMessage &message);
 
 private:
+    void screenLocking();
     void watchIdle();
     void holdSleep();
     void letSleep();

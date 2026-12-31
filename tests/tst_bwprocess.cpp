@@ -184,7 +184,7 @@ private slots:
 
     void passesOnlyWhatItNeeds() {
         const QByteArrayList dropped{"BW_SESSION", "BW_CLIENTSECRET", "NODE_OPTIONS", "NODE_TLS_REJECT_UNAUTHORIZED",
-                                     "BITWARDENCLI_DEBUG", "XDG_CONFIG_HOME"};
+                                     "BITWARDENCLI_DEBUG", "XDG_DATA_HOME"};
         for (const QByteArray &name : dropped)
             qputenv(name, "x");
         qputenv("BITWARDENCLI_APPDATA_DIR", "/nonexistent");
@@ -197,6 +197,14 @@ private slots:
         close(started.fd);
 
         QCOMPARE(calls().constFirst()["folder"].toString(), m_data);
+        // A home of its own: in ours it would talk to the official app.
+        const QJsonObject homes = calls().constFirst()["homes"].toObject();
+        QCOMPARE(homes.size(), 3);
+        for (const QString &name : homes.keys()) {
+            const QJsonArray home = homes[name].toArray();
+            QVERIFY2(home[0].toString().startsWith(m_data + "/"), qPrintable(name + ": " + home[0].toString()));
+            QCOMPARE(home[1].toInt(), 0700);
+        }
         const QStringList names = strings(calls().constFirst()["env"]);
         for (const QByteArray &name : dropped)
             QVERIFY2(!names.contains(name), name);

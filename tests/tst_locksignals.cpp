@@ -1,5 +1,9 @@
 #include <QDBusConnection>
+#include <QDBusArgument>
 #include <QDBusMessage>
+#include <QDBusMetaType>
+#include <QDBusVariant>
+#include <QDBusVirtualObject>
 #include <QDBusUnixFileDescriptor>
 #include <QKeyEvent>
 #include <QLocalServer>
@@ -21,6 +25,40 @@
 
 #include "ext-idle-notify-v1-server-protocol.h"
 #include "locksignals.h"
+
+// The type of a logind session's User property.
+struct SessionUser {
+    uint id = 0;
+    QDBusObjectPath path{"/org/freedesktop/login1/user"};
+};
+Q_DECLARE_METATYPE(SessionUser)
+QDBusArgument &operator<<(QDBusArgument &argument, const SessionUser &user) {
+    argument.beginStructure();
+    argument << user.id << user.path;
+    argument.endStructure();
+    return argument;
+}
+const QDBusArgument &operator>>(const QDBusArgument &argument, SessionUser &user) {
+    argument.beginStructure();
+    argument >> user.id >> user.path;
+    argument.endStructure();
+    return argument;
+}
+
+// A logind session that tells whose it is, or answers with something else.
+class FakeSession : public QDBusVirtualObject {
+public:
+    QVariant user;
+    bool asked = false;
+
+    QString introspect(const QString &) const override { return {}; }
+    bool handleMessage(const QDBusMessage &message, const QDBusConnection &connection) override {
+        asked = message.arguments() == QVariantList{"org.freedesktop.login1.Session", "User"};
+        connection.send(user.isValid() ? message.createReply(QVariant::fromValue(QDBusVariant(user)))
+                                       : message.createErrorReply(QDBusError::AccessDenied, "No."));
+        return true;
+    }
+};
 
 // Plays logind's part on a bus of the test's own.
 class FakeLogind : public QObject {
@@ -251,6 +289,34 @@ private slots:
         QTRY_COMPARE(m_reasons, QStringList{"screen"});
     }
 
+    void onlyOurSessionsLock_data() {
+        QTest::addColumn<QVariant>("user");
+        QTest::addColumn<bool>("locks");
+        qDBusRegisterMetaType<SessionUser>();
+        QTest::newRow("ours") << QVariant::fromValue(SessionUser{getuid()}) << true;
+        QTest::newRow("somebody else's") << QVariant::fromValue(SessionUser{getuid() + 1}) << false;
+        QTest::newRow("refused") << QVariant() << true;
+        QTest::newRow("nonsense") << QVariant("text") << true;
+    }
+
+    void onlyOurSessionsLock() {
+        QFETCH(QVariant, user);
+        QFETCH(bool, locks);
+        const QString path = "/org/freedesktop/login1/session/_32";
+        FakeSession session;
+        session.user = user;
+        QVERIFY(logindSide().registerVirtualObject(path, &session));
+        useBus();
+        m_signals->setActive(true);
+        say(path, "org.freedesktop.login1.Session", "Lock");
+        QTRY_VERIFY(session.asked);
+        if (locks)
+            QTRY_COMPARE(m_reasons, QStringList{"screen"});
+        QTest::qWait(50);
+        QCOMPARE(m_reasons, locks ? QStringList{"screen"} : QStringList());
+        logindSide().unregisterObject(path);
+    }
+
     void holdsSleepWhileActive() {
         useBus();
         QTest::qWait(30);
@@ -323,6 +389,46 @@ private slots:
         // Opened behind a screen that is locked already.
         m_signals->setActive(true);
         QTRY_COMPARE(m_reasons, (QStringList{"screen", "screen"}));
+    }
+
+    void asksHyprlandAtOnce() {
+        QLocalServer hyprland;
+        QVERIFY(hyprland.listen(m_dir.filePath("hyprland-once")));
+        LockSignals::Sources sources;
+        sources.hyprland = hyprland.fullServerName();
+        use(sources);
+        m_signals->setActive(true);
+        QTRY_VERIFY_WITH_TIMEOUT(hyprland.hasPendingConnections(), 1000);
+    }
+
+    void hyprlandRecovers_data() {
+        QTest::addColumn<QByteArray>("bad"); // empty: no answer at all
+        QTest::newRow("silent") << QByteArray();
+        QTest::newRow("broken") << QByteArray("{\"locked\": tr");
+        QTest::newRow("not JSON") << QByteArray("unknown request");
+    }
+
+    void hyprlandRecovers() {
+        QFETCH(QByteArray, bad);
+        QLocalServer hyprland;
+        QVERIFY(hyprland.listen(m_dir.filePath("hyprland-bad")));
+        int asked = 0;
+        connect(&hyprland, &QLocalServer::newConnection, this, [&] {
+            auto *socket = hyprland.nextPendingConnection();
+            connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+            connect(socket, &QLocalSocket::readyRead, this, [&, socket] {
+                socket->readAll();
+                socket->write(++asked <= 3 ? bad : QByteArray("{\"locked\": true}"));
+                socket->flush();
+            });
+        });
+        LockSignals::Sources sources;
+        sources.hyprland = hyprland.fullServerName();
+        sources.screenMs = 20;
+        use(sources);
+        m_signals->setActive(true);
+        QTRY_COMPARE(m_reasons, QStringList{"screen"});
+        QVERIFY(asked > 3); // by the good answer, not by a bad one
     }
 
     void watchesIdleWhileActive() {

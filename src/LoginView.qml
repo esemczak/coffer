@@ -38,6 +38,12 @@ GatePanel {
             session.logIn(at, email.text, given, pickMethod ? methods[method.index] : "")
     }
 
+    // It was another account's.
+    function forgetMethod() {
+        pickMethod = false
+        method.index = 0
+    }
+
     // To the first field still empty.
     function focusForm() {
         const fields = [ownServer ? address : null, withKey ? clientId : email, withKey ? clientSecret : password]
@@ -85,6 +91,7 @@ GatePanel {
         visible: view.step === "form"
         label: qsTr("Server")
         options: ["bitwarden.com", "bitwarden.eu", qsTr("Other")]
+        onIndexChanged: view.forgetMethod()
     }
     LineField {
         id: address
@@ -92,6 +99,7 @@ GatePanel {
         Layout.fillWidth: true
         visible: view.step === "form" && view.ownServer
         label: qsTr("Address, starting with https://")
+        onTextChanged: view.forgetMethod()
         onAccepted: (view.withKey ? clientId : email).forceActiveFocus()
     }
     LineField {
@@ -101,6 +109,7 @@ GatePanel {
         visible: view.step === "form" && !view.withKey
         focus: true
         label: qsTr("Email")
+        onTextChanged: view.forgetMethod()
         onAccepted: password.forceActiveFocus()
     }
     LineField {

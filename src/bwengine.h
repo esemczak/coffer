@@ -8,7 +8,8 @@ class BwEngine : public Engine {
     Q_OBJECT
 
 public:
-    explicit BwEngine(const QString &dataDir, const QString &program = "bw", QObject *parent = nullptr);
+    explicit BwEngine(const QString &dataDir, const QString &program = "bw", int requestMs = 60000,
+                      QObject *parent = nullptr);
 
     void start(Done done) override;
     void stop(std::function<void()> ended) override;

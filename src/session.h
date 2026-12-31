@@ -42,6 +42,10 @@ public:
     // password until it has confirmed a lock, or is gone.
     bool exposed() const { return m_exposed; }
 
+    // Whether there is something a lock must take away: the vault, or a login
+    // under way with its password.
+    bool guarded() const { return m_guarded; }
+
     void begin(); // once, when everything is connected
     Q_INVOKABLE void retry(); // out of Broken
 
@@ -52,7 +56,7 @@ public:
     Q_INVOKABLE void logOut(); // while locked
 
     Q_INVOKABLE void unlock(const QString &password);
-    // Safe at any time. A login under way is given up.
+    // Safe at any time. A login under way is given up, and its password dropped.
     void lock();
     // Whether this is the master password, asked while the vault is open. It
     // stays open either way.
@@ -66,7 +70,9 @@ signals:
     void stateChanged();
     // Whatever came from the vault must go now.
     void aboutToLock();
-    void exposedChanged();
+    void guardedChanged();
+    // The first sync after an unlock worked: read everything again.
+    void synced();
     // `email` is empty after a login with an API key.
     void loggedIn(QString server, QString email);
 
@@ -81,6 +87,8 @@ private:
 
     void setState(State state);
     void setExposed(bool exposed);
+    void dropPassword();
+    void updateGuarded();
     void check();
     void start();
     void logIn(const Engine::Login &login);
@@ -91,6 +99,7 @@ private:
     void endEngine();
     void finishQuit();
     void died();
+    void lost();
 
     Engine *const m_engine;
     State m_state = Starting;
@@ -101,6 +110,10 @@ private:
     QString m_codeAsked;
     bool m_needsMethod = false;
     bool m_exposed = false;
+    bool m_guarded = false;
+    // From a login with email, until the start after it has unlocked the vault
+    // with it. The person would have to type it twice otherwise.
+    QString m_password;
     quint64 m_epoch = 0; // raised by whatever makes answers still on their way meaningless
     quint64 m_seals = 0;
     quint64 m_sealing = 0; // the lock being confirmed, or 0

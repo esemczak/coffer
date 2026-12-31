@@ -4,7 +4,7 @@
 Each run appends a line of JSON to `calls` in its data folder: its arguments,
 the names of its environment variables, and so on. The test steers it through
 files there: `serve`, `login`, `logout` and `account` hold what to do instead of working,
-and `prompts` what `login` asks for first.
+`prompts` what `login` asks for first, and `mute` a path `serve` never answers.
 """
 import ctypes, json, os, resource, signal, socket, stat, sys, time
 
@@ -40,9 +40,15 @@ def told(name):
         return ""
 
 
+def mode_of(path):
+    return stat.S_IMODE(os.stat(path).st_mode) if path and os.path.isdir(path) else None
+
+
 def record(**more):
     line = {"args": args, "env": sorted(os.environ), "pid": os.getpid(), "folder": folder,
             "mode": stat.S_IMODE(os.stat(folder).st_mode), "fds": descriptors, "death": death_signal(),
+            "homes": {name: [os.environ.get(name), mode_of(os.environ.get(name))]
+                      for name in ("HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME")},
             "core": resource.getrlimit(resource.RLIMIT_CORE)[0], **more}
     with open(f"{folder}/calls", "a") as file:
         file.write(json.dumps(line) + "\n")
@@ -74,6 +80,8 @@ def serve():
             head, waiting = waiting.split(b"\r\n\r\n", 1)
             if head.startswith(b"GET /die "):
                 os._exit(3)
+            if (mute := told("mute")) and f" {mute} ".encode() in head:
+                continue
             body = b'{"success":true,"data":{"status":"locked"}}'
             sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
     if todo == "stubborn":

@@ -29,10 +29,20 @@ public:
 
     static ApiReply ok() { return {ApiReply::Ok, {}, {}}; }
 
-    // Answers the oldest call.
+    // Answers the oldest call, if any.
     void release() {
+        if (waiting.isEmpty())
+            return;
         const auto next = waiting.takeFirst();
         next.second(replies.value(next.first, ok()));
+    }
+
+    // As BwClient does when `bw` stops answering.
+    void lose() {
+        const auto unanswered = std::exchange(waiting, {});
+        emit lost();
+        for (const auto &call : unanswered)
+            call.second({ApiReply::Unknown, {}, {}});
     }
 
     QStringList *log = nullptr;
@@ -48,7 +58,10 @@ public:
 
     void start(Done done) override {
         log << "start";
-        done(startError.isEmpty(), startError);
+        if (holdStart)
+            starting = std::move(done);
+        else
+            done(startError.isEmpty(), startError);
     }
     void stop(std::function<void()> ended) override {
         log << "stop";
@@ -102,6 +115,8 @@ public:
     QString startError;
     bool holdStop = false;
     std::function<void()> stopping;
+    bool holdStart = false;
+    Done starting;
     Login given;
     std::function<void(Code)> ask;
     Done finish;

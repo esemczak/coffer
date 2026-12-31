@@ -19,7 +19,9 @@ ApplicationWindow {
     Material.foreground: theme.foreground
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
-    readonly property bool open: backend.session.stage === "unlocked" && gate.scene === "open"
+    readonly property bool unlocking: backend.session.stage === "unlocking"
+    readonly property bool unlocked: backend.session.stage === "unlocked"
+    readonly property bool open: unlocked && gate.scene === "open"
 
     // Out of sight at once; the rest takes a moment, and ends the app.
     onClosing: close => {
@@ -30,7 +32,8 @@ ApplicationWindow {
 
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
     Shortcut { sequence: "Q"; enabled: win.open; onActivated: win.close() }
-    Shortcut { sequence: "Ctrl+L"; enabled: win.open; onActivated: backend.lock() }
+    // Also in the middle of the unlock effect.
+    Shortcut { sequence: "Ctrl+L"; enabled: win.unlocking || win.unlocked; onActivated: backend.lock() }
     Shortcut {
         sequence: "Shift+T"
         enabled: win.open

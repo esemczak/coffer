@@ -29,18 +29,27 @@ QString stopped() {
     return BwProcess::tr("bw was stopped.");
 }
 
+QList<std::pair<QString, QString>> homes(const QString &dataDir) {
+    const QString home = dataDir + "/home";
+    return {{"HOME", home}, {"XDG_CACHE_HOME", home + "/.cache"}, {"XDG_CONFIG_HOME", home + "/.config"}};
+}
+
 // What `bw` needs of our environment, and nothing that moves its data, picks
 // another server, loads code into it or turns off certificate checks.
 QProcessEnvironment cleanEnvironment(const QString &dataDir) {
     const auto ours = QProcessEnvironment::systemEnvironment();
     QProcessEnvironment environment;
-    for (const char *name : {"PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR",
+    for (const char *name : {"PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR",
                              "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
                              // For a server with its own certificate.
                              "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"})
         if (ours.contains(name))
             environment.insert(name, ours.value(name));
     environment.insert("BITWARDENCLI_APPDATA_DIR", dataDir);
+    // A home of its own. In ours it would connect to the official app, through
+    // the socket in ~/.cache/com.bitwarden.desktop.
+    for (const auto &[name, folder] : homes(dataDir))
+        environment.insert(name, folder);
     // A question becomes an error instead of waiting for a typed answer. Only
     // `bw login` may ask.
     environment.insert("BW_NOINTERACTION", "true");
@@ -273,8 +282,13 @@ QProcess *BwProcess::newProcess(const QStringList &arguments, int inheritedFd) {
 bool BwProcess::makeDataDir() const {
     constexpr auto owner = QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner;
     QDir().mkpath(QFileInfo(m_dataDir).absolutePath());
-    QDir().mkdir(m_dataDir, owner);
-    return QFile::setPermissions(m_dataDir, owner) && QFileInfo(m_dataDir).isDir();
+    QStringList folders{m_dataDir};
+    for (const auto &[name, folder] : homes(m_dataDir))
+        folders << folder;
+    return std::all_of(folders.begin(), folders.end(), [owner](const QString &folder) {
+        QDir().mkdir(folder, owner);
+        return QFile::setPermissions(folder, owner) && QFileInfo(folder).isDir();
+    });
 }
 
 void BwProcess::launchServe() {

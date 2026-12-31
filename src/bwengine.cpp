@@ -1,7 +1,7 @@
 #include "bwengine.h"
 
-BwEngine::BwEngine(const QString &dataDir, const QString &program, QObject *parent)
-    : Engine(parent), m_process(dataDir, program) {
+BwEngine::BwEngine(const QString &dataDir, const QString &program, int requestMs, QObject *parent)
+    : Engine(parent), m_process(dataDir, program), m_client(requestMs) {
     connect(&m_process, &BwProcess::died, this, [this] {
         m_client.detach();
         emit died();

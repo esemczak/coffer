@@ -49,12 +49,15 @@ FocusScope {
         target: gate.session
         function onStateChanged() {
             const stage = gate.session.stage
-            if (stage === "unlocked") {
+            if (stage === "unlocking") {
+                if (gate.effects)
+                    gate.show("breach")
+            } else if (stage === "unlocked") {
                 if (gate.scene !== "breach")
                     gate.show("open")
             } else if (stage === "locked" && gate.scene === "breach" && gate.session.message !== "") {
                 gate.show("denied")
-            } else if (stage !== "unlocking") {
+            } else {
                 gate.show("prompt")
             }
         }
@@ -129,11 +132,7 @@ FocusScope {
             id: unlockView
             anchors.fill: parent
             visible: !gate.busy && (gate.session.stage === "locked" || gate.session.stage === "unlocking")
-            onSubmitted: password => {
-                if (gate.effects)
-                    gate.show("breach")
-                gate.session.unlock(password)
-            }
+            onSubmitted: password => gate.session.unlock(password)
             onTyped: {
                 gate.typed()
                 if (gate.scene === "denied") // enough of it

@@ -1,9 +1,11 @@
 #include "locksignals.h"
 
-#include <QDBusMessage>
+#include <QDBusArgument>
+#include <QDBusObjectPath>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDBusUnixFileDescriptor>
+#include <QDBusVariant>
 #include <QJsonDocument>
 #include <QJsonObject>
 
@@ -15,6 +17,25 @@ namespace {
 const QString logind = "org.freedesktop.login1";
 const QString manager = "org.freedesktop.login1.Manager";
 const QString managerPath = "/org/freedesktop/login1";
+
+// Whether logind's answer names another user than this one.
+bool isSomebodyElse(const QDBusPendingCall &call) {
+    const QDBusPendingReply<QDBusVariant> reply = call;
+    if (reply.isError())
+        return false;
+    const QVariant value = reply.value().variant();
+    if (value.metaType() != QMetaType::fromType<QDBusArgument>())
+        return false;
+    const auto user = value.value<QDBusArgument>();
+    if (user.currentSignature() != "(uo)")
+        return false;
+    uint id = 0;
+    QDBusObjectPath path;
+    user.beginStructure();
+    user >> id >> path;
+    user.endStructure();
+    return id != getuid();
+}
 
 } // namespace
 
@@ -38,10 +59,10 @@ LockSignals::LockSignals(const Sources &sources, QObject *parent) : QObject(pare
     }
     if (m_sources.bus.isConnected()) {
         m_sources.bus.connect(logind, managerPath, manager, "PrepareForSleep", this, SLOT(sleeping(bool)));
-        // From any session. Which one is ours can't be told for certain when
-        // the app is started as a user service, and locking once too often
-        // does no harm.
-        m_sources.bus.connect(logind, QString(), "org.freedesktop.login1.Session", "Lock", this, SLOT(screenLocking()));
+        // From any session of this user's. Which one we are in can't be told
+        // for certain when the app is started as a user service.
+        m_sources.bus.connect(logind, QString(), "org.freedesktop.login1.Session", "Lock", this,
+                              SLOT(sessionLocking(QDBusMessage)));
     }
 
     // Omarchy's lock screen says nothing to logind, and Hyprland has no event
@@ -85,8 +106,10 @@ void LockSignals::setActive(bool active) {
     watchIdle();
     if (active) {
         holdSleep();
-        if (!m_sources.hyprland.isEmpty())
+        if (!m_sources.hyprland.isEmpty()) {
             m_screenTimer.start();
+            askHyprland();
+        }
     } else {
         letSleep();
         m_screenTimer.stop();
@@ -141,6 +164,20 @@ void LockSignals::sleeping(bool before) {
     holdSleep();
     if (missed)
         emit shouldLock("sleep");
+}
+
+void LockSignals::sessionLocking(const QDBusMessage &message) {
+    if (!m_active)
+        return;
+    auto call = QDBusMessage::createMethodCall(logind, message.path(), "org.freedesktop.DBus.Properties", "Get");
+    call << "org.freedesktop.login1.Session" << "User";
+    // Without a clear answer, soon: lock. Once too often does no harm.
+    auto *watcher = new QDBusPendingCallWatcher(m_sources.bus.asyncCall(call, 1000), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
+        watcher->deleteLater();
+        if (!isSomebodyElse(*watcher))
+            screenLocking();
+    });
 }
 
 void LockSignals::screenLocking() {

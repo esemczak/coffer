@@ -18,8 +18,8 @@ Backend::Backend(Engine *engine, LockSignals *signalsToLock, Settings *settings,
     signalsToLock->setIdleMinutes(settings->idleMinutes());
     connect(settings, &Settings::changed, signalsToLock,
             [signalsToLock, settings] { signalsToLock->setIdleMinutes(settings->idleMinutes()); });
-    connect(&m_session, &Session::exposedChanged, signalsToLock,
-            [this, signalsToLock] { signalsToLock->setActive(m_session.exposed()); });
+    connect(&m_session, &Session::guardedChanged, signalsToLock,
+            [this, signalsToLock] { signalsToLock->setActive(m_session.guarded()); });
     connect(signalsToLock, &LockSignals::shouldLock, this, [this](const QString &reason) { lock(reason == "idle"); });
 
     connect(&m_session, &Session::loggedIn, settings, [settings](const QString &server, const QString &email) {
@@ -28,14 +28,18 @@ Backend::Backend(Engine *engine, LockSignals *signalsToLock, Settings *settings,
     });
     connect(&m_session, &Session::aboutToLock, this, [this] { setItemCount(-1); });
     connect(&m_session, &Session::stateChanged, this, [this] {
-        if (m_session.state() != Session::Unlocked)
-            return;
-        m_engine->api()->call("GET", "/list/object/items", std::nullopt,
-                              [self = QPointer<Backend>(this)](const ApiReply &reply) {
-                                  if (self && self->m_session.state() == Session::Unlocked && reply.kind == ApiReply::Ok)
-                                      self->setItemCount(int(reply.data["data"].toArray().size()));
-                              });
+        if (m_session.state() == Session::Unlocked)
+            countItems();
     });
+    connect(&m_session, &Session::synced, this, &Backend::countItems);
+}
+
+void Backend::countItems() {
+    m_engine->api()->call("GET", "/list/object/items", std::nullopt,
+                          [self = QPointer<Backend>(this)](const ApiReply &reply) {
+                              if (self && self->m_session.state() == Session::Unlocked && reply.kind == ApiReply::Ok)
+                                  self->setItemCount(int(reply.data["data"].toArray().size()));
+                          });
 }
 
 void Backend::lock(bool calmly) {

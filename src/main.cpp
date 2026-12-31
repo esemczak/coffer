@@ -14,6 +14,7 @@
 #include <QUrl>
 
 #include <memory>
+#include <optional>
 
 #include <sys/prctl.h>
 
@@ -98,10 +99,12 @@ int main(int argc, char *argv[]) {
     // user's settings. `--demo=login` and `--demo=broken` begin elsewhere.
     const QString option = app.arguments().value(1);
     const bool demo = option == "--demo" || option.startsWith("--demo=");
-    const QTemporaryDir demoFolder;
+    std::optional<QTemporaryDir> demoFolder;
+    if (demo)
+        demoFolder.emplace();
 
     Theme theme;
-    Settings settings(demo ? demoFolder.filePath("settings.ini") : QString());
+    Settings settings(demo ? demoFolder->filePath("settings.ini") : QString());
     std::unique_ptr<Engine> bw;
     if (demo) {
         settings.setEmail(option.endsWith("=login") ? QString() : "me@example.com");

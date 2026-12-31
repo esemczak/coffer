@@ -65,7 +65,7 @@ void BwClient::LaterDeleter::operator()(QSocketNotifier *notifier) const {
 
 BwClient::BwClient(int timeoutMs, QObject *parent) : VaultApi(parent), m_timeoutMs(timeoutMs) {
     m_timeout.setSingleShot(true);
-    connect(&m_timeout, &QTimer::timeout, this, &BwClient::detach);
+    connect(&m_timeout, &QTimer::timeout, this, &BwClient::lose);
 }
 
 BwClient::~BwClient() {
@@ -86,6 +86,12 @@ void BwClient::attach(int fd) {
 
 void BwClient::detach() {
     run(disconnectAll());
+}
+
+void BwClient::lose() {
+    const auto finished = disconnectAll();
+    emit lost();
+    run(finished);
 }
 
 void BwClient::call(const QByteArray &method, const QByteArray &path, const std::optional<QJsonObject> &body,
@@ -135,7 +141,7 @@ void BwClient::sendNext() {
         return;
     // Input nobody asked for would be taken as the answer to this request.
     if (!socketQuiet()) {
-        detach();
+        lose();
         return;
     }
     m_running = m_waiting.dequeue();
@@ -164,7 +170,7 @@ void BwClient::send() {
             m_writable->setEnabled(true);
             return;
         } else if (errno != EINTR) {
-            detach();
+            lose();
             return;
         }
     }
@@ -175,7 +181,7 @@ void BwClient::receive() {
     // Between requests there is nothing to read but a closed socket or input
     // nobody asked for.
     if (!m_running) {
-        detach();
+        lose();
         return;
     }
 
@@ -196,7 +202,7 @@ void BwClient::receive() {
     if (!reply || !sent) {
         // A reply to half a request leaves the other half in the way.
         if (reply || ended || m_parser.broken())
-            detach();
+            lose();
         return;
     }
 
@@ -204,7 +210,10 @@ void BwClient::receive() {
     m_running.reset();
     m_timeout.stop();
     if (ended || !m_parser.idle()) {
+        const QPointer<BwClient> self(this);
         run(QList<Finished>{finished} + disconnectAll());
+        if (self)
+            emit lost();
         return;
     }
     const QPointer<BwClient> self(this);
