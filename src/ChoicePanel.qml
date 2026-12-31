@@ -58,6 +58,7 @@ Overlay {
             MouseArea { // unlike a TapHandler, keeps the click from the panes
                 anchors.fill: parent
                 onClicked: panel.choices.choose(index)
+                onDoubleClicked: {} // the first click opened the question
             }
         }
     }

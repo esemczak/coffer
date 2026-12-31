@@ -21,6 +21,7 @@ Overlay {
         property string label
         property string value
         property bool able: true
+        objectName: "generatorLine" + number
         width: parent.width
         height: 28
         Accessible.role: Accessible.ListItem
@@ -44,8 +45,14 @@ Overlay {
             color: theme.ink
         }
         MouseArea { // unlike a TapHandler, keeps the click from the panes
+            property bool begun // or the first of two clicks opened the panel
             anchors.fill: parent
-            onClicked: panel.generator.click(line.number)
+            onVisibleChanged: begun = false
+            onClicked: {
+                begun = true
+                panel.generator.click(line.number)
+            }
+            onDoubleClicked: if (begun) panel.generator.click(line.number)
         }
     }
 

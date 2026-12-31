@@ -634,7 +634,7 @@ void Browser::clickPlace(int row) {
     // A sync may move the rows while it waits.
     if (waitsForForm([this, key = places()->keys().value(row)] {
             const int now = places()->rowOf(key);
-            now < 0 ? refuse(tr("The folder is no longer here.")) : clickPlace(now);
+            now < 0 ? refuse(tr("The folder is no longer in this list.")) : clickPlace(now);
         }))
         return;
     goTo(ListKeys::Sidebar);
@@ -656,7 +656,7 @@ void Browser::clickPlace(int row) {
 void Browser::clickItem(int row) {
     if (waitsForForm([this, id = items()->keys().value(row)] {
             const int now = items()->rowOf(id);
-            now < 0 ? refuse(tr("The item is no longer here.")) : clickItem(now);
+            now < 0 ? refuse(tr("The item is no longer in this list.")) : clickItem(now);
         }))
         return;
     goTo(ListKeys::Items);

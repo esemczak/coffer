@@ -19,6 +19,7 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         onClicked: overlay.dismissed()
+        onDoubleClicked: {} // the first click opened this, and was not meant for it
         onWheel: wheel => wheel.accepted = true
     }
     Rectangle {
