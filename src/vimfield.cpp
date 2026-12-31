@@ -1,5 +1,7 @@
 #include "vimfield.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QTextBoundaryFinder>
 #include <algorithm>
 
@@ -52,6 +54,7 @@ QString VimField::shown(const QString &text, bool multiline) {
 void VimField::open(const QString &text, bool multiline, bool readOnly) {
     m_multiline = multiline;
     m_readOnly = readOnly;
+    m_fresh = true;
     m_vim.emplace(multiline, readOnly);
     m_vim->setText(text);
     takeText();
@@ -151,6 +154,18 @@ void VimField::keyPressEvent(QKeyEvent *event) {
         event->ignore();
         return;
     }
+    if (!event->isAutoRepeat())
+        m_fresh = false;
+    else if (m_fresh && m_vim->mode() == VimText::Insert)
+        return; // it is of the key that led here
+    if (!m_readOnly && event->modifiers() == (Qt::ControlModifier | Qt::ShiftModifier)) {
+        if (event->key() == Qt::Key_C)
+            copy();
+        else if (event->key() == Qt::Key_V)
+            paste();
+        if (event->key() == Qt::Key_C || event->key() == Qt::Key_V)
+            return;
+    }
     if (event->isAutoRepeat() && m_vim->mode() != VimText::Insert && m_vim->mode() != VimText::Command
         && !scrolling && !onlyMoves(event->key(), event->text()))
         return;
@@ -165,6 +180,21 @@ void VimField::keyPressEvent(QKeyEvent *event) {
         }
     }
     press(event->key(), event->modifiers(), event->text());
+}
+
+// The selection, or the line the cursor is on.
+void VimField::copy() {
+    const auto [start, end] = selection();
+    const int at = m_vim->cursor();
+    const int from = end > start ? fromShown(start) : m_lines->lineStart(at);
+    const int to = end > start ? fromShown(end) : m_lines->lineEnd(at);
+    emit copying(m_vim->text().mid(from, to - from));
+}
+
+void VimField::paste() {
+    m_vim->insertText(QGuiApplication::clipboard()->text());
+    takeText();
+    emit changed();
 }
 
 void VimField::inputMethodEvent(QInputMethodEvent *event) {
@@ -199,6 +229,11 @@ void VimField::press(int key, Qt::KeyboardModifiers modifiers, const QString &te
     takeYank();
     emit changed();
     // Last: whoever hears it may close this.
+    if (!m_readOnly && event != VimText::None && event != VimText::NextField && event != VimText::PrevField) {
+        if (event != VimText::Unhandled || key == Qt::Key_Escape)
+            emit asked(event);
+        return;
+    }
     switch (event) {
     case VimText::NextField:
         emit leaving(1);

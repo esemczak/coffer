@@ -40,13 +40,20 @@ ApplicationWindow {
         value: win.visible && win.visibility !== Window.Minimized
     }
 
-    // Out of sight at once; the rest takes a moment, and ends the app. The
+    // An unsaved form asks first. Then out of sight at once; the rest takes a moment, and ends the app. The
     // clipboard goes first: a window without the keyboard may not clear it.
     onClosing: close => {
         close.accepted = false
+        if (!backend.browser.mayClose())
+            return
         backend.browser.forget()
         win.hide()
         backend.quit()
+    }
+
+    Connections {
+        target: backend.browser
+        function onClosable() { win.close() }
     }
 
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }

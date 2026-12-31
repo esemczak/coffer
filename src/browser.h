@@ -2,6 +2,7 @@
 
 #include <QObject>
 
+#include "editor.h"
 #include "itemactions.h"
 #include "listkeys.h"
 #include "session.h"
@@ -21,6 +22,7 @@ class Browser : public QObject {
     Q_PROPERTY(OpenItem *item READ item CONSTANT)
     Q_PROPERTY(Clipboard *clipboard READ clipboard CONSTANT)
     Q_PROPERTY(TerminalLog *terminal READ terminal CONSTANT)
+    Q_PROPERTY(Editor *editor READ editor CONSTANT) // the form, in place of the details while it is open
     // The window is neither hidden nor minimised. Set by QML.
     Q_PROPERTY(bool inSight READ inSight WRITE setInSight NOTIFY changed)
     // The folders have a place of their own and never cover the items. Set by QML.
@@ -92,6 +94,8 @@ public:
     Q_INVOKABLE void openSite(int row);
     Q_INVOKABLE void toggleSecrets() { m_actions.toggleSecrets(); }
     Q_INVOKABLE void help(bool shown);
+    // Whether the window may close now. If not, closable() may follow.
+    Q_INVOKABLE bool mayClose();
 
     // The search lines. startSearch() is also told when one took the keyboard
     // by itself.
@@ -111,6 +115,7 @@ public:
     OpenItem *item() { return m_actions.item(); }
     Clipboard *clipboard() { return m_actions.clipboard(); }
     TerminalLog *terminal() { return &m_terminal; }
+    Editor *editor() { return &m_editor; }
     bool inSight() { return item()->inSight(); }
     void setInSight(bool inSight) { item()->setInSight(inSight); }
     bool foldersBeside() const { return m_foldersBeside; }
@@ -134,7 +139,7 @@ public:
     QString folderSearch() const { return m_folderSearch; }
     QString placesNote() const;
     QString itemsNote() const;
-    QString pending() const { return m_pending; }
+    QString pending() const { return m_editor.isOpen() ? m_editor.pending() : m_pending; }
     QString message() const { return m_message; }
     bool refused() const { return m_refused; }
     QString problem() const;
@@ -154,6 +159,8 @@ signals:
     void scrolled(int halfPages);
     // What was copied, for a flash: a row's key, in the pane it is in.
     void copied(int pane, const QString &key);
+    // Nothing unsaved is in the way any more, after mayClose().
+    void closable();
     // The vault is gone. Lists drop their rows now, not when they next draw:
     // a window out of sight may never do that.
     void forgotten();
@@ -178,6 +185,13 @@ private:
     void leaveSearch();
     void enterText(const QString &keys);
 
+    // The form
+    void startEditing();
+    void startNew();
+    void showForm();
+    bool waitsForForm(std::function<void()> then);
+    QList<std::pair<QString, QString>> folderNames();
+
     void say(const QString &message);
     void refuse(const QString &message);
     void refuseEmpty();
@@ -187,6 +201,7 @@ private:
     Vault m_vault;
     TerminalLog m_terminal;
     ItemActions m_actions;
+    Editor m_editor;
     ListKeys m_keys;
 
     int m_epoch = 0; // raised by forget()
@@ -198,6 +213,7 @@ private:
     bool m_foldersBeside = false;
     bool m_touched = false; // a key or a click came since the unlock
     bool m_leftInFolders = false; // the keyboard is there, but nobody went or moved there by key
+    int m_paneBefore = ListKeys::Items; // the form opened
     bool m_searching = false, m_helping = false;
     QString m_placeKey = "all", m_fieldKey;
     int m_placeRow = -1, m_itemRow = -1, m_fieldRow = -1;

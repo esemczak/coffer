@@ -30,7 +30,7 @@ public:
 
     // The path of what Item::fields() shows under `key`, as the rows are now:
     // "folderId" for "folder", "fields.1.value" for "fields.1", or its
-    // "linkedId" if it is a linked field. Empty if there is none.
+    // "linkedId" if it is a linked field. Empty if there is none that can be read.
     QString pathOf(const QString &key) const;
 
     // Text is a QString and never null, "favorite" a bool, a field's type an
@@ -90,14 +90,17 @@ public:
 
     // Null if `theirs` can't be compared: it is another item or type, has no
     // revisionDate, or holds something other than it should where this could
-    // change it. That is not "no conflict": nothing may be saved then. A draft
-    // from create() takes any item of its type, for one that turns out to have
-    // been saved.
+    // change it. That is not "no conflict": nothing may be saved then.
+    //
+    // A draft from create() has no id, so it takes any item of its type, for
+    // one that turns out to have been saved. The caller must be sure that it is
+    // the right one: after a rebase the draft is an edit of that item.
     [[nodiscard]] std::optional<Comparison> compare(const QJsonObject &theirs) const;
     // Makes the compared version the original and keeps what was changed only
     // here, and of the differences those in `keepMine`. The rest is theirs.
     // Changes nothing and returns false if the draft was changed or rebased
-    // since, or it is another draft's: compare again, and ask again.
+    // since, or it is another draft's: compare again, and ask again. Also if
+    // `keepMine` has anything but the paths of differences.
     //
     // It also takes a version that is now shared, in the trash or archived. Ask
     // Item::canEdit() of toJson() before saving.

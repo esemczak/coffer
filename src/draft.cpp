@@ -255,7 +255,10 @@ QString Draft::pathOf(const QString &key) const {
         return key + ".uri";
     if (find(key + ".value").kind == Target::None)
         return {};
-    return key + (value(key + ".type").toInt() == Linked ? ".linkedId" : ".value");
+    if (value(key + ".type").toInt() != Linked)
+        return key + ".value";
+    const QString link = key + ".linkedId";
+    return find(link).kind == Target::None ? QString() : link;
 }
 
 QVariant Draft::value(const QString &path) const {
@@ -529,8 +532,11 @@ bool Draft::rebase(const Comparison &comparison, const QStringList &keepMine) {
         return false;
     QSet<QString> dropped;
     for (const Difference &difference : comparison.m_differences)
-        if (!keepMine.contains(difference.path))
-            dropped << difference.path;
+        dropped << difference.path;
+    for (const QString &path : keepMine)
+        if (!dropped.contains(path))
+            return false;
+    dropped.subtract(QSet<QString>(keepMine.begin(), keepMine.end()));
 
     QMap<QString, QJsonValue> changes;
     for (auto it = m_changes.constBegin(); it != m_changes.constEnd(); ++it)

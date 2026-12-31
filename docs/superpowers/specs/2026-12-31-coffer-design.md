@@ -157,6 +157,8 @@ Normal, insert and visual (character and line) modes, with the mode shown. A for
 - Insert: `i a I A o O`.
 - `:w` or `Ctrl+S` saves, `:q` closes, `:q!` discards, `:wq` does both.
 
+In the form (builder's call), a hidden secret stays dots when the cursor passes; `Enter` or `i` shows it and puts the text cursor in, and `gr` shows all. On a row without a text, `h` `l` change a choice, `Enter` lists its options, `Space` flips a switch, and `dd` removes the website or custom field. `Esc` never closes the form.
+
 No macros, named registers, marks, plugins or reading of the nvim config. Text yanked or deleted inside a form stays in the app; `Ctrl+Shift+C` and `Ctrl+Shift+V` use the system clipboard. The search field is a plain field without modes.
 
 The mouse works everywhere.
@@ -199,7 +201,7 @@ Rules:
 - First run: email, master password, server (Bitwarden US, EU or a custom address), and a two-step code from an authenticator app, email or YubiKey. Accounts using only passkeys or Duo, and any login `bw` refuses, use the API key route.
 - `bw` keeps its data in Coffer's own folder, separate from the official app and `rbw`.
 - The master password goes to `bw` over the private socket to unlock, and never on a command line. For `bw login`, pass it through an inherited pipe if that works, otherwise that one process's environment. It is never stored.
-- Locks after 15 minutes idle, on screen lock and on sleep, and on quit. The time is a setting. An unsaved draft is kept in memory, hidden, until unlock.
+- Locks after 15 minutes idle, on screen lock and on sleep, and on quit. The time is a setting. An unsaved draft is to survive that, encrypted, until unlock. Until this is built, locking loses it: a lock never waits or asks.
 - Secrets are hidden until shown, and hidden again on leaving the item.
 - Copied secrets carry `x-kde-passwordManagerHint: secret`, which Omarchy's clipboard history already honours, and are cleared after 30 seconds if still on the clipboard.
 - Core dumps are turned off for the app and `bw`. Qt cannot promise that every copy of a secret is wiped from memory; this is a known limit.

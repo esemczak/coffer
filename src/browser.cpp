@@ -1,6 +1,7 @@
 #include "browser.h"
 
 #include <QQmlEngine>
+#include <QSignalBlocker>
 
 #include <algorithm>
 #include <utility>
@@ -29,7 +30,7 @@ bool onlyMoves(int key, Qt::KeyboardModifiers modifiers, const QString &text) {
 
 Browser::Browser(VaultApi *api, Session *session, Settings *settings, QObject *parent)
     : QObject(parent), m_session(session), m_settings(settings), m_vault(api), m_terminal(&m_vault),
-      m_actions(api, session, &m_vault, &m_terminal) {
+      m_actions(api, session, &m_vault, &m_terminal), m_editor(api) {
     qmlRegisterType<VimField>("Coffer", 1, 0, "VimField");
     connect(&m_vault, &Vault::changed, this, &Browser::refresh);
     connect(item(), &OpenItem::changed, this, &Browser::updateFields);
@@ -43,6 +44,13 @@ Browser::Browser(VaultApi *api, Session *session, Settings *settings, QObject *p
     connect(&m_actions, &ItemActions::textLeft, this, [this](int towards) {
         if (towards)
             moveBy(towards);
+    });
+    m_editor.setFolders([this] { return folderNames(); });
+    connect(&m_editor, &Editor::changed, this, &Browser::changed);
+    connect(&m_editor, &Editor::openChanged, this, &Browser::showForm);
+    connect(&m_editor, &Editor::copying, &m_actions, &ItemActions::copyFromForm);
+    connect(&m_editor, &Editor::said, this, [this](const QString &message, bool refused) {
+        refused ? refuse(message) : say(message);
     });
     connect(clipboard(), &Clipboard::secondsLeftChanged, this, [this] {
         if (clipboard()->secondsLeft() == 0)
@@ -77,6 +85,7 @@ void Browser::forget() {
     m_loaded = m_loading = m_failed = false;
     m_firstSync = m_syncing = m_offline = false;
     m_keys.reset();
+    m_editor.forget();
     m_actions.forget();
     m_helping = m_searching = m_wholeVault = m_refused = false;
     for (QString *text : {&m_search, &m_folderSearch, &m_fieldKey, &m_pending, &m_message})
@@ -186,7 +195,7 @@ void Browser::setFoldersBeside(bool beside) {
 // What is shown
 
 bool Browser::idle() const {
-    return !m_searching && !m_helping && !asking() && textKey().isEmpty() && m_pending.isEmpty();
+    return !m_searching && !m_helping && !asking() && textKey().isEmpty() && m_pending.isEmpty() && !m_editor.busy();
 }
 
 QString Browser::openPlace() const {
@@ -271,7 +280,7 @@ void Browser::press(int key, int modifiers, const QString &text, bool repeated, 
         return;
     m_touched = true;
     emit keyPressed();
-    if (m_session->state() != Session::Unlocked || asking() || m_helping)
+    if (m_session->state() != Session::Unlocked || asking() || m_helping || m_editor.busy())
         return;
     const bool inTrash = m_vault.filter().place == Filter::Trash;
     const auto [action, count] = m_keys.press(ListKeys::Pane(m_pane), inTrash, key, held, text);
@@ -400,8 +409,12 @@ void Browser::act(ListKeys::Action action, int count, int rows) {
             refuse(tr("Editing is not available yet."));
         break;
     case ListKeys::New:
-    case ListKeys::NewInside:
+        inSidebar ? refuse(tr("Editing is not available yet.")) : startNew();
+        break;
     case ListKeys::Edit:
+        inSidebar ? refuse(tr("This works on items. Press l to go to them.")) : startEditing();
+        break;
+    case ListKeys::NewInside:
     case ListKeys::Rename:
     case ListKeys::Move:
     case ListKeys::Favourite:
@@ -566,17 +579,23 @@ void Browser::clicked() {
 }
 
 void Browser::goTo(int pane) {
+    if (waitsForForm([this, pane] { goTo(pane); }))
+        return;
     say({});
     setPane(qBound(0, pane, 2));
 }
 
 void Browser::clickPlace(int row) {
+    if (waitsForForm([this, row] { clickPlace(row); }))
+        return;
     goTo(ListKeys::Sidebar);
     moveTo(qMax(0, row));
     openPlaceRow(true);
 }
 
 void Browser::clickItem(int row) {
+    if (waitsForForm([this, row] { clickItem(row); }))
+        return;
     goTo(ListKeys::Items);
     selectItem(qMax(0, row));
 }
@@ -619,7 +638,7 @@ void Browser::updateFields() {
         m_fieldRow = keys.isEmpty() ? -1 : 0;
         m_fieldKey = keys.value(0);
     }
-    if (!item()->item() && m_pane == ListKeys::Details)
+    if (!item()->item() && m_pane == ListKeys::Details && !m_editor.isOpen())
         m_pane = ListKeys::Items;
     emit changed();
 }
@@ -633,7 +652,8 @@ void Browser::help(bool shown) {
 // Searching
 
 void Browser::startSearch(int pane, bool wholeVault) {
-    if (m_searching && m_pane == pane)
+    if ((m_searching && m_pane == pane)
+        || waitsForForm([this, pane, wholeVault] { startSearch(pane, wholeVault); }))
         return;
     if (m_saidEmpty)
         say({});
@@ -720,4 +740,87 @@ void Browser::enterText(const QString &keys) {
 // The cursor's field, for what asks where it is; empty in the other panes.
 QString Browser::fieldHere() const {
     return m_pane == ListKeys::Details ? m_fieldKey : QString();
+}
+
+// The form
+
+void Browser::startEditing() {
+    if (!m_settings->editingEnabled()) {
+        refuse(tr("Editing is off."));
+        return;
+    }
+    if (!item()->item()) {
+        refuse(tr("There is nothing to edit."));
+        return;
+    }
+    const auto refused = [this] {
+        const QString why = item()->item() ? Editor::whyNot(*item()->item()) : tr("The item is no longer here.");
+        if (!why.isEmpty())
+            refuse(why);
+        return !why.isEmpty();
+    };
+    if (refused())
+        return;
+    m_actions.afterPassword([this, refused, field = fieldHere()] {
+        if (!refused()) // a sync may have changed it during the question
+            m_editor.edit(*item()->item(), field);
+    });
+}
+
+void Browser::startNew() {
+    if (!m_settings->editingEnabled()) {
+        refuse(tr("Editing is off."));
+        return;
+    }
+    const Filter filter = m_vault.filter();
+    m_editor.create(filter.type, filter.place == Filter::Folder ? filter.folderId : QString());
+}
+
+// It opened, in the details pane, or closed.
+void Browser::showForm() {
+    interrupt();
+    if (m_editor.isOpen()) {
+        m_paneBefore = m_pane;
+        m_pane = ListKeys::Details;
+    } else {
+        m_pane = m_paneBefore == ListKeys::Details && !item()->item() ? int(ListKeys::Items) : m_paneBefore;
+    }
+    emit changed();
+}
+
+// Whether what is asked for has to wait for the form to close. It then runs
+// by itself, or never if the person stays.
+bool Browser::waitsForForm(std::function<void()> then) {
+    if (!m_editor.isOpen())
+        return false;
+    m_editor.leave(std::move(then));
+    return true;
+}
+
+bool Browser::mayClose() {
+    if (!m_editor.dirty() && !m_editor.saving())
+        return true;
+    m_editor.leave([this] { emit closable(); });
+    return false;
+}
+
+// From the sidebar, which has them in order and says how deep each is. While a
+// folder search hides some, all are brought back for a moment that nobody sees.
+QList<std::pair<QString, QString>> Browser::folderNames() {
+    const QSignalBlocker vault(&m_vault), sidebar(places());
+    m_vault.setFolderSearch({});
+    QList<std::pair<QString, QString>> all;
+    QStringList parents;
+    const auto roles = places()->roleNames();
+    for (int row = 0; row < places()->rowCount(); ++row) {
+        const QModelIndex at = places()->index(row);
+        const auto filter = at.data(roles.key("filter")).value<Filter>();
+        if (filter.place != Filter::Folder)
+            continue;
+        parents.resize(at.data(roles.key("depth")).toInt());
+        parents << at.data(roles.key("name")).toString();
+        all.emplace_back(filter.folderId, parents.join('/'));
+    }
+    m_vault.setFolderSearch(m_folderSearch);
+    return all;
 }

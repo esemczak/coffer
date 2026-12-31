@@ -4,13 +4,17 @@
         <file alias="Banner.qml">Banner.qml</file>
         <file alias="BottomBar.qml">BottomBar.qml</file>
         <file alias="Breach.qml">Breach.qml</file>
+        <file alias="ChoicePanel.qml">ChoicePanel.qml</file>
         <file alias="CopyFlash.qml">CopyFlash.qml</file>
         <file alias="CursorRow.qml">CursorRow.qml</file>
         <file alias="Decrypt.qml">Decrypt.qml</file>
         <file alias="DetailsPane.qml">DetailsPane.qml</file>
+        <file alias="EditForm.qml">EditForm.qml</file>
         <file alias="FieldRow.qml">FieldRow.qml</file>
+        <file alias="FormRow.qml">FormRow.qml</file>
         <file alias="Gate.qml">Gate.qml</file>
         <file alias="GatePanel.qml">GatePanel.qml</file>
+        <file alias="GeneratorPanel.qml">GeneratorPanel.qml</file>
         <file alias="Globe.qml">Globe.qml</file>
         <file alias="HelpOverlay.qml">HelpOverlay.qml</file>
         <file alias="ItemsPane.qml">ItemsPane.qml</file>
@@ -32,6 +36,7 @@
         <file alias="StatusView.qml">StatusView.qml</file>
         <file alias="TerminalCountdown.qml">TerminalCountdown.qml</file>
         <file alias="TerminalStrip.qml">TerminalStrip.qml</file>
+        <file alias="TextButton.qml">TextButton.qml</file>
         <file alias="UnlockView.qml">UnlockView.qml</file>
         <file alias="VaultView.qml">VaultView.qml</file>
         <file alias="VimTextField.qml">VimTextField.qml</file>

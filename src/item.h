@@ -26,6 +26,10 @@ public:
     // "card.number". A login's websites are not among them.
     static QList<Field> ownFields(int type);
 
+    // What a linked custom field can stand for: linkedId and name. None for a
+    // type that has no such fields.
+    static QList<std::pair<int, QString>> linkTargets(int type);
+
     QString id() const { return m_id; }
     QString name() const { return m_name; }
     QString folderId() const { return m_folderId; }

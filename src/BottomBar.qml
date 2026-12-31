@@ -10,7 +10,9 @@ Rectangle {
     property bool countsElsewhere // the terminal shows the countdown
     readonly property var browser: backend.browser
     readonly property int seconds: browser.clipboard.secondsLeft
-    readonly property string said: text && text.message !== "" ? text.message : browser.message
+    readonly property var editor: browser.editor
+    readonly property var typed: text || (editor.open ? editor : null) // where `:` is typed
+    readonly property string said: typed && typed.message !== "" ? typed.message : browser.message
 
     implicitHeight: Math.max(26, middle.height + 10)
     color: theme.deep
@@ -34,8 +36,8 @@ Rectangle {
         id: mode
         objectName: "barMode"
         anchors { left: parent.left; leftMargin: 14; top: middle.top }
-        visible: bar.text !== null
-        text: bar.text ? bar.modeName(bar.text.mode) : ""
+        visible: bar.typed !== null
+        text: bar.typed ? bar.modeName(bar.typed.mode) : ""
         color: theme.ink
         font { pixelSize: 11; bold: true }
     }
@@ -67,27 +69,29 @@ Rectangle {
             objectName: "barMessage"
             visible: bar.browser.pending === "" && bar.said !== ""
             text: bar.said
-            color: bar.browser.refused || (bar.text && bar.text.message !== "" && bar.text.mode !== "command")
+            color: bar.browser.refused || (bar.typed && bar.typed.message !== "" && bar.typed.mode !== "command")
                    ? theme.alarm : theme.foreground
             Accessible.role: Accessible.StatusBar
         }
         Line {
             id: problem
             objectName: "problem"
-            visible: bar.browser.pending === "" && bar.said === "" && text !== ""
+            visible: bar.browser.pending === "" && bar.said === "" && text !== "" && !bar.editor.open
             text: bar.browser.problem
             color: theme.alarm
             Accessible.role: Accessible.AlertMessage
         }
         Line {
             objectName: "barHints"
-            visible: bar.browser.pending === "" && bar.said === "" && bar.browser.problem === "" && bar.text === null
+            visible: bar.browser.pending === "" && bar.said === "" && (bar.editor.open || (bar.browser.problem === "" && bar.text === null))
             maximumLineCount: 1
             wrapMode: Text.NoWrap
-            text: bar.narrow ? qsTr("? keys   / search   gf folders")
+            text: bar.editor.open && bar.text && bar.text.mode === "insert" ? qsTr("Esc end inserting   Tab next   Ctrl+S save")
+                : bar.editor.open ? bar.editor.hint
+                : bar.narrow ? qsTr("? keys   / search   gf folders")
                              : qsTr("? keys   / search   yy copy   yp password   gr show   gx open   gs sync   Ctrl+L lock")
             color: theme.dim
-            TapHandler { onTapped: bar.browser.help(true) }
+            TapHandler { onTapped: if (!bar.editor.open) bar.browser.help(true) }
         }
     }
     Mono {

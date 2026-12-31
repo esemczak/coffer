@@ -20,6 +20,12 @@ Item {
             return browser.askOver ? ask : ask.input
         if (browser.helping)
             return help
+        if (browser.editor.generator.open)
+            return generator
+        if (browser.editor.choices.open)
+            return choices
+        if (browser.editor.open)
+            return details.form.keyboard
         if (browser.textKey !== "" && details.text)
             return details.text
         if (browser.searching)
@@ -102,6 +108,7 @@ Item {
             width: vault.listWidth
             height: parent.height
             visible: !vault.narrow || vault.browser.pane === 1
+            enabled: !vault.browser.editor.saving
             foldersAway: !vault.wide
             step: vault.step
             assembling: vault.assembling
@@ -154,6 +161,7 @@ Item {
                 id: places
                 objectName: "placesPane"
                 anchors.fill: parent
+                enabled: !vault.browser.editor.saving
                 closable: !vault.wide
                 step: vault.step
                 assembling: vault.assembling
@@ -179,11 +187,21 @@ Item {
         id: bar
         objectName: "bar"
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        text: details.text
+        text: details.editing ? details.form.text : details.text
         narrow: vault.narrow
         countsElsewhere: strip.visible
     }
 
+    ChoicePanel {
+        id: choices
+        objectName: "choicePanel"
+        anchors.fill: parent
+    }
+    GeneratorPanel {
+        id: generator
+        objectName: "generatorPanel"
+        anchors.fill: parent
+    }
     HelpOverlay {
         id: help
         objectName: "help"

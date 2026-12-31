@@ -852,7 +852,7 @@ private slots:
         QVERIFY(!browser()->searching());
     }
 
-    void editingIsNotThereYet() {
+    void someEditingIsNotThereYet() {
         serve(Fake::items(), Fake::folders(), {Fake::login("gone", "Gone", {}, {{"deletedDate", "2026-01-01"}})});
         openVault();
         const auto say = [&](const QString &keys, const QString &expected) {
@@ -865,11 +865,12 @@ private slots:
         const QString notYet = "Editing is not available yet.";
         for (const int pane : {Items, Details, Folders}) {
             browser()->goTo(pane);
-            for (const char *keys : {"o", "i", "m", "s", "dd", "u"})
+            for (const char *keys : {"m", "s", "dd", "u"})
                 say(keys, notYet);
         }
-        for (const char *keys : {"O", "cw"})
+        for (const char *keys : {"o", "O", "cw"})
             say(keys, notYet);
+        say("i", "This works on items. Press l to go to them.");
         browser()->clickPlace(browser()->places()->rowOf("trash"));
         for (const int pane : {Items, Details}) {
             browser()->goTo(pane);

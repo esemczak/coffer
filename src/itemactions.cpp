@@ -241,6 +241,10 @@ void ItemActions::copyKind(ListKeys::Action what) {
     }
 }
 
+void ItemActions::copyFromForm(const QString &name, const QString &text, bool secret) {
+    deliver(name, text, secret, ListKeys::Details, {});
+}
+
 void ItemActions::copyField(const QString &key) {
     if (isSecret(key))
         withPassword(key, [this, key] { copyNow(key); });

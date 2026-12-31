@@ -10,6 +10,8 @@ Item {
     property bool alone // the list is out of sight, so there is a way back
     // The open text, or null.
     property Item text: null
+    readonly property bool editing: browser.editor.open // the form has the pane
+    property alias form: form
 
     function rowAt(index) {
         return index >= 0 ? rows.itemAt(index) : null
@@ -66,6 +68,7 @@ Item {
 
     PaneHead {
         id: head
+        visible: !pane.editing
         objectName: "backToItems"
         width: parent.width
         label: pane.browser.item.type
@@ -77,6 +80,7 @@ Item {
     }
     Flickable {
         id: list
+        visible: !pane.editing
         objectName: "fieldsList"
         anchors { top: head.bottom; bottom: parent.bottom; left: parent.left; right: parent.right }
         clip: true
@@ -104,13 +108,20 @@ Item {
             }
         }
     }
-    ScrollMark { of: list }
+    ScrollMark { of: list; visible: !pane.editing && list.contentHeight > list.height + 1 }
     Mono {
         objectName: "detailsNote"
         anchors { top: list.top; topMargin: 18; left: parent.left; right: parent.right; margins: 20 }
-        visible: rows.count === 0
+        visible: rows.count === 0 && !pane.editing
         text: qsTr("Nothing is selected.")
         color: theme.dim
         wrapMode: Text.Wrap
+    }
+    EditForm {
+        id: form
+        objectName: "editForm"
+        anchors.fill: parent
+        visible: pane.editing
+        alone: pane.alone
     }
 }
