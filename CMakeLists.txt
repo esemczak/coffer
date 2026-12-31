@@ -76,6 +76,7 @@ target_compile_definitions(tst_window PRIVATE COFFER_BINARY="$<TARGET_FILE:coffe
 add_dependencies(tst_window coffer)
 coffer_test(listkeys)
 coffer_test(vault)
+coffer_test(draft)
 coffer_test(weblink)
 coffer_test(vimfield)
 coffer_test(vimtext)
