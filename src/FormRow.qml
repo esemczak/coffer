@@ -62,7 +62,7 @@ Item {
         spacing: 12
         TextButton {
             objectName: "formShow:" + row.key
-            visible: row.secret
+            visible: row.secret && row.value !== ""
             text: row.editor.revealed ? qsTr("hide") : qsTr("show")
             onClicked: row.editor.toggleSecrets()
         }

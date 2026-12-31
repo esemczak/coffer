@@ -245,7 +245,8 @@ QList<Editor::Row> Editor::layout() const {
     };
     add({"name", tr("Name"), "line"});
     for (const Item::Field &field : Item::ownFields(m_type)) {
-        add({field.key, field.label, "line", {}, -1, field.secret || field.key == "login.totp"});
+        const bool code = field.key == "login.totp"; // here it is what codes are made from
+        add({field.key, code ? tr("One-time code secret") : field.label, "line", {}, -1, field.secret || code});
         if (field.key == "login.password")
             add({"generate", tr("Generate a password"), "action"});
     }
@@ -644,7 +645,7 @@ QString Editor::hint() const {
     if (typing())
         return tr("i insert") + "   " + always;
     if (isHidden(*row))
-        return tr("Enter show and edit   gr show all") + "   " + always;
+        return tr("Enter edit   gr show") + "   " + always;
     if (row->kind == "action")
         return tr("Enter do this") + "   " + always;
     const QString change = row->kind == "switch" ? tr("Space change") : tr("h l change   Enter list");

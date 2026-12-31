@@ -63,7 +63,7 @@ Overlay {
     }
     Mono {
         width: parent.width
-        text: qsTr("j k move   Enter choose   Esc leave it")
+        text: qsTr("j k move   Enter choose   Esc go back")
         color: theme.dim
         font.pixelSize: 11
         wrapMode: Text.Wrap

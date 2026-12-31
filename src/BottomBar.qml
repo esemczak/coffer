@@ -86,7 +86,8 @@ Rectangle {
             visible: bar.browser.pending === "" && bar.said === "" && (bar.editor.open || (bar.browser.problem === "" && bar.text === null))
             maximumLineCount: 1
             wrapMode: Text.NoWrap
-            text: bar.editor.open ? bar.editor.hint
+            text: bar.editor.open && bar.text && bar.text.mode === "insert" ? qsTr("Esc end inserting   Tab next   Ctrl+S save")
+                : bar.editor.open ? bar.editor.hint
                 : bar.narrow ? qsTr("? keys   / search   gf folders")
                              : qsTr("? keys   / search   yy copy   yp password   gr show   gx open   gs sync   Ctrl+L lock")
             color: theme.dim
