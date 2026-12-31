@@ -62,6 +62,7 @@ endfunction()
 coffer_test(app RESOURCES)
 coffer_test(bwclient)
 coffer_test(bwprocess)
+coffer_test(clipboard)
 coffer_test(httpframe)
 coffer_test(locksignals)
 target_link_libraries(tst_locksignals PRIVATE PkgConfig::WaylandServer)
@@ -69,6 +70,10 @@ coffer_test(session)
 coffer_test(window RESOURCES)
 target_compile_definitions(tst_window PRIVATE COFFER_BINARY="$<TARGET_FILE:coffer>")
 add_dependencies(tst_window coffer)
+coffer_test(listkeys)
+coffer_test(vault)
+coffer_test(vimtext)
+target_compile_definitions(tst_vimtext PRIVATE VIM_TABLE="${CMAKE_SOURCE_DIR}/tests/vim_table.txt")
 
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.

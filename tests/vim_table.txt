@@ -1,0 +1,554 @@
+# What nvim's keys do to a text. tst_vimtext runs every row through VimText, and
+# tests/check_vim_table.py through the real nvim.
+#
+# Start, keys and expected text, with a tab between. In the texts | is the
+# cursor, which sits on the character after it, ⏎ a line break, ␣ a space and
+# ⇥ a tab. Every row ends in normal mode.
+#
+# Where the two disagree, nvim is right and the row is wrong. VimText differs on
+# purpose only in these, and no row depends on one:
+# - The options 'autoindent' and 'smarttab' are off.
+# - j and k aim for the same count of characters, not of screen cells, so they
+#   can land elsewhere under a tab or a wide character.
+# - A command cancelled for a missing motion or object leaves the cursor and the
+#   selection alone. In nvim it can move them (daw on the last blanks, 3J on the
+#   last line).
+# - iw on an empty last line is that line. In nvim diw there deletes the end of
+#   the line above.
+# - i" and a" with a selection already made select the string around the cursor
+#   and don't grow the selection.
+# - u skips a command that left the text as it was, such as ra on an a, and such
+#   a command doesn't stop Ctrl+R.
+# - C, cc and the like on an empty line leave the register alone.
+# - . after a selection made with $ goes from the cursor to the line's end.
+# - A selection put over with whole lines in an empty text leaves no empty line
+#   below them. nvim leaves one unless dd or the like emptied the text.
+# - r and Enter over a selection makes line breaks, not carriage returns.
+# - Superscripts, subscripts, fractions, ª and º are word characters here and
+#   not in nvim. Some symbols of other scripts, and × and ÷, are the other way
+#   round.
+# - Space, Backspace and Enter don't move in normal mode, and commands the
+#   design doesn't list, such as X, do nothing.
+# - Counts stop at 99999, and repeats and pastes at a text of a million
+#   characters.
+
+# The rows the plan asks for
+|foo bar	dw	|bar
+foo b|ar baz	ciwX<Esc>	foo |X baz
+a "b|c" d	di"	a "|" d
+|a.b c	dW	|c
+|a b c d	2dw.	|
+x|=1;y=2;	dt;	x|;y=2;
+|one⏎two⏎three	jdd	one⏎|three
+|one⏎two	yyp	one⏎|one⏎two
+|one⏎two	J	one| two
+|abc	xxuu<C-r>	|bc
+|abc def	vey$p	abc defab|c
+|👩‍👩‍👧x	x	|x
+|é1	rz	|z1
+
+# h j k l, 0 ^ $, gg G
+abc|d	h	ab|cd
+abc|d	2h	a|bcd
+|abc	h	|abc
+|abc	2l	ab|c
+ab|c	l	ab|c
+|abc	9l	ab|c
+ab|c⏎a⏎abc	jj	abc⏎a⏎ab|c
+ab|c⏎⏎abc	jj	abc⏎⏎ab|c
+abc⏎a⏎ab|c	2k	ab|c⏎a⏎abc
+|a⏎b⏎c	9j	a⏎b⏎|c
+a⏎|b	j	a⏎|b
+|a⏎b	k	|a⏎b
+|abc⏎a⏎abcd	$jj	abc⏎a⏎abc|d
+␣␣ab|c	0	|  abc
+␣␣ab|c	^	␣␣|abc
+|␣␣abc	^	␣␣|abc
+|␣␣␣	^	␣␣|␣
+|abc	$	ab|c
+|abc⏎def	2$	abc⏎de|f
+|abc	2$	|abc
+abc⏎de|f⏎ghi	gg	ab|c⏎def⏎ghi
+ab|c⏎def⏎ghi	G	abc⏎def⏎gh|i
+ab|c⏎def⏎ghi	2G	abc⏎de|f⏎ghi
+ab|c⏎d⏎ghi	2ggG	abc⏎d⏎gh|i
+|a⏎b	9G	a⏎|b
+|a b⏎c d	w0j	a b⏎|c d
+
+# Words
+|foo.bar baz	w	foo|.bar baz
+|foo.bar baz	W	foo.bar |baz
+|foo.bar baz	3w	foo.bar |baz
+|foo⏎⏎␣␣bar	w	foo⏎|⏎  bar
+|foo⏎⏎␣␣bar	ww	foo⏎⏎  |bar
+|foo bar	9w	foo ba|r
+foo ba|r	w	foo ba|r
+|foo.bar baz	e	fo|o.bar baz
+|foo.bar baz	ee	foo|.bar baz
+|foo.bar baz	E	foo.ba|r baz
+|foo.bar baz	EE	foo.bar ba|z
+fo|o⏎⏎bar	e	foo⏎⏎ba|r
+|foo␣␣	ee	foo |␣
+foo.bar b|az	b	foo.bar |baz
+foo.bar |baz	b	foo.|bar baz
+foo.bar |baz	B	|foo.bar baz
+foo⏎⏎|bar	b	foo⏎|⏎bar
+foo⏎⏎|bar	bb	|foo⏎⏎bar
+|foo	b	|foo
+foo b|ar	9b	|foo bar
+|żółć_1 ok	e	żółć_|1 ok
+|漢字かな x	w	漢字|かな x
+|⇥foo	w	⇥|foo
+
+# Finding a character
+|a,b,c,d	f,	a|,b,c,d
+|a,b,c,d	2f,	a,b|,c,d
+|a,b,c,d	t,	|a,b,c,d
+|a,b,c,d	t,;	a,|b,c,d
+|a,b,c,d	2t,	a,|b,c,d
+|a,b,c,d	f,;;	a,b,c|,d
+|a,b,c,d	f,;;,	a,b|,c,d
+a,b,c,|d	F,	a,b,c|,d
+a,b,c,|d	T,	a,b,c,|d
+a,b,c,|d	T,;	a,b,|c,d
+a,b,c,|d	F,;,	a,b,c|,d
+|abc	fx	|abc
+|a⏎b	fb	|a⏎b
+|a b c	f<Space>	a| b c
+|a,b,c,d	f,d;	a|c,d
+|cafe♥b	f♥	cafe|♥b
+
+# d with motions
+abc|def	dh	ab|def
+|abc	dh	|abc
+abc|def	2dl	abc|f
+abc|def	d0	|def
+␣␣abc|def	d^	␣␣|def
+abc|def	d$	ab|c
+|a⏎b⏎c	dj	|c
+a⏎b⏎|c	dk	|a
+a⏎|b	dj	a⏎|b
+|a⏎b	dk	|a⏎b
+a⏎|b⏎c	dG	|a
+a⏎|b⏎c	dgg	|c
+a⏎b⏎|c	d2G	|a
+|a⏎b⏎c⏎d	d2j	|d
+foo |bar⏎baz	dw	foo| ⏎baz
+foo b|ar⏎baz	d2w	foo |b
+|foo⏎bar baz	d2w	|baz
+|foo⏎⏎bar	d2w	|bar
+foo |bar	dw	foo|␣
+|foo bar	de	| bar
+|foo.bar baz	d2e	|bar baz
+|foo.bar baz	dE	| baz
+foo bar|x	db	foo |x
+foo.bar|x	dB	|x
+foo⏎|bar	db	|bar
+foo⏎b|ar	d2b	|ar
+|foo	db	|foo
+foo b|ar	d9b	|ar
+|foo bar	dfb	|ar
+|foo bar	dtb	|bar
+foo ba|r	dFo	fo|r
+foo ba|r	dTo	foo|r
+|foo bar	dfx	|foo bar
+|a,b,c,d	2df,	|c,d
+|a b c d e f g	2d3w	|g
+|a b c d e f g	d3w	|d e f g
+|foo bar	d<Esc>w	foo |bar
+|foo bar	dz	|foo bar
+|⏎a	dw	|a
+a|⏎b	dl	|⏎b
+
+# c and y with motions
+|foo bar	cwX<Esc>	|X bar
+|foo␣␣bar	cwX<Esc>	|X  bar
+foo|␣␣bar	cwX<Esc>	foo|Xbar
+fo|o bar	cwX<Esc>	fo|X bar
+|foo bar baz	c2wX<Esc>	|X baz
+|foo.bar baz	cWX<Esc>	|X baz
+foo |bar⏎baz	cwX<Esc>	foo |X⏎baz
+|foo bar	ceX<Esc>	|X bar
+foo |bar	cbX<Esc>	|Xbar
+|foo bar	cfbX<Esc>	|Xar
+foo |bar	c$X<Esc>	foo |X
+a⏎|b⏎c⏎d	cjX<Esc>	a⏎|X⏎d
+a⏎|b⏎c	cGX<Esc>	a⏎|X
+|	cwX<Esc>	|X
+|foo bar	yw$p	foo barfoo|␣
+|foo bar	yeP	fo|ofoo bar
+foo b|ar	ybP	foo |bbar
+foo b|ar	y0$p	foo barfoo |b
+foo |bar	y$P	foo ba|rbar
+a⏎|b⏎c	yjp	a⏎b⏎|b⏎c⏎c
+a⏎b|b⏎c	yk	|a⏎bb⏎c
+a⏎b|b⏎c	yggP	|a⏎bb⏎a⏎bb⏎c
+a⏎|b⏎c	yGP	a⏎|b⏎c⏎b⏎c
+|foo bar	2ylp	ff|ooo bar
+
+# Text objects
+foo b|ar baz	diw	foo | baz
+foo b|ar baz	daw	foo |baz
+foo b|ar	daw	fo|o
+|foo bar baz	d2aw	|baz
+|foo bar baz	2diw	|bar baz
+|foo bar baz	d3iw	| baz
+foo|␣␣␣bar	diw	foo|bar
+foo|␣␣␣bar	daw	fo|o
+␣␣f|oo	daw	␣|␣
+foo.b|ar	diw	foo|.
+foo.b|ar baz	ciwX<Esc>	foo.|X baz
+foo b|ar baz	cawX<Esc>	foo |Xbaz
+foo b|ar baz	yiwP	foo ba|rbar baz
+a⏎f|oo⏎b	diw	a⏎|⏎b
+|	diw	|
+a "b|c" d	da"	a |d
+a "b|c"	da"	|a
+a "b|c" d	2di"	a | d
+|a "bc" d	di"	a "|" d
+a |"bc" d	di"	a "|" d
+a "bc|" d	di"	a "|" d
+a "bc" |d "e"	di"	a "bc"|"e"
+|a "" d	ci"X<Esc>	a "|X" d
+|a "" d	di"	a "|" d
+|a "b\"c" d	di"	a "|" d
+|a "bc	di"	|a "bc
+|abc	di"	|abc
+a "b|c" d	yi"P	a "b|cbc" d
+a (b|c) d	di(	a (|) d
+a (b|c) d	da(	a | d
+a |(bc) d	di(	a (|) d
+a (bc|) d	di(	a (|) d
+a (b (|c) d) e	2di(	a (|) e
+a (b (|c) d) e	d2a(	a | e
+a (b| (c) d) e	di(	a (|) e
+a (|) d	ci(X<Esc>	a (|X) d
+|a (bc) d	di(	a (|) d
+|abc	di(	|abc
+(⏎␣␣a|b⏎)	di(	(⏎|)
+(a|b⏎cd)	di(	(|)
+f(a|, b)	yi(P	f(a, |ba, b)
+
+# Whole lines
+|one	dd	|
+one⏎|two	dd	|one
+|one⏎two⏎three	2dd	|three
+one⏎|two⏎three	9dd	|one
+one⏎|two	2dd	one⏎|two
+on|e⏎␣␣two	dd	␣␣|two
+|one⏎two⏎three	d2d	|three
+on|e⏎two	ccX<Esc>	|X⏎two
+|one⏎two⏎three	2ccX<Esc>	|X⏎three
+on|e⏎two	yyp	one⏎|one⏎two
+on|e⏎␣␣two	jyyP	one⏎  |two⏎  two
+|one⏎two⏎three	2yyGp	one⏎two⏎three⏎|one⏎two
+|one⏎two	yy2p	one⏎|one⏎one⏎two
+|one⏎two	ddp	two⏎|one
+|	dd	|
+|⏎	dd	|
+
+# D C x s r ~ J
+foo| bar	D	fo|o
+|foo⏎bar⏎baz	2D	|baz
+|	D	|
+foo| bar	CX<Esc>	foo|X
+|a⏎b	x	|⏎b
+ab|c	x	a|b
+|abc	2x	|c
+a|bc	9x	|a
+|	x	|
+|abc	sX<Esc>	|Xbc
+|abc	2sX<Esc>	|Xc
+|abc	9sX<Esc>	|X
+|	sX<Esc>	|X
+|abc	rX	|Xbc
+|abc	2rX	X|Xc
+ab|c	2rX	ab|c
+|a b	lrX	a|Xb
+a|bc	r<CR>	a⏎|c
+|abcd	2r<CR>	⏎|cd
+|abc	r<Esc>x	|bc
+|abc	~	A|bc
+|aBc	3~	Ab|C
+|aBc	9~	Ab|C
+|ąŻ1ß	9~	Ąż1|ẞ
+|👩‍👩‍👧x	rab	|ax
+|one⏎␣␣two	J	one| two
+|one␣⏎two	J	one |two
+|one⏎)two	J	one|)two
+|one⏎⏎two	J	on|e⏎two
+|one⏎⏎two	3J	one| two
+|⏎two	J	|two
+|a⏎b⏎c⏎d	3J	a b| c⏎d
+|a⏎b⏎c	9J	a b| c
+a⏎|b	J	a⏎|b
+|a⇥⏎b	J	a⇥|b
+
+# p P
+|abc	xp	b|ac
+|abc	xP	|abc
+|abc	x3p	baa|ac
+|abc	x3P	aa|abc
+|abc def	dwP	abc| def
+|abc	x$p	bc|a
+|	p	|
+|abc	p	|abc
+|ab⏎cd	v$y$p	ab|ab⏎⏎cd
+|ab⏎cd	vjy$p	ab|ab⏎c⏎cd
+|ab⏎cd	vjyP	|ab⏎cab⏎cd
+|ab⏎cd	vjy2p	a|ab⏎cab⏎cb⏎cd
+|abc⏎⏎	xjp	bc⏎|a⏎
+␣␣|ab⏎cd	yyjp	␣␣ab⏎cd⏎  |ab
+|ab⏎cd	yy2P	|ab⏎ab⏎ab⏎cd
+
+# u and Ctrl+R
+|abc	xxu	|bc
+|abc	xxuuu	|abc
+|abc	xxuu<C-r><C-r><C-r>	|c
+|abc	xx2u	|abc
+|abc	xx2u2<C-r>	|c
+|abc	xxuxu	|bc
+|abc	xuix<Esc><C-r>	|xabc
+|abc	3xu	|abc
+ab|c⏎de	ddu	ab|c⏎de
+ab|c⏎de	ddu<C-r>	d|e
+a⏎|b⏎c	dku	|a⏎b⏎c
+|abc def	wdbu	|abc def
+abc d|ef	dbu	abc |def
+|abc	ixy<BS>z<Esc>u	|abc
+ab|c	oX<Esc>u	ab|c
+ab|c	oX<Esc>u<C-r>	ab|c⏎X
+ab|c	A<CR><Esc>u	ab|c
+|abc	yypu	|abc
+|abc	yypu<C-r>	|abc⏎abc
+ab|c⏎d	Ju	ab|c⏎d
+ab|c	ciwxyz<Esc>u	|abc
+ab|c	~~u	ab|C
+|abcd	vldu	|abcd
+
+# .
+|abcd	x.	|cd
+|abcd	x2.	|d
+|abcdefg	2x.	|efg
+|abcdefg	2x3..	|
+|a b c d e	dw..	|d e
+|a b c	cwX<Esc>w.	X |X c
+|a,b,c,d	df,.	|c,d
+|a b c	ix<Esc>.	|xxa b c
+|a b c	Ax<Esc>0.	a b cx|x
+|a	ox<Esc>.	a⏎x⏎|x
+|a	3ix<Esc>.	xxxx|xxa
+|a	ix<Esc>3.	xx|xxa
+|a⏎b⏎c⏎d	dd.	|c⏎d
+|a⏎b⏎c⏎d	J.	a b| c⏎d
+|abc	rxl.	x|xc
+|abc	~.	AB|c
+|abc	xp..	baa|ac
+|foo bar	ciwX<Esc>u.	|X bar
+"|a" "b"	ci"X<Esc>f";;.	"X" "|X"
+|abc	xyl.	|c
+abcd|e	ix<BS><BS>y<Esc>.	ab|yye
+|abcdef	vld.	|ef
+|ab⏎cd⏎ef⏎gh	Vjd.	|
+|abcdef	vlcX<Esc>l.	X|Xef
+|abcdef	vlrX$.	XXcde|X
+|abcdef	vl~ll.	AB|CDef
+|abcd⏎efgh⏎ijkl⏎mnop	vjd.	|jkl⏎mnop
+|abc⏎def	v$dj.	|
+
+# Insert mode
+ab|c	iX<Esc>	ab|Xc
+ab|c	aX<Esc>	abc|X
+␣␣ab|c	IX<Esc>	␣␣|Xabc
+|abc	AX<Esc>	abc|X
+|	aX<Esc>	|X
+|abc	3iX<Esc>	XX|Xabc
+|abc	3Axy<Esc>	abcxyxyx|y
+a|b	oX<Esc>	ab⏎|X
+a|b	OX<Esc>	|X⏎ab
+a|b⏎c	3oX<Esc>	ab⏎X⏎X⏎|X⏎c
+a|b⏎c	3OX<Esc>	X⏎X⏎|X⏎ab⏎c
+ab|c	i<Esc>	a|bc
+|abc	i<Esc>	|abc
+a|bc	ix<CR>y<Esc>	ax⏎|ybc
+abc⏎|def	i<BS><Esc>	ab|cdef
+ab|c	i<BS><BS><BS><Esc>	|c
+a|bc	i<Del><Esc>	|ac
+ab|c⏎d	a<Del><Esc>	ab|cd
+a|bc	3ix<CR><Esc>	ax⏎x⏎x⏎|bc
+|abc	ix<Right>y<Esc>	xa|ybc
+|abc	ix<Right>y<Esc>u	xa|bc
+|abc	ix<Right>y<Esc>.	xa|yybc
+|abc	3ix<Right>y<Esc>	xa|ybc
+ab|c⏎de	ix<Down>y<Esc>	abxc⏎de|y
+ab|c⏎de	ix<End>y<Home>z<Esc>	|zabxcy⏎de
+ab|c⏎de	jix<Up>y<Esc>	ab|yc⏎dxe
+ab|c⏎de	Ax<Left><Left>y<Esc>jx	abycx⏎|d
+
+# Visual modes
+|abc	vd	|bc
+|abcd	lvld	a|d
+ab|cd	vhd	a|d
+|abc⏎def	vjd	|ef
+|abc⏎def	v$d	|def
+|abc	v$d	|
+|abc⏎def⏎ghi	jvkd	|ef⏎ghi
+|abc def	vwd	|ef
+|abc def	ved	| def
+|abc def	v<Esc>x	|bc def
+|abcd	vlvx	a|cd
+|abc def	vfdx	|ef
+|abc	vlx	|c
+|abcd	vlsX<Esc>	|Xcd
+|abcd	vlcX<Esc>	|Xcd
+|abc⏎def	vlJ	abc| def
+|abc⏎def⏎ghi	VjJ	abc| def⏎ghi
+|abc⏎def⏎ghi	VGJ	abc def| ghi
+|abcd	lvlrX	a|XXd
+|abc⏎def	vjrX	|XXX⏎Xef
+|abc⏎def	VrX	|XXX⏎def
+|abcd	vl~	|ABcd
+|abc⏎def	V~	|ABC⏎def
+|abcd⏎ef	lvlD	e|f
+|abcd⏎ef	lvlCX<Esc>	|X⏎ef
+a|bc⏎def⏎ghi	Vd	d|ef⏎ghi
+a|bc⏎def⏎ghi	Vjd	g|hi
+abc⏎d|ef	VcX<Esc>	abc⏎|X
+abc⏎d|ef	Vkyp	abc⏎|abc⏎def⏎def
+abc⏎d|ef⏎ghi	VyP	abc⏎|def⏎def⏎ghi
+|abcd	vllyP	ab|cabcd
+abc|d	vhhy	a|bcd
+foo b|ar baz	viwd	foo | baz
+foo b|ar baz	vawd	foo |baz
+|foo bar baz	viwiwiwd	| baz
+|foo bar baz	vawawd	|baz
+|foo bar baz	v3iwd	| baz
+foo bar b|az	vhiwd	foo bar|z
+foo bar b|az	vhawd	foo |z
+a "b|c" d	vi"d	a "|" d
+a "b|c" d	va"d	a |d
+a (b|c) d	vi(d	a (|) d
+a (b|c) d	va(d	a | d
+a (b (|c) d) e	vi(i(d	a (b (|) d) e
+a (b (|c) d) e	va(a(d	a | e
+(⏎a|b⏎)	vi(d	(⏎|)
+|foo bar	Viwd	| bar
+|abc def	yiwwviwp	abc ab|c
+|abc def	yiwwviwp0P	de|fabc abc
+|abc def	yiwwviwP0P	ab|cabc abc
+|abc def	yiwwviw2p	abc abcab|c
+|abc⏎def	yyjviwp	abc⏎⏎|abc⏎
+|abc⏎def⏎ghi	yyjVp	abc⏎|abc⏎ghi
+|abc⏎def	yiwjVp	abc⏎|abc
+|abc⏎def⏎ghi	yyjlvp	abc⏎d⏎|abc⏎f⏎ghi
+|abc⏎def⏎ghi	yyjVpP	abc⏎|def⏎abc⏎ghi
+|abcd	vlvVd	|
+|abcd⏎ef⏎gh	Vvjd	|f⏎gh
+|abc⏎de⏎fgh	v$jjd	|
+|abc⏎d⏎efg	vljjd	|g
+|a,b,c	vf,;d	|c
+
+# Characters made of several code points
+|👩‍👩‍👧x👩‍👩‍👧	lx	👩‍👩‍👧|👩‍👩‍👧
+x👩‍👩‍👧|	x	|x
+|x👩‍👩‍👧y	2x	|y
+|éab	xp	a|éb
+|éab	~	É|ab
+x|éab	hlx	x|ab
+|éab	dl	|ab
+|ab	aé<Esc>x	a|b
+|ab👍🏽c	f👍🏽x	ab|c
+
+# Found by comparing random commands with nvim
+|b  ⏎  A	dw	|⏎  A
+|b  ⏎  A	daw	|⏎  A
+|b  ⏎  A d	d2aw	| d
+x|  ⏎  A d	diw	|x⏎  A d
+|␣␣	cwX<Esc>	|X
+a |␣␣⏎⏎b	daw	|a⏎b
+|a (bc⏎) d	di(	a |(⏎) d
+|abc⏎x (bc) d	di(	abc⏎x (|) d
+|a (b (c) d) (e)	d2i(	a (b (|) d) (e)
+|a bc) (e)	di(	|a bc) (e)
+x(⏎a|b⏎␣␣)	di(p	x(⏎  )⏎|ab
+(⏎a|b⏎)	ci(X<Esc>	(⏎|X⏎)
+|a \(bc) d (e)	di(	|a \(bc) d (e)
+a (|) d	vi(d	a (| d
+(|a) (b)	vllllli(d	(|) (b)
+|one␣␣⏎⏎two	3J	one  | two
+ab|c⏎abcd⏎ab	jdd	abc⏎a|b
+␣␣ab|c⏎d⏎␣␣ef	jdk	␣␣e|f
+on|e⏎two⏎three	jVky	on|e⏎two⏎three
+a⏎b|c⏎def	Vky	|a⏎bc⏎def
+|abc⏎def⏎abcdef	$yyjj	abc⏎def⏎ab|cdef
+|abc⏎def⏎abcdef	$jxj	abc⏎de⏎a|bcdef
+|abcd⏎ef⏎abcd	$jlj	abcd⏎ef⏎abc|d
+|a,b⏎cd⏎efg	$f,j	a,b⏎c|d⏎efg
+␣␣|␣⏎⏎a	v^d	␣| ⏎⏎a
+|abc⏎def	3$	abc⏎de|f
+a⏎|b⏎c⏎d	3cjX<Esc>u	a⏎b⏎|c⏎d
+ab|c⏎␣␣def	2ccX<Esc>u	abc⏎  |def
+␣␣ab|c	ccX<Esc>u	␣␣|abc
+a|b⏎c	3o<BS>X<Esc>	abXX|X⏎c
+b⏎|c	ddP	|c⏎b
+|a⏎bcd	yyjwP	a⏎|a⏎bcd
+|ab⏎cd⏎ef⏎gh	vjd.	|f⏎gh
+|abcdef⏎gh	vllx$.	de|gh
+|abc abc	xvlp.	|abc
+|abcdefghi	vlx2.	|efghi
+
+# . keeps the character its own find had
+|a;b;c x;d	dt;fx0.	|;c x;d
+|a,b;c,d	df,f;.	b|d
+|key=abc;x=1;y=2	ct;5<Esc>fx.	5;|5;y=2
+|a,b;c,d,e	df,f;.0;	|bd,e
+a,b;c,d|e	dF,F;.	a|;ce
+a,b;c,d|e	dT,0fb$.	a,b;c,|e
+|a;b,c;d,e	f;d;f,0.	|e
+
+# Y and S
+|foo bar	Yp	ffoo ba|roo bar
+|foo⏎bar⏎baz	2YP	|foo⏎barfoo⏎bar⏎baz
+|foo bar baz	S5<Esc>	|5
+|a⏎b⏎c	2S5<Esc>	|5⏎c
+a⏎|b	2S	a⏎|b
+␣␣a|bc⏎d⏎e	Sx<Esc>j.	x⏎|x⏎e
+|abc	SX<Esc>u	|abc
+a|bc⏎d	vYp	abc⏎|abc⏎d
+a|bc⏎d	VYp	abc⏎|abc⏎d
+ab|c⏎def	jvkYp	abc⏎|abc⏎def⏎def
+a|bc⏎d	vSx<Esc>	|x⏎d
+a|bc⏎d⏎e	VjSx<Esc>	|x⏎e
+
+# J of many lines, and a p that had nothing to put
+|a⏎⏎b␣⏎␣␣c⏎)⏎⏎d	9J	a b c)| d
+|⏎⏎a⏎b	9J	a| b
+|a⏎b⏎c⏎d	9Ju	|a⏎b⏎c⏎d
+ab|c⏎d⏎e	3Ju<C-r>	ab|c d e
+|a b c	ix<Esc>up.	|a b c
+|a b c	ix<Esc>u3P2.	|a b c
+
+# Emoji and flags
+|"👍 ok	dw	|👍 ok
+|"👍 ok	w	"|👍 ok
+|👍👍a	w	👍👍|a
+|a👍🏽.b	w	a|👍🏽.b
+|👍漢	w	👍|漢
+|☺.a	w	☺|.a
+|★.a	w	★.|a
+|⌚→	w	⌚|→
+|🇵🇱.a	w	🇵🇱|.a
+|1️⃣.a	w	1️⃣|.a
+|a👩‍👩‍👧🇵🇱🇩🇰b	lx	a|🇵🇱🇩🇰b
+|a👩‍👩‍👧🇵🇱🇩🇰b	llx	a👩‍👩‍👧|🇩🇰b
+|a👩‍👩‍👧🇵🇱🇩🇰b	lllx	a👩‍👩‍👧🇵🇱|b
+a👩‍👩‍👧🇵🇱🇩🇰|b	hx	a👩‍👩‍👧🇵🇱|b
+|a👩🇵🇱🇩🇰b	lx	a|🇵🇱🇩🇰b
+
+# Up and Down aim for the column insert mode began in
+abcd⏎|abcd	A<Up>x<Esc>	abcd|x⏎abcd
+abcdef⏎|ab	A<Up>x<Esc>	ab|xcdef⏎ab
+abcd⏎abc|d	I<Up>x<Esc>	|xabcd⏎abcd
+abcd⏎a|b	o<Up>x<Esc>	abcd⏎|xab⏎
+abcd⏎a|b	Cx<Up>y<Esc>	ab|ycd⏎ax
+abcd⏎a|b	S<Up>y<Esc>	|yabcd⏎
