@@ -1,3 +1,4 @@
+#include <QClipboard>
 #include <QInputMethodEvent>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -252,6 +253,57 @@ private slots:
         QCOMPARE(flashed.size(), 1);
         QTEST(flashed[0][0].toInt(), "start");
         QTEST(flashed[0][1].toInt(), "end");
+    }
+
+    void changingTextTellsWhatIsAskedFor() {
+        QSignalSpy asked(m_field, &VimField::asked);
+        m_field->open("one", false, false);
+        press(Qt::Key_S, Qt::ControlModifier);
+        for (const char *command : {":w", ":q", ":q!", ":wq"}) {
+            type(command);
+            press(Qt::Key_Return);
+        }
+        QList<int> events;
+        for (const auto &one : asked)
+            events << one[0].toInt();
+        QCOMPARE(events, (QList<int>{VimText::Save, VimText::Save, VimText::Close, VimText::Discard, VimText::SaveAndClose}));
+        QCOMPARE(m_left, QList<int>());
+        press(Qt::Key_Escape); // never leaves
+        QCOMPARE(m_left, QList<int>());
+        type("jk");
+        QCOMPARE(m_left, (QList<int>{1, -1}));
+    }
+
+    void systemClipboardInAFieldThatChanges() {
+        QSignalSpy copying(m_field, &VimField::copying);
+        const auto both = Qt::ControlModifier | Qt::ShiftModifier;
+        QGuiApplication::clipboard()->setText("two\nthree ");
+        m_field->open("one four", false, false);
+        type("w");
+        press(Qt::Key_V, both);
+        QVERIFY2(m_field->text().startsWith("one two"), qPrintable(m_field->text()));
+        QVERIFY(m_field->text().endsWith("three four"));
+        m_field->open("one four", false, false);
+        press(Qt::Key_C, both);
+        type("wviw");
+        press(Qt::Key_C, both);
+        QCOMPARE(copying.size(), 2);
+        QCOMPARE(copying[0][0].toString(), QString("one four"));
+        QCOMPARE(copying[1][0].toString(), QString("four"));
+        m_field->open("one", false, true); // not to be changed
+        press(Qt::Key_V, both);
+        QCOMPARE(m_field->text(), QString("one"));
+    }
+
+    // The key that led into the text may still be down.
+    void heldKeyTypesNothingInAFreshText() {
+        m_field->open("one", false, false);
+        m_field->press("i");
+        repeat(Qt::Key_I, "i");
+        QCOMPARE(m_field->text(), QString("one"));
+        type("x");
+        repeat(Qt::Key_X, "x");
+        QCOMPARE(m_field->text(), QString("xxone"));
     }
 
     void closingForgets() {

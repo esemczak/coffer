@@ -52,6 +52,11 @@ signals:
     void flashed(int start, int end); // where that is
     void passwordWanted(); // yp, in a text that can't be changed
     void leaving(int towards); // 1 to the next field, -1 to the previous, 0 to neither
+    // Only from a text that can be changed, which never leaves by itself:
+    // VimText's Save, Close, Discard or SaveAndClose, or Unhandled for an Esc
+    // that had nothing to end.
+    void asked(int event);
+    void copying(const QString &text); // Ctrl+Shift+C, for the system clipboard
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
@@ -59,6 +64,8 @@ protected:
 
 private:
     void press(int key, Qt::KeyboardModifiers modifiers, const QString &text);
+    void copy();
+    void paste();
     void takeYank();
     void takeText();
     std::pair<int, int> selection() const;
@@ -69,6 +76,7 @@ private:
     std::optional<VimLines> m_lines;
     bool m_multiline = false;
     bool m_readOnly = true;
+    bool m_fresh = true; // no key went down since open()
     QString m_shown;
     QList<int> m_doubles; // where each \r\n is, that shows as one character
 };

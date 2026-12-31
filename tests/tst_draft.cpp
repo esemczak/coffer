@@ -93,9 +93,16 @@ QList<Draft::Difference> differences(const Edit &draft, const QJsonObject &their
     const auto comparison = draft->compare(theirs);
     return comparison ? comparison->differences() : QList<Draft::Difference>();
 }
-bool rebased(const Edit &draft, const QJsonObject &theirs, const QStringList &keepMine) {
+// Keeps mine wherever one of these paths turns out to differ.
+bool rebased(const Edit &draft, const QJsonObject &theirs, const QStringList &mineIfAsked) {
     const auto comparison = draft->compare(theirs);
-    return comparison && draft->rebase(*comparison, keepMine);
+    if (!comparison)
+        return false;
+    QStringList keepMine;
+    for (const Draft::Difference &difference : comparison->differences())
+        if (mineIfAsked.contains(difference.path))
+            keepMine << difference.path;
+    return draft->rebase(*comparison, keepMine);
 }
 // "name=value" of each custom field.
 QStringList pairs(const QJsonObject &json) {
@@ -513,7 +520,7 @@ private slots:
         const QJsonObject theirs = newer(login(), {{"name", "Theirs"}, {"newer", QJsonObject{{"a", 1}}}, {"passwordHistory", QJsonArray{}}},
                                          {{"username", "them"}, {"password", "their-pw"}, {"newInLogin", 5}});
         QCOMPARE(paths(draft->compare(theirs)), QStringList({"name", "login.username"}));
-        QVERIFY(rebased(draft, theirs, {"login.username", "login.password", "nonsense", "fields"}));
+        QVERIFY(rebased(draft, theirs, {"login.username"}));
 
         QJsonArray uris = own(login())["uris"].toArray();
         uris[0] = site("https://mine.example");
@@ -810,6 +817,30 @@ private slots:
         QVERIFY(more && more->differences().size() == 1);
         QCOMPARE(more->differences()[0].mine, QString("a: 2\nb: \nOther details differ."));
         QCOMPARE(more->differences()[0].theirs, QString("a: 2\nOther details differ."));
+    }
+
+    // It would name something that can't be read or set.
+    void unreadableLinkHasNoPath() {
+        const Edit draft(Draft::edit(Item(login({{"fields", QJsonArray{QJsonObject{{"name", "n"}, {"type", 3}, {"linkedId", "odd"}},
+                                                                    QJsonObject{{"name", "n"}, {"type", 3}}}}}))));
+        QCOMPARE(draft->pathOf("fields.0"), QString());
+        QCOMPARE(draft->pathOf("fields.1"), QString("fields.1.linkedId"));
+    }
+
+    // "folder" for "folderId" would silently become theirs.
+    void rebaseRefusesToKeepWhatIsNoDifference() {
+        const Edit draft(Draft::edit(Item(login())));
+        QVERIFY(draft->set("name", "Mine"));
+        QJsonObject theirs = login();
+        theirs["name"] = "Theirs";
+        const auto comparison = draft->compare(theirs);
+        QVERIFY(comparison && comparison->differences().size() == 1);
+        for (const QStringList &kept : {QStringList{"title"}, QStringList{"name", "notes"}, QStringList{""}}) {
+            QVERIFY(!draft->rebase(*comparison, kept));
+            QCOMPARE(draft->value("name").toString(), QString("Mine"));
+        }
+        QVERIFY(draft->rebase(*comparison, {"name"})); // and it can still be used
+        QCOMPARE(draft->value("name").toString(), QString("Mine"));
     }
 
     void itemFieldsHavePaths() {
