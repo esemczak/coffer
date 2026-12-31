@@ -19,7 +19,7 @@ void FolderPicker::ask(Question question) {
     close();
     m_question = std::move(question);
     list();
-    m_row = m_rows.rowOf(m_question.current.isEmpty() ? none : m_question.current);
+    m_row = startRow();
     emit changed();
 }
 
@@ -58,23 +58,41 @@ void FolderPicker::setText(const QString &text) {
     m_text = text;
     m_problem.clear();
     list();
-    // What has just this name goes before what only has it in it.
-    const QString name = text.trimmed().normalized(QString::NormalizationForm_C);
-    int row = 0;
-    for (int i = 0; i < m_rows.rowCount(); ++i)
-        if (m_rows.keys().at(i) != create && m_rows.index(i).data(m_rows.roleNames().key("name")).toString() == name)
-            row = i;
-    moveTo(row);
+    m_row = startRow();
+    emit changed();
+}
+
+// Where Enter does what was meant. With nothing typed that is where the item is
+// now. Else the folder of just this name, or of this name in another case, or
+// the first one found. Without any it is neither "No folder", unless that was
+// typed in full, nor "Create" beside it: either would be a surprise.
+int FolderPicker::startRow() const {
+    const QString name = m_text.trimmed().normalized(QString::NormalizationForm_C);
+    if (name.isEmpty())
+        return m_rows.rowOf(m_question.current.isEmpty() ? none : m_question.current);
+    const QStringList keys = m_rows.keys();
+    const auto called = [&](int row, Qt::CaseSensitivity sensitivity) {
+        return m_rows.index(row).data(m_rows.roleNames().key("name")).toString().compare(name, sensitivity) == 0;
+    };
+    for (const auto sensitivity : {Qt::CaseSensitive, Qt::CaseInsensitive})
+        for (int i = 0; i < keys.size(); ++i)
+            if (keys[i] != none && keys[i] != create && called(i, sensitivity))
+                return i;
+    const int out = int(keys.indexOf(none));
+    if (out != 0) // a folder comes first, or there is only "Create"
+        return 0;
+    return called(out, Qt::CaseInsensitive) || keys.size() == 1 ? out : -1;
 }
 
 void FolderPicker::list() {
     const auto plain = [](const QString &name) { return name.trimmed().normalized(QString::NormalizationForm_C); };
     const QString wanted = plain(m_text);
     QList<RowModel::Row> rows;
-    if (Vault::matches(tr("No folder"), m_text))
-        rows.append({none, {tr("No folder")}});
     for (const auto &[id, name] : m_folders(m_text))
         rows.append({id, {name}});
+    // Once something is typed, a folder is meant sooner than none.
+    if (Vault::matches(tr("No folder"), m_text))
+        rows.insert(wanted.isEmpty() ? 0 : rows.size(), {none, {tr("No folder")}});
     const auto all = m_folders({});
     if (!wanted.isEmpty() && std::none_of(all.begin(), all.end(), [&](const auto &one) { return plain(one.second) == wanted; }))
         rows.append({create, {tr("Create “%1”").arg(wanted)}});
@@ -120,8 +138,11 @@ void FolderPicker::moveTo(int row) {
 
 void FolderPicker::choose() {
     const QString key = m_rows.keys().value(m_row);
-    if (key.isEmpty())
+    if (key.isEmpty()) {
+        m_problem = tr("Choose one with the arrow keys first.");
+        emit changed();
         return;
+    }
     if (key != create) {
         const auto chosen = m_question.chosen;
         close();

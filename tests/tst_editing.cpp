@@ -564,6 +564,9 @@ private slots:
         command(":w");
         settle();
         QVERIFY(text("formProblem").contains("offline"));
+        // gs does nothing in a form.
+        QVERIFY2(!text("formProblem").contains("Sync") && text("formProblem").contains("Saving again tries the connection"),
+                 qPrintable(text("formProblem")));
         QCOMPARE(writes(), QStringList());
         QJsonObject saved = before;
         saved["revisionDate"] = "2026-06-02T10:00:00.000Z";
@@ -663,6 +666,24 @@ private slots:
         QVERIFY(!editor()->isOpen());
         QCOMPARE(onServer(github)["name"].toString(), QString("Zzz last now"));
         QCOMPARE(browser()->item()->id(), looseEnd);
+    }
+
+    // The click has the last word.
+    void clickOnARowThatIsGoneSaysSo() {
+        openDemo();
+        browser()->startSearch(ListKeys::Items, false);
+        type("tax notes");
+        press(Qt::Key_Return);
+        edit(taxes);
+        put("name", "Renamed"); // which the search does not find any more
+        QVERIFY(browser()->items()->rowOf(taxes) >= 0);
+        browser()->clickItem(browser()->items()->rowOf(taxes));
+        answer("Save");
+        QVERIFY(!editor()->isOpen());
+        QCOMPARE(onServer(taxes)["name"].toString(), QString("Renamed"));
+        QVERIFY(browser()->items()->rowOf(taxes) < 0);
+        QCOMPARE(message(), QString("The item is no longer in this list."));
+        QVERIFY(browser()->refused());
     }
 
     // The other version asks for the master password

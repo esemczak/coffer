@@ -305,8 +305,8 @@ void Editor::saved(bool worked, const QString &message, bool merged) {
     const bool whole = worked && !dirty(), closing = std::exchange(m_closing, false) || !m_after.isEmpty();
     const QString done = message.isEmpty() ? tr("Saved.") : message;
     if (whole && closing) {
+        say(done); // first: what waited for this may have more to say
         closeAndGoOn();
-        say(done);
         return;
     }
     m_after.clear();
