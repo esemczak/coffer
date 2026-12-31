@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QList>
 #include <QString>
 #include <QTextBoundaryFinder>
 #include <optional>
@@ -50,6 +51,7 @@ private:
 
     QString m_text;
     bool m_multiline;
+    QList<int> m_flagRuns; // where each run of flag letters starts
     mutable QTextBoundaryFinder m_finder;
 };
 

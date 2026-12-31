@@ -583,6 +583,19 @@ int VimText::fitting(int count, qsizetype length, qsizetype freed) {
     return int(qMin(qsizetype(count), room / length));
 }
 
+// Whether a repeated insert command made the text too long, everything it took
+// away and put in counted. If so it says so and puts the text back.
+bool VimText::outgrew(const QString &before) {
+    if (m_text.size() <= qMax(maxText, before.size()))
+        return false;
+    m_text = before;
+    m_lines = VimLines(m_text, m_multiline);
+    m_open.reset();
+    m_mode = Normal;
+    m_message = tr("This text would get too long.");
+    return true;
+}
+
 void VimText::edit(int from, int to, const QString &text) {
     if (from == to && text.isEmpty())
         return;

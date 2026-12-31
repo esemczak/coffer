@@ -121,6 +121,7 @@ private:
     void splitInsert();
 
     int fitting(int count, qsizetype length, qsizetype freed = 0);
+    bool outgrew(const QString &before);
     void edit(int from, int to, const QString &text);
     void commit();
     void undo(bool redo);

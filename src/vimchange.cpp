@@ -27,8 +27,8 @@ bool VimText::perform(Change change, bool again) {
         m_message = tr("This text can't be changed.");
         return false;
     }
-    if (again && !change.inserted.isEmpty() && fitting(1, change.inserted.size()) == 0)
-        return false;
+    const int cursor = m_cursor;
+    const Register kept = sharedRegister();
     m_open = Step{m_text, {}, m_cursor};
     const bool wasVisual = visual();
     if (!apply(change)) {
@@ -43,6 +43,12 @@ bool VimText::perform(Change change, bool again) {
         settle();
         if (again) {
             typeAgain(change);
+            if (outgrew(m_open->before)) {
+                sharedRegister() = kept;
+                m_cursor = cursor;
+                settle();
+                return false;
+            }
             endInsert();
         }
         return true;

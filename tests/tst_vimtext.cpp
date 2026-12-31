@@ -579,6 +579,16 @@ private slots:
         QVERIFY(timer.elapsed() < 5000);
     }
 
+    void manyFlagsAreQuick() {
+        VimText vim(true);
+        vim.setText(QString::fromUtf8("🇵🇱").repeated(50000) + " a");
+        QElapsedTimer timer;
+        timer.start();
+        press(vim, "$0w");
+        QCOMPARE(vim.cursor(), 200001);
+        QVERIFY(timer.elapsed() < 2000);
+    }
+
     void textNeverGrowsPastTheLimit() {
         constexpr int limit = 1000000;
         VimText vim(true);
@@ -609,6 +619,35 @@ private slots:
         press(vim, "Vr");
         press(vim, QString::fromUtf8("👍"));
         QCOMPARE(vim.text().size(), limit * 4 / 5);
+
+        // So does the line break of o and O, even with nothing typed.
+        for (const char *open : {"o<Esc>", "O<Esc>", "ox<Esc>"}) {
+            vim.setText(QString(limit - 5, 'x'));
+            press(vim, open);
+            for (int i = 0; i < 10; ++i)
+                press(vim, ".");
+            QVERIFY2(vim.text().size() <= limit, open);
+            QVERIFY2(vim.text().size() >= limit - 1, open);
+            QCOMPARE(vim.commandLine(), QString("This text would get too long."));
+            QCOMPARE(vim.mode(), VimText::Normal);
+        }
+
+        // What makes way counts: a change of the same size fits a full text.
+        vim.setText("ab ab ab " + QString(limit - 9, 'x'));
+        press(vim, "cwcd<Esc>w.");
+        QVERIFY(vim.text().startsWith("cd cd ab "));
+        QCOMPARE(vim.text().size(), limit);
+        // One that doesn't fit leaves everything as it was, the register too.
+        vim.setText("abc a " + QString(limit - 7, 'x'));
+        press(vim, "cwdef<Esc>w.");
+        QVERIFY(vim.text().startsWith("def a "));
+        QCOMPARE(vim.cursor(), 4);
+        QCOMPARE(vim.commandLine(), QString("This text would get too long."));
+        press(vim, "u");
+        QVERIFY(vim.text().startsWith("abc a "));
+        vim.setText("");
+        press(vim, "p");
+        QCOMPARE(vim.text(), QString("abc"));
 
         // The history is limited by its size: the latest steps stay.
         vim.setText(QString(limit - 100, 'x'));

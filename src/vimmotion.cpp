@@ -5,7 +5,11 @@
 #include <iterator>
 
 VimLines::VimLines(const QString &text, bool multiline)
-    : m_text(text), m_multiline(multiline), m_finder(QTextBoundaryFinder::Grapheme, m_text) {}
+    : m_text(text), m_multiline(multiline), m_finder(QTextBoundaryFinder::Grapheme, m_text) {
+    for (int at = 0; (at = m_text.indexOf(QChar(0xd83c), at)) >= 0; ++at)
+        if (isFlagLetter(at) && !isFlagLetter(at - 2))
+            m_flagRuns << at;
+}
 
 int VimLines::next(int position) const {
     if (position >= size())
@@ -36,10 +40,8 @@ bool VimLines::isBoundary(int position) const {
         return position == 0 || position == size();
     // Qt miscounts the pairs when a joined emoji comes before them.
     if (isFlagLetter(position) && isFlagLetter(position - 2)) {
-        int letters = 0;
-        for (int at = position - 2; isFlagLetter(at); at -= 2)
-            ++letters;
-        return letters % 2 == 0;
+        const int start = *std::prev(std::upper_bound(m_flagRuns.begin(), m_flagRuns.end(), position));
+        return (position - start) % 4 == 0; // two letters of two units each
     }
     m_finder.setPosition(position);
     return m_finder.isAtBoundary();
