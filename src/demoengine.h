@@ -33,4 +33,5 @@ private:
     int m_delayMs = 450;
     DemoVault m_vault{m_delayMs};
     Done m_login; // set while a login is under way
+    std::function<void()> m_enter; // into its account, once the code is there
 };

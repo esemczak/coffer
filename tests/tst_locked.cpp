@@ -182,6 +182,8 @@ private slots:
 
     void anotherAccountGetsNothing() {
         openDemo();
+        QTRY_VERIFY(!m_backend->session()->account().isEmpty());
+        const QByteArray first = m_backend->session()->account();
         edit(github);
         put("name", "Typed name");
         lock();
@@ -196,6 +198,8 @@ private slots:
         QTRY_COMPARE(m_backend->session()->state(), Session::Unlocked);
         QTRY_VERIFY(browser()->items()->rowCount() > 0 && !browser()->syncing() && browser()->sealed()->ready());
         done();
+        const QByteArray second = m_backend->session()->account();
+        QVERIFY(!second.isEmpty() && second != first); // or this shows nothing
         QVERIFY(!editor()->isOpen() && !readable("Typed name"));
         QVERIFY(!message().contains("unsaved") && browser()->problem().isEmpty());
 

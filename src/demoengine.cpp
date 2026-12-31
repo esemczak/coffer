@@ -42,12 +42,14 @@ void DemoEngine::login(const Login &login, std::function<void(Code)> askCode, Do
         if (!m_login)
             return;
         if (!wrong && !withKey) {
+            m_enter = [this, user, server] { m_vault.setAccount(user, server); };
             askCode(Code::TwoStep);
             return;
         }
-        m_vault.setAccount(user, server);
-        if (withKey)
+        if (withKey) {
+            m_vault.setAccount(user, server);
             m_scene = AtUnlock;
+        }
         std::exchange(m_login, {})(withKey, withKey ? QString() : tr("bw could not log in."));
     });
 }
@@ -58,6 +60,7 @@ bool DemoEngine::sendCode(const QString &) {
     later([this] {
         if (!m_login)
             return;
+        m_enter();
         m_scene = AtUnlock;
         std::exchange(m_login, {})(true, {});
     });
