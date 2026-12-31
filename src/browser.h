@@ -115,6 +115,8 @@ public:
     void setInSight(bool inSight) { item()->setInSight(inSight); }
     bool foldersBeside() const { return m_foldersBeside; }
     void setFoldersBeside(bool beside);
+    // The window has the keyboard again.
+    Q_INVOKABLE void cameBack() { item()->lookAgain(); }
     int pane() const { return m_pane; }
     bool searching() const { return m_searching; }
     QString textKey() const { return m_actions.textKey(); }

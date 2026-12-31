@@ -24,8 +24,10 @@ ApplicationWindow {
 
     // Another window may get the rest of a command.
     onActiveChanged: {
-        if (active)
+        if (active) {
+            backend.browser.cameBack()
             return
+        }
         backend.browser.interrupt()
         lockEffect.stop() // and nobody watches an effect
     }
