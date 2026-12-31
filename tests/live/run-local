@@ -4,12 +4,12 @@
     cmake -B build-live -DCOFFER_LIVE_TESTS=ON && cmake --build build-live
     tests/live/run-local [BUILD_FOLDER]    (build-live if not given)
 
-Takes `vaultwarden` and `bw` from PATH, or from the variables VAULTWARDEN and
-BW. Everything is invented, and lives in a temporary folder that goes at the
-end, also after a failure, Ctrl+C or a kill. Each test program gets a user of
-its own, and a second device of that user, `bw` again, which stands for changes
-made elsewhere. The program asks for what that device does through a socket,
-one line of JSON each way: see `Runner.answer`.
+Takes `vaultwarden`, `bw`, `openssl` and `ss` from PATH, or from the variables
+VAULTWARDEN, BW, OPENSSL and SS. Everything is invented, and lives in a
+temporary folder that goes at the end, also after a failure, Ctrl+C or a kill.
+Each test program gets a user of its own, and a second device of that user, `bw`
+again, which stands for changes made elsewhere. The program asks for what that
+device does through a socket, one line of JSON each way: see `Runner.answer`.
 """
 import base64, ctypes, hashlib, hmac, http.client, json, os, re, secrets, select, shlex, shutil, signal, socket
 import ssl, subprocess, sys, tempfile, time, urllib.request
@@ -144,8 +144,7 @@ class Device:
 class Runner:
     def __init__(self, build):
         self.vaultwarden, self.bw = find("vaultwarden", "VAULTWARDEN"), find("bw", "BW")
-        for tool in ("openssl", "ss"):
-            find(tool, tool.upper())
+        self.tools = {name: find(name, name.upper()) for name in ("openssl", "ss")}
         self.programs = [os.path.join(build, name) for name in PROGRAMS]
         for program in self.programs:
             if not os.path.exists(program):
@@ -176,9 +175,9 @@ class Runner:
             env["NODE_EXTRA_CA_CERTS"] = self.path("certificate.pem")
         return env
 
-    def tool(self, *command, **more):
-        """Runs a program of the system to its end."""
-        return subprocess.run(command, env=self.env("tools"), capture_output=True, check=True,
+    def tool(self, name, *arguments, **more):
+        """Runs one of the system's programs, from where it was found, to its end."""
+        return subprocess.run([self.tools[name], *arguments], env=self.env("tools"), capture_output=True, check=True,
                               preexec_fn=die_with_parent, **more)
 
     def start(self, command, env, **more):
