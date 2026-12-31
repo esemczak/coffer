@@ -540,12 +540,27 @@ private slots:
             settle();
             QVERIFY(editor()->isOpen() && editor()->dirty());
             QCOMPARE(writes(), QStringList{"POST /object/item"});
+            const QString problem = text("formProblem"); // the first save may have arrived
+            QVERIFY2(i == 2 || (problem.contains("may or may not") && problem.contains("kept here")), qPrintable(problem));
+            QVERIFY2(!problem.contains("nothing was saved") && !problem.contains("unsaved"), qPrintable(problem));
         }
         QVERIFY(shown("questionPanel")); // looked, and found none
         press(Qt::Key_Escape);
         settle();
         QCOMPARE(writes(), QStringList{"POST /object/item"});
         QVERIFY(editor()->dirty());
+
+        // And offline just as it is to be saved again.
+        command(":w");
+        settle();
+        browser()->vault()->setOffline(true);
+        api().reply("POST /sync", {ApiReply::Unknown, {}, {}});
+        answer("Save it again");
+        settle();
+        QCOMPARE(writes(), QStringList{"POST /object/item"});
+        const QString problem = text("formProblem");
+        QVERIFY2(!problem.contains("nothing was saved") && problem.contains("may still have arrived")
+                     && problem.contains("kept here"), qPrintable(problem));
     }
 
     // A sync failed while the form was open
