@@ -37,6 +37,20 @@ private:
         serve(items);
     }
 
+    void widthsAndVaults() {
+        QTest::addColumn<int>("width");
+        QTest::addColumn<bool>("filled");
+        for (const int width : {1420, 700, 400})
+            for (const bool filled : {false, true})
+                QTest::addRow("%s vault at %d", filled ? "filled" : "empty", width) << width << filled;
+    }
+    void openAt(int width, bool filled) {
+        serve(filled ? Fake::items() : QJsonArray());
+        openWindow();
+        m_window->resize(width, 700);
+        unlock();
+    }
+
     ulong m_wheelTime = 1000000; // later than any click
 
 private slots:
@@ -107,6 +121,8 @@ private slots:
         QCOMPARE(text("problem"), browser()->problem());
         QVERIFY(shown("itemsNote"));
         QVERIFY(!anywhere("raw text"));
+        type("j"); // not that nothing is there: nobody knows
+        QCOMPARE(message(), browser()->problem());
         type("gs");
         settle();
         QCOMPARE(browser()->items()->rowCount(), 10);
@@ -441,6 +457,162 @@ private slots:
         QCOMPARE(text("itemsNote"), QString("The trash is empty."));
         browser()->clickPlace(browser()->places()->rowOf("favourites"));
         QCOMPARE(text("itemsNote"), QString("No items here."));
+    }
+
+    void clickStaysInTheFolderList_data() { widthsAndVaults(); }
+    void clickStaysInTheFolderList() {
+        QFETCH(int, width);
+        QFETCH(bool, filled);
+        openAt(width, filled);
+        for (const QString key : {"favourites", "none", "folder:f-work", "type:1", "type:1", "all"}) {
+            if (width < 980 && browser()->pane() != Folders)
+                click("openFoldersBack");
+            click("place:" + key);
+            settle();
+            QCOMPARE(place(), key);
+            if (width < 980) { // they covered the items
+                QCOMPARE(browser()->pane(), int(Items));
+                QVERIFY(item("itemsPane")->hasActiveFocus());
+                continue;
+            }
+            QCOMPARE(browser()->pane(), int(Folders));
+            QVERIFY(item("placesPane")->hasActiveFocus());
+            const int row = browser()->placeRow();
+            type("j");
+            QCOMPARE(browser()->placeRow(), row + 1);
+            type("k");
+            QCOMPARE(browser()->placeRow(), row);
+        }
+        QCOMPARE(browser()->openPlace(), QString("all"));
+        QCOMPARE(browser()->openType(), QString());
+        if (width >= 980)
+            type("l");
+        type("j");
+        QCOMPARE(browser()->itemRow(), filled ? 1 : -1);
+    }
+
+    void enterStaysIfThereIsNothing_data() { widthsAndVaults(); }
+    void enterStaysIfThereIsNothing() {
+        QFETCH(int, width);
+        QFETCH(bool, filled);
+        openAt(width, filled);
+        for (const QString key : {"folder:f-home", "folder:f-work"}) {
+            type("hgg");
+            for (int i = 0; i < 20 && place() != key; ++i)
+                type("j");
+            press(Qt::Key_Return);
+            settle();
+            QCOMPARE(browser()->openPlace(), key);
+            const bool any = filled && key == "folder:f-work";
+            QCOMPARE(browser()->items()->rowCount(), any ? 2 : 0);
+            const bool stays = width >= 980 && !any;
+            QCOMPARE(browser()->pane(), int(stays ? Folders : Items));
+            QVERIFY(item(stays ? "placesPane" : "itemsPane")->hasActiveFocus());
+        }
+    }
+
+    void startsWhereThereIsSomething_data() {
+        QTest::addColumn<int>("width");
+        QTest::addColumn<bool>("filled");
+        QTest::addColumn<bool>("arrives");
+        QTest::addColumn<QString>("meanwhile");
+        for (const int width : {1420, 700, 400}) {
+            QTest::addRow("filled at %d", width) << width << true << true << "";
+            QTest::addRow("empty at %d", width) << width << false << false << "";
+            for (const char *meanwhile : {"", "key", "click", "resize"})
+                QTest::addRow("arrives at %d %s", width, meanwhile) << width << false << true << meanwhile;
+        }
+    }
+    void startsWhereThereIsSomething() {
+        QFETCH(int, width);
+        QFETCH(bool, filled);
+        QFETCH(bool, arrives);
+        QFETCH(QString, meanwhile);
+        serve(filled ? Fake::items() : QJsonArray()); // the first reading
+        serve(arrives ? Fake::items() : QJsonArray()); // and the one after the sync
+        openWindow();
+        m_window->resize(width, 700);
+        api().hold = true;
+        m_backend->session()->unlock(Fake::masterPassword);
+        for (int i = 0; i < 50 && !(filled ? browser()->items()->rowCount() : browser()->itemsNote() == "The vault is empty."); ++i) {
+            QTest::qWait(1);
+            api().releaseOne();
+        }
+        settle();
+        QVERIFY(browser()->syncing());
+        const auto check = [&](int pane) {
+            settle();
+            QCOMPARE(browser()->pane(), pane);
+            QVERIFY(item(pane == Folders ? "placesPane" : "itemsPane")->hasActiveFocus());
+        };
+        const int first = width >= 980 && !filled ? Folders : Items;
+        check(first);
+        if (meanwhile == "key") {
+            type("j");
+            QCOMPARE(message().isEmpty(), first == Folders);
+        } else if (meanwhile == "click") {
+            click("itemsNote"); // does nothing
+        } else if (meanwhile == "resize") {
+            m_window->resize(width == 1420 ? 700 : 1420, 700);
+            check(width == 1420 ? Items : Folders);
+        }
+        api().release();
+        settle();
+        QVERIFY(!browser()->syncing());
+        QCOMPARE(browser()->items()->rowCount(), arrives ? 10 : 0);
+        const bool left = meanwhile == "key" || meanwhile == "click";
+        check(arrives && !left ? int(Items) : first);
+        QCOMPARE(message(), QString()); // what it said of the empty list is over
+    }
+
+    void emptyListIsNotDead_data() { widthsAndVaults(); }
+    void emptyListIsNotDead() {
+        QFETCH(int, width);
+        QFETCH(bool, filled);
+        openAt(width, filled);
+        if (filled) {
+            press(Qt::Key_Slash);
+            type("zzz\r");
+        } else if (width >= 980) {
+            type("l");
+        }
+        const auto check = [&](const QString &keys) {
+            QVERIFY2(message() == "Nothing here. Press h to go to the folders.", qPrintable(keys + ": " + message()));
+            QVERIFY(shown("barMessage"));
+            QCOMPARE(text("barMessage"), message());
+            QCOMPARE(browser()->pane(), int(Items));
+            type("t"); // says something else
+            QVERIFY(message().startsWith("The terminal"));
+        };
+        for (const QString keys : {"j", "k", "3j", "gg", "G", "l", "\r"}) {
+            type(keys);
+            check(keys);
+        }
+        for (const int key : {Qt::Key_Down, Qt::Key_Up, Qt::Key_Right, Qt::Key_Home, Qt::Key_End, Qt::Key_PageDown,
+                              Qt::Key_PageUp}) {
+            press(key);
+            check(QKeySequence(key).toString());
+        }
+        for (const int key : {Qt::Key_D, Qt::Key_U}) {
+            press(key, Qt::ControlModifier);
+            check(QKeySequence(key).toString());
+        }
+        if (filled) {
+            type("n");
+            check("n");
+        }
+        type("j");
+        checkInside("the message");
+        type("h");
+        QCOMPARE(browser()->pane(), int(Folders));
+        QCOMPARE(message(), QString());
+        if (!filled)
+            return;
+        type("l");
+        press(Qt::Key_Escape); // ends the search
+        type("j");
+        QCOMPARE(browser()->itemRow(), 1);
+        QCOMPARE(message(), QString());
     }
 
     void folderDrawer() {
