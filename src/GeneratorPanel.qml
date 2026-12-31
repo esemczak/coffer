@@ -68,7 +68,7 @@ Overlay {
             objectName: "generatorShow"
             anchors.right: parent.right
             text: panel.generator.shown ? qsTr("hide") : qsTr("show")
-            onClicked: panel.generator.toggleShown()
+            onClicked: if (panel.meant()) panel.generator.toggleShown()
         }
     }
     Column {
@@ -87,7 +87,7 @@ Overlay {
                     font.pixelSize: 14
                     text: "‹"
                     Accessible.name: qsTr("Shorter")
-                    onClicked: panel.generator.changeLength(-1)
+                    onClicked: if (panel.meant()) panel.generator.changeLength(-1)
                 }
                 Mono {
                     height: 28
@@ -102,7 +102,7 @@ Overlay {
                     font.pixelSize: 14
                     text: "›"
                     Accessible.name: qsTr("Longer")
-                    onClicked: panel.generator.changeLength(1)
+                    onClicked: if (panel.meant()) panel.generator.changeLength(1)
                 }
             }
         }

@@ -513,6 +513,40 @@ private slots:
         QCOMPARE(draft("login.password"), QString("made-FIRST-1"));
     }
 
+    void doubleClickPressesNoButtonOfTheGenerator_data() {
+        QTest::addColumn<QString>("button");
+        for (const char *button : {"generatorShow", "shorter", "longer"})
+            QTest::newRow(button) << button;
+    }
+    void doubleClickPressesNoButtonOfTheGenerator() {
+        QFETCH(QString, button);
+        for (const char *length : {"19", "20", "21"})
+            api().reply(QByteArray("GET /generate?length=") + length + "&uppercase=true&lowercase=true&number=true&special=true",
+                        {ApiReply::Ok, QJsonObject{{"object", "string"}, {"data", "made-FIRST-1"}}, {}});
+        openVault();
+        edit("alpha");
+        reach("generate");
+        press(Qt::Key_Return);
+        settle();
+        // So high that the button comes to be under the one that opens this.
+        const int away = middle(item("form:generate")).y() - middle(item(button)).y();
+        press(Qt::Key_Escape);
+        m_window->resize(1420, m_window->height() + 2 * away);
+        settle();
+        const QPoint at(middle(item(button)).x(), middle(item("form:generate")).y());
+        quickClicks({at, at});
+        QVERIFY(shown("generatorPanel"));
+        QVERIFY(item(button)->contains(item(button)->mapFromScene(at)));
+        QCOMPARE(text("generated"), dots);
+        QCOMPARE(item("generatorLine0")->property("value").toString(), QString("20"));
+        waitFor("generatorPanel");
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, at);
+        settle();
+        QCOMPARE(text("generated"), button == "generatorShow" ? QString("made-FIRST-1") : dots);
+        QCOMPARE(item("generatorLine0")->property("value").toString(),
+                 QString(button == "shorter" ? "19" : button == "longer" ? "21" : "20"));
+    }
+
     void closingTheWindowAsksFirst() {
         openVault();
         QSignalSpy finished(m_backend.get(), &Backend::finished);
