@@ -43,7 +43,8 @@ Rectangle {
         id: middle
         anchors {
             left: parent.left; leftMargin: 14 + (mode.visible ? mode.implicitWidth + 14 : 0)
-            right: parent.right; rightMargin: 14 + (aside.visible ? aside.implicitWidth + 12 : 0)
+            right: parent.right
+            rightMargin: 14 + (aside.visible ? aside.implicitWidth + 12 : syncing.visible ? syncing.implicitWidth + 12 : 0)
             verticalCenter: parent.verticalCenter
         }
         height: childrenRect.height
@@ -103,6 +104,7 @@ Rectangle {
         font { pixelSize: 11; bold: true }
     }
     Mono {
+        id: syncing
         objectName: "syncing"
         anchors { right: parent.right; rightMargin: 14; top: middle.top }
         visible: bar.browser.syncing && bar.seconds === 0 && !bar.narrow && bar.said === ""

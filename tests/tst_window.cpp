@@ -320,6 +320,57 @@ private slots:
         QTRY_VERIFY(item("rain")->property("running").toBool());
     }
 
+    // Another window has the keyboard: the vault opens and locks without a show.
+    void noShowWhenNobodyLooks() {
+        open();
+        item("gate")->setProperty("tick", 4);
+        m_engine->vault.hold = true;
+        submit();
+        QCOMPARE(scene(), QString("breach"));
+        QWindow other;
+        other.show();
+        other.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&other));
+        QTRY_VERIFY(!m_window->isActive());
+        const int ticks = item("breach")->property("ticks").toInt();
+        QTest::qWait(40);
+        QCOMPARE(item("breach")->property("ticks").toInt(), ticks);
+        m_engine->vault.release();
+        QCOMPARE(scene(), QString("open"));
+        m_backend->lock();
+        QVERIFY(!shown("lockEffect"));
+        QVERIFY(!shown("vault"));
+        QCOMPARE(scene(), QString("prompt"));
+    }
+
+    void showEndsWhenNobodyLooks_data() {
+        QTest::addColumn<QString>("during");
+        for (const char *scene : {"granted", "denied", "lock"})
+            QTest::newRow(scene) << scene;
+    }
+
+    void showEndsWhenNobodyLooks() {
+        QFETCH(QString, during);
+        if (during == "denied")
+            m_engine->vault.replies["POST /unlock"] = {ApiReply::Refused, {}, "The decryption operation failed"};
+        if (during == "lock") {
+            openVault();
+            m_backend->lock();
+            QVERIFY(shown("lockEffect"));
+        } else {
+            open();
+            submit();
+            QTRY_COMPARE(scene(), during);
+        }
+        QWindow other;
+        other.show();
+        other.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&other));
+        QVERIFY(!shown("lockEffect"));
+        QCOMPARE(scene(), during == "granted" ? QString("open") : QString("prompt"));
+        QCOMPARE(text("unlockMessage").contains("Wrong"), during == "denied");
+    }
+
     void openVaultRests() {
         openVault();
         QVERIFY(!item("rain")->property("running").toBool());

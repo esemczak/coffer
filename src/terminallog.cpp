@@ -27,11 +27,7 @@ TerminalLog::TerminalLog(const Vault *vault, QObject *parent)
     : QAbstractListModel(parent), m_vault(vault), m_reaching(this) {
     m_reaching.setSingleShot(true);
     m_reaching.setInterval(260);
-    connect(&m_reaching, &QTimer::timeout, this, [this] {
-        const QString name = itemName(m_reached);
-        if (!name.isEmpty())
-            say(tr("target acquired: %1").arg(name), Bright);
-    });
+    connect(&m_reaching, &QTimer::timeout, this, &TerminalLog::tellReached);
 }
 
 // What happened
@@ -68,7 +64,18 @@ void TerminalLog::reached(const QString &itemId) {
     if (itemId == m_reached)
         return;
     m_reached = itemId;
+    m_due = true;
     m_reaching.start();
+}
+
+void TerminalLog::tellReached() {
+    if (!m_due)
+        return;
+    m_due = false;
+    m_reaching.stop();
+    const QString name = itemName(m_reached);
+    if (!name.isEmpty())
+        say(tr("target acquired: %1").arg(name), Bright);
 }
 
 void TerminalLog::placeOpened() {
@@ -84,6 +91,7 @@ void TerminalLog::searched(int hits) {
 }
 
 void TerminalLog::secretsTurned(bool shown) {
+    tellReached();
     if (shown)
         say(tr("cracking cipher ................ CRACKED"), Bright);
     else
@@ -91,12 +99,14 @@ void TerminalLog::secretsTurned(bool shown) {
 }
 
 void TerminalLog::siteOpened(const QString &itemId) {
+    tellReached();
     const QString name = itemName(itemId);
     if (!name.isEmpty())
         say(tr("jacking in: %1").arg(name), Bright);
 }
 
 void TerminalLog::fieldCopied(const QString &itemId, const QString &fieldKey, bool whole, int seconds) {
+    tellReached();
     QString label = fieldKey == "name" && m_vault->item(itemId) ? tr("Name") : QString();
     for (const Item::Field &field : m_vault->fields(itemId))
         if (field.key == fieldKey)
@@ -109,6 +119,7 @@ void TerminalLog::fieldCopied(const QString &itemId, const QString &fieldKey, bo
 }
 
 void TerminalLog::rowCopied(const QString &rowKey) {
+    tellReached();
     QString name = itemName(rowKey);
     const RowModel *const places = m_vault->sidebar();
     const int row = places->rowOf(rowKey);
@@ -161,6 +172,7 @@ void TerminalLog::say(const QString &text, Kind kind) {
 
 void TerminalLog::clear() {
     m_reaching.stop();
+    m_due = false;
     m_reached.clear();
     beginResetModel();
     m_lines.clear();

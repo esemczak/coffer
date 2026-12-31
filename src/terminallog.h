@@ -60,6 +60,7 @@ private:
 
     void say(const QString &text, Kind kind = Plain);
     void joke();
+    void tellReached(); // now, if it is still due
     QString itemName(const QString &id) const;
 
     const Vault *const m_vault;
@@ -67,4 +68,5 @@ private:
     int m_number = 0;
     QTimer m_reaching;
     QString m_reached; // the last item told of, or about to be
+    bool m_due = false;
 };

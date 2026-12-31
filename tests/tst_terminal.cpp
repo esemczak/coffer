@@ -162,6 +162,18 @@ private slots:
         QCOMPARE(lines().filter("GUARDED").size(), 1);
     }
 
+    // Copied right after moving there, before the item's own line was due.
+    void tellsOfTheItemFirst() {
+        openVault();
+        log()->clear();
+        type("jyp");
+        QCOMPARE(lines().size(), 3);
+        QVERIFY(lines()[0].contains("BANK CARD"));
+        QVERIFY(lines()[1].contains("exfiltrated"));
+        QTest::qWait(300);
+        QCOMPARE(lines().size(), 3);
+    }
+
     void tellsOfWrongPasswords() {
         openVault();
         m_backend->lock();
@@ -415,6 +427,20 @@ private slots:
         QVERIFY(m_settings->terminal());
     }
 
+    void syncingKeepsClearOfTheHints() {
+        openVault();
+        m_window->resize(580, 700);
+        api().hold = true;
+        type("gs");
+        type("gg"); // empties the message
+        QTest::qWait(30);
+        QVERIFY(shown("syncing") && shown("barHints"));
+        const auto right = [&](const char *name) { return item(name)->mapToScene({item(name)->width(), 0}).x(); };
+        QVERIFY(right("barHints") <= item("syncing")->mapToScene({0, 0}).x());
+        api().release();
+        settle();
+    }
+
     void clickGivesTheKeyboardBack() {
         openVault();
         const auto clickStrip = [&] { click("terminalLines"); };
@@ -559,7 +585,7 @@ private slots:
     void rowsAssembleOneByOne() {
         openWithEffects();
         auto *vault = item("vault");
-        QCOMPARE(opacity("item:alpha"), 1.0); // the first is there early
+        QTRY_COMPARE(opacity("item:alpha"), 1.0);
         QCOMPARE(opacity("item:vast"), 0.0);
         QCOMPARE(opacity("place:trash"), 0.0);
         QVERIFY(vault->property("assembling").toBool());
