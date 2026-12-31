@@ -414,6 +414,7 @@ private slots:
         QTest::newRow("question") << "guarded" << "yp";
         QTest::newRow("question for the website") << "guarded" << "gX";
         QTest::newRow("code") << "alpha" << "yt";
+        QTest::newRow("code of an item that asks for the password now") << "alpha" << "yt";
     }
 
     void tellsNothingAfterASyncEndedIt() {
@@ -421,7 +422,9 @@ private slots:
         QFETCH(QString, keys);
         openVault();
         select(id);
-        serve({Fake::login("other", "Other", {{"password", "pw"}})});
+        const bool stays = QByteArray(QTest::currentDataTag()).endsWith("now");
+        const QString left = stays ? id : QString("other");
+        serve({Fake::login(left, "Other", {{"password", "pw"}, {"totp", "SEEDALPHA"}}, {{"reprompt", stays ? 1 : 0}})});
         // The sync's answers come first, and the code's last.
         api().hold = true;
         type("gs");
@@ -435,7 +438,7 @@ private slots:
         answers();
         api().release();
         settle();
-        QCOMPARE(browser()->item()->id(), QString("other"));
+        QCOMPARE(browser()->item()->id(), left);
         if (browser()->asking())
             type(Fake::masterPassword + "\r");
         settle();
