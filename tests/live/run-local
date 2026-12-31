@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""Run the live tests: the app over the real `bw`, against a server of its own.
+
+    cmake -B build -DCOFFER_LIVE_TESTS=ON && cmake --build build
+    tests/live/run-local [BUILD_FOLDER]
+
+Takes `vaultwarden` and `bw` from PATH, or from the variables VAULTWARDEN and
+BW. Everything is invented, and lives in a temporary folder that goes at the
+end, also after a failure, Ctrl+C or a kill. Each test program gets a user of
+its own, and a second device of that user, `bw` again, which stands for changes
+made elsewhere. The program asks for what that device does through a socket,
+one line of JSON each way: see `Runner.answer`.
+"""
+import base64, ctypes, hashlib, hmac, http.client, json, os, re, secrets, select, shlex, shutil, signal, socket
+import ssl, subprocess, sys, tempfile, time, urllib.request
+
+PROGRAMS = ("tst_live", "tst_livewindow")
+PASSWORD = "invented-master-password"
+LIMIT = 240  # seconds for one program
+
+
+def quit(text):
+    sys.exit("run-local: " + text)
+
+
+def find(name, variable):
+    given = os.environ.get(variable)
+    found = shutil.which(given or name)
+    return os.path.abspath(found) if found else quit(
+        f"{variable} is {given}, which can't be run" if given else
+        f"{name} is missing: put it in PATH, or its path in {variable}")
+
+
+def die_with_parent():
+    ctypes.CDLL(None).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+
+
+# Secrets in files
+
+def forms(secret):
+    """The secret as it is, and as it looks in base64 wherever it begins in there."""
+    text = secret.encode()
+    found = {text}
+    for before in range(3):
+        coded = base64.b64encode(bytes(before) + text)
+        # Without the characters that also depend on what stands around it.
+        coded = coded[(before * 8 + 5) // 6:(before + len(text)) * 8 // 6]
+        found |= {coded, coded.translate(bytes.maketrans(b"+/", b"-_"))}
+    return found
+
+
+def files_with(folder, texts):
+    """Files that hold one of the texts, as `file: text`."""
+    wanted = [(text, form) for text in texts for form in forms(text)]
+    hits = set()
+    for parent, _, names in os.walk(folder):
+        for name in names:
+            path = os.path.join(parent, name)
+            try:
+                if not os.path.isfile(path):
+                    continue
+                with open(path, "rb") as file:
+                    data = file.read()
+            except FileNotFoundError:  # gone since
+                continue
+            hits |= {f"{os.path.relpath(path, folder)}: {text}" for text, form in wanted if form in data}
+    return sorted(hits)
+
+
+def check_forms():
+    for before in range(4):
+        around = base64.b64encode(b"x" * before + PASSWORD.encode() + b"yz")
+        assert any(form in around for form in forms(PASSWORD)), "the search for base64 is broken"
+
+
+# The user
+
+def register(call, email):
+    """What a Bitwarden client does to make an account."""
+    def stretch(info):
+        return hmac.digest(master, info + b"\1", "sha256")
+
+    def encrypt(data, key):
+        iv = secrets.token_bytes(16)
+        text = subprocess.run(["openssl", "enc", "-aes-256-cbc", "-K", key[:32].hex(), "-iv", iv.hex()],
+                              input=data, capture_output=True, check=True).stdout
+        mac = hmac.digest(key[32:], iv + text, "sha256")
+        return "2." + "|".join(base64.b64encode(part).decode() for part in (iv, text, mac))
+
+    rounds = 600000
+    master = hashlib.pbkdf2_hmac("sha256", PASSWORD.encode(), email.encode(), rounds)
+    login = base64.b64encode(hashlib.pbkdf2_hmac("sha256", master, PASSWORD.encode(), 1)).decode()
+    user_key = secrets.token_bytes(64)
+    private = subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048",
+                              "-outform", "DER"], capture_output=True, check=True).stdout
+    public = subprocess.run(["openssl", "pkey", "-inform", "DER", "-pubout", "-outform", "DER"],
+                            input=private, capture_output=True, check=True).stdout
+    token = call("/identity/accounts/register/send-verification-email",
+                 {"email": email, "name": "Invented", "receiveMarketingEmails": False})
+    call("/identity/accounts/register/finish", {
+        "email": email, "emailVerificationToken": token.decode().strip('"'), "masterPasswordHash": login,
+        "masterPasswordHint": None, "kdf": 0, "kdfIterations": rounds,
+        "userSymmetricKey": encrypt(user_key, stretch(b"enc") + stretch(b"mac")),
+        "userAsymmetricKeys": {"publicKey": base64.b64encode(public).decode(),
+                               "encryptedPrivateKey": encrypt(private, user_key)}})
+
+
+class Device:
+    """`bw serve` on an inherited socket, spoken to without any of the app's code."""
+
+    def __init__(self, runner, home, email):
+        env = runner.env(home, trusting=True)
+        run = lambda *arguments, **more: subprocess.run(
+            [runner.bw, *arguments], env={**env, **more}, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            timeout=60, preexec_fn=die_with_parent)
+        for done in (run("config", "server", runner.address),
+                     run("login", "--raw", "--passwordenv", "INVENTED", "--", email, INVENTED=PASSWORD)):
+            if done.returncode:
+                quit("the second device can't log in: " + done.stderr.strip()[-300:])
+        self.socket, theirs = socket.socketpair()
+        self.socket.settimeout(60)
+        with theirs:
+            runner.start([runner.bw, "serve", "--hostname", f"fd+connected://{theirs.fileno()}"], env,
+                         pass_fds=[theirs.fileno()], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not self.call("POST", "/unlock", {"password": PASSWORD})["ok"]:
+            quit("the second device can't unlock")
+
+    def call(self, method, path, body=None):
+        connection = http.client.HTTPConnection("private")
+        connection.sock, connection.auto_open = self.socket, 0
+        connection.request(method, path, None if body is None else json.dumps(body),
+                           {"Host": "localhost:8087", "Connection": "keep-alive", "Content-Type": "application/json"})
+        reply = connection.getresponse()
+        text = reply.read()
+        connection.sock = None  # or it would be closed
+        try:
+            said = json.loads(text)
+        except ValueError:
+            said = {"message": text.decode(errors="replace")}
+        return {"ok": reply.status == 200 and said.get("success", False), "data": said.get("data"),
+                "message": str(said.get("message", ""))[:300]}
+
+
+class Runner:
+    def __init__(self, build):
+        self.vaultwarden, self.bw = find("vaultwarden", "VAULTWARDEN"), find("bw", "BW")
+        for tool in ("openssl", "ss"):
+            find(tool, tool.upper())
+        self.programs = [os.path.join(build, name) for name in PROGRAMS]
+        for program in self.programs:
+            if not os.path.exists(program):
+                quit(f"{program} is missing. Build it:\n"
+                     "    cmake -B build -DCOFFER_LIVE_TESTS=ON && cmake --build build")
+        self.running, self.server, self.secrets = [], None, {PASSWORD}
+        self.folder = tempfile.mkdtemp(prefix="coffer-live-")
+        # Removes the folder once this program is gone, however it went: then
+        # nobody holds the other end of its input any more.
+        self.cleaner = subprocess.Popen(
+            ["sh", "-c", 'cat; for i in $(seq 100); do rm -rf -- "$1" 2>/dev/null; [ -e "$1" ] || exit 0; sleep 0.1; done; exit 1',
+             "cleaner", self.folder], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, start_new_session=True)
+
+    def path(self, *names):
+        return os.path.join(self.folder, *names)
+
+    def env(self, home, trusting=False):
+        """All a program gets of ours is PATH. Nothing leads to the real home, desktop or proxy."""
+        home = self.path(home)
+        env = {"PATH": self.path("bin") + ":" + os.environ.get("PATH", "/usr/bin"), "LANG": "C.UTF-8", "HOME": home,
+               "BITWARDENCLI_APPDATA_DIR": home + "/bw", "BW_NOINTERACTION": "true"}
+        for name, folder in (("XDG_CONFIG_HOME", "config"), ("XDG_CACHE_HOME", "cache"), ("XDG_DATA_HOME", "data"),
+                             ("XDG_STATE_HOME", "state"), ("XDG_RUNTIME_DIR", "run"), ("TMPDIR", "tmp")):
+            env[name] = f"{home}/{folder}"
+            os.makedirs(env[name], mode=0o700, exist_ok=True)
+        if trusting:
+            env["NODE_EXTRA_CA_CERTS"] = self.path("certificate.pem")
+        return env
+
+    def start(self, command, env, **more):
+        process = subprocess.Popen(command, env=env, cwd=self.folder, stdin=subprocess.DEVNULL,
+                                   preexec_fn=die_with_parent, **more)
+        self.running.append(process)
+        return process
+
+    def stop(self, process):
+        process.kill()
+        process.wait()
+        self.running.remove(process)
+
+    # The server
+
+    def prepare(self):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        self.address = f"https://127.0.0.1:{self.port}"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+                        "-subj", "/CN=Coffer live test", "-addext", "subjectAltName=IP:127.0.0.1",
+                        "-keyout", self.path("key.pem"), "-out", self.path("certificate.pem")],
+                       check=True, capture_output=True)
+        self.trust = ssl.create_default_context(cafile=self.path("certificate.pem"))
+        os.mkdir(self.path("server"))
+        # The app's `bw` is this. It writes down what it was given and what the
+        # app throws away, to be searched for secrets at the end.
+        os.mkdir(self.path("bin"))
+        log = shlex.quote(self.path("bw.log"))
+        with open(self.path("bin", "bw"), "w") as file:
+            file.write(f"""#!/bin/bash
+{{ printf 'bw %s\\n' "$*"; env; }} >> {log}
+case "$1 $2" in
+serve*) exec {shlex.quote(self.bw)} "$@" >> {log} 2>&1 ;;
+"login --raw") exec {shlex.quote(self.bw)} "$@" 2> >(tee -a {log} >&2) ;;
+*) exec {shlex.quote(self.bw)} "$@" ;;
+esac
+""")
+        os.chmod(self.path("bin", "bw"), 0o755)
+        self.start_server()
+
+    def start_server(self):
+        env = {**self.env("server-home"), "DATA_FOLDER": self.path("server"), "ROCKET_ADDRESS": "127.0.0.1",
+               "ROCKET_PORT": str(self.port), "DOMAIN": self.address, "WEB_VAULT_ENABLED": "false",
+               "ROCKET_TLS": '{certs="%s",key="%s"}' % (self.path("certificate.pem"), self.path("key.pem")),
+               "SIGNUPS_ALLOWED": "true"}
+        with open(self.path("server.log"), "ab") as log:
+            self.server = self.start([self.vaultwarden], env, stdout=log, stderr=log)
+        for _ in range(200):
+            if self.server.poll() is not None:
+                break
+            try:
+                self.http("/alive")
+                return
+            except OSError:
+                time.sleep(0.05)
+        with open(self.path("server.log"), errors="replace") as log:
+            quit("the server does not start:\n" + log.read()[-2000:])
+
+    def http(self, path, body=None):
+        request = urllib.request.Request(self.address + path, None if body is None else json.dumps(body).encode(),
+                                         {"Content-Type": "application/json"})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                             urllib.request.HTTPSHandler(context=self.trust))
+        with opener.open(request, timeout=10) as reply:
+            return reply.read()
+
+    # What the test programs ask for
+
+    def answer(self, asked, program, device):
+        what = asked["do"]
+        if what == "bw":  # on the second device
+            return device.call(asked["method"], asked["path"], asked.get("body"))
+        if what == "stop server":
+            self.stop(self.server)
+        elif what == "start server":
+            self.start_server()
+        elif what == "secret":  # from now on this may be in no file
+            self.secrets.add(asked["text"])
+        elif what == "leaks":
+            return {"ok": True, "data": files_with(self.folder, self.secrets)}
+        elif what == "files with":
+            return {"ok": True, "data": files_with(self.folder, [asked["text"]])}
+        elif what == "programs":
+            return {"ok": True, "data": len(self.family(program.pid))}
+        elif what == "ports":
+            return {"ok": True, "data": self.ports(program.pid)}
+        else:
+            return {"ok": False, "message": "unknown request"}
+        return {"ok": True}
+
+    def family(self, root):
+        """A program and all it started that still runs."""
+        parents = {}
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open(f"/proc/{pid}/stat") as file:
+                    parents[int(pid)] = int(file.read().rpartition(")")[2].split()[1])
+            except OSError:
+                pass
+        family = {root}
+        while more := {pid for pid, parent in parents.items() if parent in family} - family:
+            family |= more
+        return family
+
+    def ports(self, root):
+        """The ports open in a program's family; and whether the server's is seen, as it must be."""
+        family = self.family(root)
+        for pid in family:
+            os.listdir(f"/proc/{pid}/fd")  # or ss can't tell whose its ports are
+        lines = subprocess.run(["ss", "-Hltunp"], capture_output=True, text=True, check=True).stdout.splitlines()
+        of = lambda pids: [line for line in lines if pids & {int(pid) for pid in re.findall(r"\bpid=(\d+)", line)}]
+        return {"programs": len(family), "open": of(family), "server": len(of({self.server.pid}))}
+
+    def run(self, path):
+        """One test program, with a user of its own. Returns whether it passed."""
+        name = os.path.basename(path)
+        email = f"{name}@example.com"
+        register(self.http, email)
+        device = Device(self, name + "-elsewhere", email)
+        ours, theirs = socket.socketpair()
+        env = {**self.env(name, trusting=True), "QT_QPA_PLATFORM": "offscreen", "QT_FORCE_STDERR_LOGGING": "1",
+               "LIVE_SOCKET": str(theirs.fileno()), "LIVE_SERVER": self.address, "LIVE_EMAIL": email,
+               "LIVE_PASSWORD": PASSWORD}
+        with theirs:
+            program = self.start([path], env, pass_fds=[theirs.fileno()], stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT)
+        asked, end = b"", time.monotonic() + LIMIT
+        with ours, program.stdout, open(self.path(name + ".log"), "wb", 0) as log:
+            open_ends = [ours, program.stdout]
+            while open_ends:
+                ready = select.select(open_ends, [], [], max(0, end - time.monotonic()))[0]
+                if not ready:
+                    print(f"{name} took more than {LIMIT} seconds", flush=True)
+                    self.stop(program)
+                    return False
+                if program.stdout in ready:
+                    data = os.read(program.stdout.fileno(), 65536)
+                    log.write(data)
+                    sys.stdout.buffer.write(data)
+                    sys.stdout.flush()
+                    if not data:
+                        open_ends.remove(program.stdout)
+                if ours in ready:
+                    data = ours.recv(65536)
+                    asked += data
+                    if not data:
+                        open_ends.remove(ours)
+                    while b"\n" in asked:
+                        line, _, asked = asked.partition(b"\n")
+                        ours.sendall(json.dumps(self.answer(json.loads(line), program, device)).encode() + b"\n")
+        passed = program.wait() == 0
+        if not passed:
+            # A failed comparison shows what it compared, which is no leak.
+            os.remove(self.path(name + ".log"))
+        return passed
+
+    def close(self):
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(number, signal.SIG_IGN)  # nothing cuts this short
+        for process in reversed(self.running):
+            process.kill()
+            process.wait()
+        self.cleaner.stdin.close()
+        if self.cleaner.wait():
+            print("run-local: could not remove", self.folder, file=sys.stderr)
+
+
+def main():
+    if len(sys.argv) > 2 or sys.argv[1:] and sys.argv[1].startswith("-"):
+        quit("usage: run-local [BUILD_FOLDER]")
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    check_forms()
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, lambda number, _: sys.exit(128 + number))
+    import resource
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+    began = time.monotonic()
+    runner = Runner(os.path.abspath(sys.argv[1] if sys.argv[1:] else os.path.join(root, "build")))
+    try:
+        runner.prepare()
+        passed = all([runner.run(program) for program in runner.programs])
+        # What the programs, `bw` and the server wrote, now that all is written.
+        leaks = files_with(runner.folder, runner.secrets)
+        print("\n".join(["Secrets in files:"] + leaks) if leaks else "No secret in any file.")
+    finally:
+        runner.close()
+    print(("ALL PASSED" if passed and not leaks else "FAILED") + f" in {time.monotonic() - began:.0f} seconds")
+    return 0 if passed and not leaks else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

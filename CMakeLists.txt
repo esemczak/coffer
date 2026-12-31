@@ -86,6 +86,18 @@ coffer_test(vimfield)
 coffer_test(vimtext)
 target_compile_definitions(tst_vimtext PRIVATE VIM_TABLE="${CMAKE_SOURCE_DIR}/tests/vim_table.txt")
 
+# Against the real `bw` and a server, only for tests/live/run-local: ctest and
+# bin/test don't know them.
+option(COFFER_LIVE_TESTS "Build the tests that tests/live/run-local runs" OFF)
+if(COFFER_LIVE_TESTS)
+  foreach(name IN ITEMS live livewindow)
+    add_executable(tst_${name} tests/live/tst_${name}.cpp tests/live/elsewhere.h)
+    target_include_directories(tst_${name} PRIVATE tests)
+    target_link_libraries(tst_${name} PRIVATE coffer_core Qt6::Test)
+  endforeach()
+  target_sources(tst_livewindow PRIVATE src/resources.qrc)
+endif()
+
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.
 include(GNUInstallDirs)
