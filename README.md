@@ -29,7 +29,7 @@ bin/build
 cmake --install build --prefix ~/.local
 ```
 
-It is now in the launcher. To update, do the same again.
+It is now in the launcher. To update, do the same again, and quit Coffer if it is running: until then a new start only shows the old one.
 
 To remove it, choose "Log out" on the lock screen first, which deletes the copy of your vault on this computer. Then:
 
@@ -120,7 +120,7 @@ The settings (`g,`) are: editing, the minutes until it locks (15 at first), effe
 ## How secrets are handled
 
 - The master password goes to `bw` through a pipe or the private connection, never on a command line, and is never stored. An API key is given to `bw` in the environment of that one login.
-- The vault locks after 15 minutes in which nobody used the computer, when the screen locks, before sleep, and on quit. Closing the window quits, and asks first if there are unsaved changes. When you log out or shut down, Coffer quits in the same way but doesn't ask, as the system wouldn't wait: unsaved changes are lost then.
+- The vault locks after 15 minutes in which nobody used the computer, when the screen locks, before sleep, and on quit. Closing the window quits, and asks first if there are unsaved changes. When you leave the desktop session or shut down, Coffer quits in the same way but doesn't ask, as the system wouldn't wait: unsaved changes are lost then.
 - Unsaved changes in the form are kept through a lock, or if `bw` stops by itself, encrypted and only in memory. They come back when you unlock. If they can't be kept or brought back, Coffer says so.
 - Secrets are dots until you show them, and always 12, so their length stays private. Items with master password re-prompt ask first.
 - A copied secret is marked so that Omarchy's clipboard history leaves it out, and is cleared after 30 seconds, on lock and on quit, also while you work in another window. Notes and the text of custom fields count as secrets here, as anything may be in them. Usernames, websites, names and the other plain fields stay until you copy something else.

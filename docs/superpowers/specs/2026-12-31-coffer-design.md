@@ -74,6 +74,8 @@ An Omarchy app from the `omarchy-make-app` scaffold: C++ and Qt Quick, in `~/Wor
 | `Draft` | One item being edited: original JSON, changes, whether it is unsaved |
 | `SealedDraft` | An unsaved draft while locked: encrypted, in memory only |
 | `Session` | Login, unlock, lock, idle timer |
+| `OneInstance` | One Coffer for each data folder; a second start brings the first forward |
+| `EndSignals` | SIGTERM, SIGHUP and SIGINT as a request to quit |
 | `Clipboard` | Copies, marks secrets as passwords, clears them |
 | `VimText` | The text-editing state machine, with no user interface in it |
 | `ListKeys` | Counts, multi-key commands and motions for lists |
@@ -188,7 +190,7 @@ Rules:
 
 - Logins: name, username, password with generator, several URLs with match type, one-time-code secret, custom fields, notes, folder, favourite. Notes, cards and identities: all their standard fields, plus custom fields.
 - Nothing is saved until asked. Leaving an unsaved draft asks: save, discard or stay.
-- Opening an item for editing syncs first when online.
+- Opening an item for editing syncs first when online. Until the form is there, `Esc` gives it up and `Ctrl+L` locks. Every other key is dropped, as it was meant for the form.
 - **On a conflict:** keep the draft, fetch the server's version, list the fields that differ, and offer to keep mine, take theirs, or choose per field. The result is saved against the new revision date.
 - If a save fails or its outcome is unknown, keep the draft, sync, and compare before offering to retry. Never retry a create automatically.
 - Offline: read and copy only. Drafts stay open.
