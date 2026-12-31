@@ -256,9 +256,12 @@ void Session::unlocked(const ApiReply &reply) {
         return;
     }
     // Only looked at here, never shown: it is `bw`'s own text.
-    m_message = reply.message.contains("master password", Qt::CaseInsensitive)
+    const auto says = [&reply](const char *text) {
+        return reply.message.contains(QLatin1String(text), Qt::CaseInsensitive);
+    };
+    m_message = says("decryption operation failed") || says("master password")
                     ? tr("Wrong master password.")
-                    : tr("The vault could not be unlocked.");
+                    : tr("The vault could not be unlocked. Check the password and try again.");
     if (!m_sealing)
         setExposed(false);
     setState(Locked);

@@ -237,7 +237,8 @@ private slots:
     }
 
     void deniedShowsPlainMessage() {
-        m_engine->vault.replies["POST /unlock"] = {ApiReply::Refused, {}, "Invalid master password. <b>raw</b>"};
+        m_engine->vault.replies["POST /unlock"] = {ApiReply::Refused, {},
+                                                       "Cryptography error, The decryption operation failed <b>raw</b>"};
         open();
         m_engine->vault.hold = true;
         submit();
@@ -261,7 +262,8 @@ private slots:
 
     void effectsOffGoesStraightThrough() {
         m_settings->setEffects(false);
-        m_engine->vault.replies["POST /unlock"] = {ApiReply::Refused, {}, "Invalid master password."};
+        m_engine->vault.replies["POST /unlock"] = {ApiReply::Refused, {},
+                                                       "Cryptography error, The decryption operation failed"};
         open();
         m_engine->vault.hold = true;
         submit();

@@ -101,7 +101,7 @@
   "The login was cancelled because the screen locked or you were away.": "The login was cancelled because the screen locked or you were away.",
   "The login was cancelled.": "The login was cancelled.",
   "The server address must start with https:// and hold no password.": "The server address must start with https:// and hold no password.",
-  "The vault could not be unlocked.": "The vault could not be unlocked.",
+  "The vault could not be unlocked. Check the password and try again.": "The vault could not be unlocked. Check the password and try again.",
   "The vault is open": "The vault is open",
   "This account has several two-step login methods. Choose the method to use.": "This account has several two-step login methods. Choose the method to use.",
   "This password can't be passed to bw.": "This password can't be passed to bw.",

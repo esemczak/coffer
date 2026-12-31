@@ -21,7 +21,8 @@ namespace {
 
 const QString password = "invented password";
 // As `bw` words them; none of it may be shown.
-const ApiReply wrongPassword{ApiReply::Refused, {}, "Invalid master password."};
+const ApiReply wrongPassword{ApiReply::Refused, {}, "Cryptography error, The decryption operation failed"};
+const ApiReply wrongPasswordBefore{ApiReply::Refused, {}, "Invalid master password."};
 const ApiReply rawError{ApiReply::Refused, {}, "raw <b>server</b> text"};
 const ApiReply noAnswer{ApiReply::Unknown, {}, {}};
 
@@ -279,7 +280,7 @@ private slots:
             QTRY_VERIFY((heard += engine.heard()).contains("POST /lock "));
             say(200, R"({"success":true})", extra);
         } else {
-            say(400, R"({"success":false,"message":"Invalid master password."})", extra);
+            say(400, R"({"success":false,"message":"Cryptography error, The decryption operation failed"})", extra);
         }
         if (extra.isEmpty())
             engine.hangUp();
@@ -375,7 +376,9 @@ private slots:
         QTest::addColumn<ApiReply>("reply");
         QTest::addColumn<QString>("message");
         QTest::newRow("wrong") << ::wrongPassword << "Wrong master password.";
-        QTest::newRow("something else") << rawError << "The vault could not be unlocked.";
+        QTest::newRow("wrong, older wording") << wrongPasswordBefore << "Wrong master password.";
+        QTest::newRow("unknown wording") << rawError
+                                         << "The vault could not be unlocked. Check the password and try again.";
     }
 
     void wrongPassword() {
@@ -410,7 +413,15 @@ private slots:
         QVERIFY(m_session->message().contains("did not answer"));
     }
 
+    void checkPasswordKeepsVaultOpen_data() {
+        QTest::addColumn<ApiReply>("reply");
+        QTest::newRow("wrong") << ::wrongPassword;
+        QTest::newRow("wrong, older wording") << wrongPasswordBefore;
+        QTest::newRow("unknown wording") << rawError;
+    }
+
     void checkPasswordKeepsVaultOpen() {
+        QFETCH(ApiReply, reply);
         QList<bool> answers;
         const auto note = [&](bool right) { answers << right; };
         m_session->begin();
@@ -419,7 +430,7 @@ private slots:
         QVERIFY(!m_engine->log.contains("POST /unlock"));
         unlocked();
         m_session->checkPassword(password, note);
-        m_engine->vault.replies["POST /unlock"] = ::wrongPassword;
+        m_engine->vault.replies["POST /unlock"] = reply;
         m_session->checkPassword("other", note);
         QCOMPARE(answers, (QList<bool>{false, true, false}));
         QCOMPARE(m_session->state(), Session::Unlocked);

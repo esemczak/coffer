@@ -126,7 +126,7 @@ void DemoEngine::Vault::answerNext() {
 ApiReply DemoEngine::Vault::answer(const Request &request) {
     if (request.what == "POST /unlock") {
         if (request.password == "wrong")
-            return {ApiReply::Refused, {}, "Invalid master password."};
+            return {ApiReply::Refused, {}, "Cryptography error, The decryption operation failed"};
         m_open = true;
         return {ApiReply::Ok, {}, {}};
     }
