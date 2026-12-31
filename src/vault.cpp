@@ -380,7 +380,7 @@ void Vault::showItems() {
     const bool inTrash = m_filter.place == Filter::Trash;
     QList<RowModel::Row> rows;
     for (const Entry &entry : std::as_const(m_entries))
-        if ((everywhere ? entry.item.trashed() == inTrash : matches(entry.item, m_filter)) && hasAll(entry.folded, m_words))
+        if ((everywhere ? entry.item.trashed() == inTrash : ::matches(entry.item, m_filter)) && hasAll(entry.folded, m_words))
             rows << entry.row;
     m_items.update(rows);
 }
@@ -421,6 +421,10 @@ QList<std::pair<QString, QString>> Vault::folders(const QString &search) const {
     return all;
 }
 
+bool Vault::matches(const QString &text, const QString &search) {
+    return hasAll(fold(text), foldedWords(search));
+}
+
 QStringList Vault::foldersInside(const QString &id) const {
     QStringList inside;
     const QString around = folderName(id) + '/';
@@ -432,7 +436,7 @@ QStringList Vault::foldersInside(const QString &id) const {
 
 int Vault::count(Filter filter) const {
     return int(std::count_if(m_entries.begin(), m_entries.end(),
-                             [&](const Entry &entry) { return matches(entry.item, filter); }));
+                             [&](const Entry &entry) { return ::matches(entry.item, filter); }));
 }
 
 QString Vault::name(const Filter &filter) const {

@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "vault.h"
+
 namespace {
 
 const QString none = "none", create = "create";
@@ -64,7 +66,7 @@ void FolderPicker::list() {
     const auto plain = [](const QString &name) { return name.trimmed().normalized(QString::NormalizationForm_C); };
     const QString wanted = plain(m_text);
     QList<RowModel::Row> rows;
-    if (wanted.isEmpty())
+    if (Vault::matches(tr("No folder"), m_text))
         rows.append({none, {tr("No folder")}});
     for (const auto &[id, name] : m_folders(m_text))
         rows.append({id, {name}});

@@ -83,6 +83,8 @@ public:
     // Every folder's id and whole name, in the sidebar's order whatever its
     // search, or those with every word of `search` in it.
     QList<std::pair<QString, QString>> folders(const QString &search = {}) const;
+    // Whether every word of `search` is in the text, ignoring case and accents.
+    static bool matches(const QString &text, const QString &search);
     bool hasFolder(const QString &id) const { return m_folderNames.contains(id); }
     QString folderName(const QString &id) const { return m_folderNames.value(id); } // the whole one
     QStringList foldersInside(const QString &id) const; // their whole names, all the way down
