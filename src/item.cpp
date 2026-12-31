@@ -64,11 +64,13 @@ QList<OwnField> ownFields(int type) {
     }
 }
 
+constexpr int fullName = 418; // of an identity: a linkedId that is no field
+
 QString linkedLabel(int type, int linkedId) {
     for (const OwnField &field : ownFields(type))
         if (linkedId != 0 && field.linkedId == linkedId)
             return field.label;
-    return type == Item::Identity && linkedId == 418 ? Item::tr("Full name") : Item::tr("Another field");
+    return type == Item::Identity && linkedId == fullName ? Item::tr("Full name") : Item::tr("Another field");
 }
 
 QString lastFourDigits(const QString &number) {
@@ -104,6 +106,16 @@ QList<Item::Field> Item::ownFields(int type) {
     QList<Field> all;
     for (const OwnField &field : ::ownFields(type))
         all << Field{partOf(type) + '.' + field.name, field.label, {}, field.secret};
+    return all;
+}
+
+QList<std::pair<int, QString>> Item::linkTargets(int type) {
+    QList<std::pair<int, QString>> all;
+    for (const OwnField &field : ::ownFields(type))
+        if (field.linkedId)
+            all.emplace_back(field.linkedId, field.label);
+    if (type == Identity)
+        all.emplace_back(fullName, linkedLabel(type, fullName));
     return all;
 }
 

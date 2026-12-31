@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QQueue>
 #include <QTimer>
+#include <QUrlQuery>
 
 #include "engine.h"
 #include "vaultapi.h"
@@ -48,6 +49,7 @@ private:
         void answerNext();
         ApiReply answer(const Request &request);
         ApiReply code(const QString &id) const;
+        static ApiReply password(const QUrlQuery &wanted);
 
         const int &m_delayMs;
         QTimer m_timer;

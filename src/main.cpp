@@ -110,6 +110,7 @@ int main(int argc, char *argv[]) {
     Settings settings(demo ? demoFolder->filePath("settings.ini") : QString());
     std::unique_ptr<Engine> bw;
     if (demo) {
+        settings.setEditingEnabled(true);
         settings.setEmail(option.endsWith("=login") ? QString() : "me@example.com");
         bw = std::make_unique<DemoEngine>(option.endsWith("=login")    ? DemoEngine::AtLogin
                                           : option.endsWith("=broken") ? DemoEngine::WithoutBw

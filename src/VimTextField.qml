@@ -42,8 +42,9 @@ VimField {
         cursor.height = at.height
         // At a line's end there is nothing under it, and at a wrap the next
         // character is on another line.
-        cursor.width = next.y === at.y && next.x !== at.x ? Math.abs(next.x - at.x) : 8
-        if (next.y === at.y && next.x < at.x)
+        const inserting = mode === "insert"
+        cursor.width = inserting ? 2 : next.y === at.y && next.x !== at.x ? Math.abs(next.x - at.x) : 8
+        if (!inserting && next.y === at.y && next.x < at.x)
             cursor.x = next.x
 
         const selecting = selectionEnd > selectionStart
@@ -52,7 +53,7 @@ VimField {
             edit.select(flash.start, flash.end)
         else if (selecting)
             edit.select(selectionStart, selectionEnd)
-        else if (activeFocus)
+        else if (activeFocus && !inserting)
             edit.select(cursorStart, cursorEnd)
         else
             edit.deselect()

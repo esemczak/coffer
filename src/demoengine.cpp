@@ -4,6 +4,9 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRandomGenerator>
+#include <QUrl>
+#include <QUrlQuery>
 
 #include <utility>
 
@@ -145,7 +148,23 @@ ApiReply DemoEngine::Vault::answer(const Request &request) {
         return {ApiReply::Ok, list(only(m_items, request.what.contains("trash"), request.what.contains("archived"))), {}};
     if (request.what.startsWith("GET /object/totp/"))
         return code(request.what.sliced(request.what.lastIndexOf('/') + 1));
+    if (request.what.startsWith("GET /generate?"))
+        return password(QUrlQuery(QUrl(request.what.sliced(4))));
     return {ApiReply::Refused, {}, "The demo can't do this."};
+}
+
+// As bw makes them, or nearly.
+ApiReply DemoEngine::Vault::password(const QUrlQuery &wanted) {
+    QString characters, made;
+    for (const auto &[name, set] : {std::pair("uppercase", "ABCDEFGHJKLMNPQRSTUVWXYZ"), std::pair("lowercase", "abcdefghijkmnopqrstuvwxyz"),
+                                    std::pair("number", "23456789"), std::pair("special", "!@#$%^&*")})
+        if (wanted.hasQueryItem(name))
+            characters += set;
+    if (characters.isEmpty())
+        return {ApiReply::Refused, {}, "No characters to choose from."};
+    for (int left = wanted.queryItemValue("length").toInt(); left > 0; --left)
+        made += characters[QRandomGenerator::system()->bounded(int(characters.size()))];
+    return {ApiReply::Ok, QJsonObject{{"object", "string"}, {"data", made}}, {}};
 }
 
 // Six digits that change every 30 seconds, and are no real code.

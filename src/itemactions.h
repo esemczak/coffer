@@ -48,10 +48,14 @@ public:
     void copyName(const QString &name, int pane, const QString &key); // of what is on a list
     void copyField(const QString &key);
     void copyKind(ListKeys::Action what);
+    void copyFromForm(const QString &name, const QString &text, bool secret); // the log hears nothing of it
     QString secretCopied() const { return m_secretCopied; }
 
     // From `here`, a field's key, or empty if the keyboard is on none.
     void openWebsite(const QString &here, bool copyPassword);
+
+    // Does it at once, or after the question if the open item still asks one.
+    void afterPassword(std::function<void()> then) { withPassword({}, std::move(then)); }
 
     // The panel for the master password is there: with a question or, once that
     // is over, with why, until somebody closes it.
