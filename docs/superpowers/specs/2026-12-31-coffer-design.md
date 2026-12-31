@@ -132,7 +132,8 @@ It must work down to 360 wide. Selection, scroll position and an unsaved edit su
 **Copying** (owner's request: anything under the cursor can be copied):
 - In the details pane, `yy` copies the focused field, whatever it is: the title, a URL, custom field, card code, identity field, folder, note or SSH key. A hidden secret can be copied without showing it.
 - `Enter` on a field puts a text cursor inside it, and `v` or `V` does so with a selection started. All motions and text objects from "Text fields" work there, so `yiw`, `y$`, `yi"` or a selection and `y` copy just that part. The text cannot be changed. `Esc` goes back to the fields. Entering a hidden secret shows it, after the re-prompt if the item has one, and leaving hides it again.
-- In the item list, `yy` copies the password; for an item without one, its card number, else its notes, else its name. In the sidebar it copies the folder's name.
+- `yy` copies the line under the cursor, as in nvim, and never something else in its place. In the item list that is the item's name, in the sidebar the folder's name, among the fields the whole field with all its lines, and inside a field's text the current line. The password has its own key, `yp`.
+- Text goes to the clipboard without the line break nvim adds after a whole line, so pasting never submits a form.
 - Here `y` always goes to the system clipboard. All or part of a secret is marked and cleared like any secret; other text is copied normally and stays.
 - What was copied flashes briefly, as in nvim.
 
