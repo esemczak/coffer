@@ -224,6 +224,44 @@ private slots:
         QVERIFY(log().contains("GITHUB IV"));
     }
 
+    void savingKeepsCursorAndMode() {
+        openDemo();
+        edit(github);
+        reach("name");
+        type("0li");
+        type("X");
+        press(Qt::Key_S, Qt::ControlModifier);
+        done();
+        QVERIFY(editor()->isOpen() && !editor()->dirty());
+        type("Y"); // still in insert mode, after the X
+        QCOMPARE(draft("name"), QString("GXYitHub"));
+        press(Qt::Key_Escape);
+        QCOMPARE(onServer(github)["name"].toString(), QString("GXitHub"));
+        command(":w");
+
+        // A website added and left empty is neither saved nor still there.
+        const int sites = editor()->draft()->value("login.uris").toInt();
+        reach("add:login.uris");
+        press(Qt::Key_Return);
+        QTest::qWait(1);
+        press(Qt::Key_Escape);
+        QCOMPARE(editor()->draft()->value("login.uris").toInt(), sites + 1);
+        put("name", "Sited");
+        type("A!");
+        press(Qt::Key_S, Qt::ControlModifier);
+        done();
+        QVERIFY(editor()->isOpen() && !editor()->dirty());
+        QCOMPARE(editor()->draft()->value("login.uris").toInt(), sites);
+        QCOMPARE(onServer(github)["login"].toObject()["uris"].toArray().size(), sites);
+        type("?");
+        QCOMPARE(draft("name"), QString("Sited!?"));
+        press(Qt::Key_Escape);
+        QCOMPARE(text("formProblem"), QString());
+        command(":wq");
+        QVERIFY(!editor()->isOpen());
+        QCOMPARE(onServer(github)["name"].toString(), QString("Sited!?"));
+    }
+
     void savingShowsAndCannotBeDoubled() {
         openDemo();
         edit(github);

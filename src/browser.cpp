@@ -118,7 +118,6 @@ Browser::Browser(VaultApi *api, Session *session, Settings *settings, QObject *p
     connect(&m_flow, &EditFlow::changed, this, &Browser::changed);
     connect(&m_flow, &EditFlow::said, this, tell);
     connect(&m_flow, &EditFlow::ready, this, &Browser::openForm);
-    connect(&m_flow, &EditFlow::rebased, &m_editor, &Editor::rebased);
     connect(&m_flow, &EditFlow::saved, this, &Browser::showSaved);
     connect(&m_organiser, &Organiser::changed, this, [this] {
         emit changed();

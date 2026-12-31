@@ -62,7 +62,6 @@ void EditFlow::save(Draft *draft, Done done) {
     m_done = std::move(done);
     m_wasNew = draft->isNew();
     m_merges = 0;
-    m_rebased = false;
     if (m_doubt && m_doubt->draft == draft && draft->isNew()) {
         // It may be there already: looks, and sends nothing.
         m_vault->changes()->recheck(draft, m_doubt->attempt, report(true));
@@ -159,7 +158,6 @@ void EditFlow::rebase(const Draft::Comparison &comparison, const QStringList &ke
         finish(false, tr("Nothing was saved, as the form was changed meanwhile. Save again."));
         return;
     }
-    m_rebased = true;
     m_doubt.reset(); // it is an edit of that item now
     if (const QString why = Editor::whyNot(Item(m_draft->toJson())); !why.isEmpty())
         finish(false, why + ' ' + tr("Your changes are kept here, unsaved."));
@@ -220,10 +218,6 @@ void EditFlow::finish(bool saved, const QString &message) {
     ++m_saves;
     m_asking = false;
     m_draft = nullptr;
-    const QPointer<EditFlow> self(this);
-    const bool changed = std::exchange(m_rebased, false);
     if (const Done done = std::exchange(m_done, {}))
         done(saved, message);
-    if (self && changed)
-        emit rebased();
 }

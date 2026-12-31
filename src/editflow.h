@@ -43,7 +43,6 @@ signals:
     void ready(std::shared_ptr<Draft> draft, const QString &field);
     void said(const QString &message, bool refused);
     void saved(const QString &id, bool isNew);
-    void rebased(); // the draft, after the save's end was told
 
 private:
     // What is known of a new item whose save had no answer: recheck()'s.
@@ -76,6 +75,6 @@ private:
 
     QPointer<Draft> m_draft; // being saved
     Done m_done;
-    bool m_wasNew = false, m_asking = false, m_rebased = false;
+    bool m_wasNew = false, m_asking = false;
     int m_merges = 0; // made without asking, since somebody last said to save
 };

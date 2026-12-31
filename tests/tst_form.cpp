@@ -1096,7 +1096,142 @@ private slots:
         QCOMPARE(draft(editor()->current()), QString("https://x.example"));
         QVERIFY(typesHere());
         type("x");
-        QCOMPARE(draft("login.uris.2.uri"), QString("ttps://x.example"));
+        QCOMPARE(draft("login.uris.3.uri"), QString("ttps://x.example"));
+    }
+
+    void nothingChangedMeansNothingUnsaved() {
+        openVault();
+        takeSaves();
+        edit("alpha");
+        reach("add:login.uris");
+        press(Qt::Key_Return);
+        reach("name");
+        QCOMPARE(open()->value("login.uris").toInt(), 3);
+        QVERIFY(anywhere("unsaved changes"));
+        type("i");
+        press(Qt::Key_S, Qt::ControlModifier);
+        settle();
+        QCOMPARE(m_saves, 0);
+        QCOMPARE(message(), QString("Nothing was changed."));
+        QVERIFY(!anywhere("unsaved changes"));
+        QVERIFY(!exists("form:login.uris.2.uri"));
+        QCOMPARE(mode(), QString("INSERT"));
+        QVERIFY(typesHere());
+    }
+
+    void aFailedSaveLeavesTheFormAsItWas_data() {
+        QTest::addColumn<bool>("saver");
+        QTest::newRow("refused") << true;
+        QTest::newRow("no saver") << false;
+    }
+
+    void aFailedSaveLeavesTheFormAsItWas() {
+        QFETCH(bool, saver);
+        openVault();
+        if (saver)
+            takeSaves();
+        else
+            editor()->setSaver({});
+        edit("alpha");
+        const auto addSite = [&](const QString &keys) {
+            reach("add:login.uris");
+            press(Qt::Key_Return);
+            settle();
+            type(keys);
+        };
+        addSite("");
+        addSite("ihttps://y.example");
+        press(Qt::Key_Escape);
+        reach("login.uris.3.match");
+        type("ll");
+        addSite("");
+        addSite("ihttps://x.example");
+        press(Qt::Key_Left);
+        const QJsonObject before = open()->toJson();
+        press(Qt::Key_S, Qt::ControlModifier);
+        settle();
+        if (saver) {
+            QCOMPARE(m_saves, 1);
+            const QJsonArray sent = m_sent["login"].toObject()["uris"].toArray();
+            QCOMPARE(sent.size(), 4);
+            QCOMPARE(sent[2].toObject()["uri"].toString(), QString("https://y.example"));
+            QCOMPARE(sent[3].toObject()["uri"].toString(), QString("https://x.example"));
+            m_answer(false, "Refused.");
+            settle();
+        }
+        QCOMPARE(text("formProblem"), QString(saver ? "Refused." : "Saving is not available yet."));
+        QCOMPARE(open()->toJson(), before);
+        QCOMPARE(editor()->current(), QString("login.uris.5.uri"));
+        QVERIFY(exists("form:login.uris.4.uri"));
+        QCOMPARE(mode(), QString("INSERT"));
+        QVERIFY(typesHere());
+        type("dd");
+        QCOMPARE(draft("login.uris.5.uri"), QString("https://x.exampldde"));
+
+        takeSaves(); // and they are still left out of the next
+        press(Qt::Key_S, Qt::ControlModifier);
+        QCOMPARE(m_sent["login"].toObject()["uris"].toArray().size(), 4);
+        m_answer(true, {});
+    }
+
+    void aRebaseShowsNoHiddenValueOnTheWay() {
+        QPointer<Draft> saving;
+        openVault();
+        editor()->setSaver([&](Draft *draft, std::function<void(bool, QString)> done) {
+            saving = draft;
+            m_answer = std::move(done);
+        });
+        edit("alpha");
+        reach("add:login.uris");
+        press(Qt::Key_Return);
+        reach("name");
+        type("x");
+        press(Qt::Key_S, Qt::ControlModifier);
+        QJsonObject theirs = Fake::items()[0].toObject();
+        theirs["revisionDate"] = "2026-12-31T00:00:00.000Z";
+        theirs["fields"] = QJsonArray{QJsonObject{{"name", "Team"}, {"value", "Platform"}, {"type", 0}},
+                                      QJsonObject{{"name", "Recovery"}, {"value", "was-hidden-2"}, {"type", 0}}};
+        const auto comparison = saving->compare(theirs);
+        QVERIFY(comparison && saving->rebase(*comparison, {}));
+        auto *rows = editor()->rows();
+        QStringList seen;
+        const auto look = [&] {
+            for (int i = 0; i < rows->rowCount(); ++i)
+                seen << rows->index(i).data(rows->roleNames().key("value")).toString();
+        };
+        const QMetaObject::Connection all[] = {connect(rows, &QAbstractItemModel::dataChanged, this, look),
+                                               connect(rows, &QAbstractItemModel::rowsInserted, this, look),
+                                               connect(editor(), &Editor::changed, this, look)};
+        m_answer(false, "Changed elsewhere.");
+        settle();
+        for (const auto &one : all)
+            disconnect(one);
+        QVERIFY(!seen.isEmpty());
+        QVERIFY(!seen.contains("was-hidden-2"));
+        QCOMPARE(open()->value("login.uris").toInt(), 3); // the empty one is still there
+    }
+
+    void anItemsOwnEmptyWebsiteStays() {
+        QJsonObject mine = Fake::items()[5].toObject();
+        QJsonObject login = mine["login"].toObject();
+        login["uris"] = QJsonArray{Fake::site("")};
+        mine["login"] = login;
+        serve({mine});
+        openVault();
+        takeSaves();
+        edit("nopass");
+        reach("add:login.uris");
+        press(Qt::Key_Return);
+        settle();
+        reach("login.uris.0.match");
+        type("dd"); // the item's own
+        QVERIFY(!editor()->dirty());
+        reach("name");
+        type("x");
+        command(":w");
+        QCOMPARE(m_saves, 1);
+        QCOMPARE(m_sent["login"].toObject()["uris"].toArray(), login["uris"].toArray());
+        m_answer(true, {});
     }
 
     void aLatePasswordComesToNothing() {
