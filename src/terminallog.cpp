@@ -2,6 +2,8 @@
 
 #include <QRandomGenerator>
 
+#include <utility>
+
 namespace {
 
 // A name as it goes into a line: short, and nothing in it breaks the line or
@@ -69,6 +71,8 @@ void TerminalLog::reached(const QString &itemId) {
 }
 
 void TerminalLog::tellReached() {
+    if (std::exchange(m_placeDue, false) && m_place != m_vault->filter())
+        placeOpened();
     if (!m_due)
         return;
     m_due = false;
@@ -80,10 +84,17 @@ void TerminalLog::tellReached() {
 
 void TerminalLog::placeOpened() {
     const Filter filter = m_vault->filter();
+    m_place = filter;
+    m_placeDue = false;
     QString place = tidy(m_vault->name({filter.place, filter.folderId, 0}));
     if (filter.type)
         place += " · " + tidy(m_vault->name({Filter::All, {}, filter.type}));
     say(tr("scanning sector: %1").arg(place));
+}
+
+void TerminalLog::placeReached() {
+    m_placeDue = true;
+    m_reaching.start();
 }
 
 void TerminalLog::searched(int hits) {
@@ -172,8 +183,9 @@ void TerminalLog::say(const QString &text, Kind kind) {
 
 void TerminalLog::clear() {
     m_reaching.stop();
-    m_due = false;
+    m_due = m_placeDue = false;
     m_reached.clear();
+    m_place.reset();
     beginResetModel();
     m_lines.clear();
     endResetModel();

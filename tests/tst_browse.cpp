@@ -44,11 +44,37 @@ private:
             for (const bool filled : {false, true})
                 QTest::addRow("%s vault at %d", filled ? "filled" : "empty", width) << width << filled;
     }
-    void openAt(int width, bool filled) {
-        serve(filled ? Fake::items() : QJsonArray());
+    void openAt(int width, bool filled, bool more = false) {
+        if (filled && more)
+            serveAll();
+        else
+            serve(filled ? Fake::items() : QJsonArray());
         openWindow();
         m_window->resize(width, 700);
         unlock();
+    }
+
+    // The row under the cursor is what is listed, all of it.
+    void checkOpen(const QString &key, const QString &how) {
+        QVERIFY2(place() == key, qPrintable(how + ": on " + place() + ", not " + key));
+        const bool type = key.startsWith("type:");
+        QVERIFY2(browser()->openPlace() == (type ? QString("all") : key), qPrintable(how + ": " + browser()->openPlace()));
+        QCOMPARE(browser()->openType(), type ? key : QString());
+        const auto *rows = browser()->places();
+        QCOMPARE(browser()->items()->rowCount(),
+                 rows->index(browser()->placeRow()).data(rows->roleNames().key("count")).toInt());
+        QCOMPARE(browser()->pane(), int(Folders));
+    }
+    void goToPlace(const QString &key) {
+        type("hgg");
+        for (int i = 0; i < 20 && place() != key; ++i)
+            type("j");
+        QCOMPARE(place(), key);
+    }
+    void serveAll() {
+        const QJsonObject gone{{"deletedDate", "2026-01-01"}}, away{{"archivedDate", "2026-01-01"}};
+        serve(Fake::items(), Fake::folders(), {Fake::login("gone", "Gone", {}, gone), Fake::thing(2, "old", "Old", gone)},
+              {Fake::login("away", "Away", {}, away)});
     }
 
     ulong m_wheelTime = 1000000; // later than any click
@@ -197,9 +223,8 @@ private slots:
         serveMany();
         openVault();
         m_window->resize(1420, 600);
-        type("gfG");
-        const QString trash = place();
-        QCOMPARE(trash, QString("trash"));
+        goToPlace("type:1");
+        const QString logins = place();
         type("l");
         type("50Glj");
         const qreal at = scroll("itemsList");
@@ -209,7 +234,7 @@ private slots:
             QCOMPARE(browser()->item()->id(), QString("n49"));
             QCOMPARE(currentField(), QString("login.username"));
             QCOMPARE(browser()->pane(), int(Details));
-            QCOMPARE(place(), trash);
+            QCOMPARE(place(), logins);
             QCOMPARE(scroll("itemsList"), at);
             QVERIFY(shown("field:login.username"));
             type("l"); // the keyboard is still there, and works
@@ -254,7 +279,7 @@ private slots:
         QCOMPARE(browser()->pane(), int(Folders));
         type("h2j");
         QCOMPARE(browser()->placeRow(), 2);
-        type("2l");
+        type("gg2l");
         QCOMPARE(browser()->pane(), int(Details));
         type("lG");
         QCOMPARE(currentField(), QString("login.username"));
@@ -389,7 +414,6 @@ private slots:
         press(Qt::Key_Escape);
         QCOMPARE(browser()->pane(), int(Folders));
         QCOMPARE(folderNames(), (QStringList{"Work", "Servers"}));
-        type("\r");
         QCOMPARE(browser()->openPlace(), QString("folder:f-servers"));
         QCOMPARE(browser()->items()->keys(), QStringList{"diary"});
         type("h");
@@ -465,7 +489,7 @@ private slots:
         QFETCH(int, width);
         QFETCH(bool, filled);
         openAt(width, filled);
-        for (const QString key : {"favourites", "none", "folder:f-work", "type:1", "type:1", "all"}) {
+        for (const QString key : {"favourites", "none", "folder:f-work", "all", "type:1", "all"}) {
             if (width < 980 && browser()->pane() != Folders)
                 click("openFoldersBack");
             click("place:" + key);
@@ -560,7 +584,9 @@ private slots:
         api().release();
         settle();
         QVERIFY(!browser()->syncing());
-        QCOMPARE(browser()->items()->rowCount(), arrives ? 10 : 0);
+        const bool moved = meanwhile == "key" && first == Folders; // to the favourites
+        QCOMPARE(browser()->openPlace(), QString(moved ? "favourites" : "all"));
+        QCOMPARE(browser()->items()->rowCount(), !arrives ? 0 : moved ? 1 : 10);
         const bool left = meanwhile == "key" || meanwhile == "click";
         check(arrives && !left ? int(Items) : first);
         QCOMPARE(message(), QString()); // what it said of the empty list is over
@@ -698,6 +724,267 @@ private slots:
         settle();
         QCOMPARE(message(), QString());
         QCOMPARE(browser()->items()->rowCount(), 10);
+    }
+
+    void movingOpensEachPlace_data() { widthsAndVaults(); }
+    void movingOpensEachPlace() {
+        QFETCH(int, width);
+        QFETCH(bool, filled);
+        openAt(width, filled, true);
+        type("h");
+        const QStringList keys = placeKeys();
+        QCOMPARE(keys.contains("archive"), filled);
+        const int last = int(keys.size()) - 1;
+        checkOpen("all", "h");
+        for (int row = 1; row <= last; ++row) {
+            type("j");
+            checkOpen(keys[row], "j");
+            settle();
+            QVERIFY(shown("placesPane"));
+            QVERIFY(item("placesPane")->hasActiveFocus());
+        }
+        for (int row = last - 1; row >= 0; --row) {
+            press(Qt::Key_Up);
+            checkOpen(keys[row], "Up");
+        }
+        type("G");
+        checkOpen("trash", "G");
+        type("gg");
+        checkOpen("all", "gg");
+        type("4j");
+        checkOpen(keys[4], "4j");
+        type("2k");
+        checkOpen(keys[2], "2k");
+        type("7G");
+        checkOpen(keys[6], "7G");
+        press(Qt::Key_Home);
+        checkOpen("all", "Home");
+        press(Qt::Key_Down);
+        checkOpen("favourites", "Down");
+        press(Qt::Key_End);
+        checkOpen("trash", "End");
+        for (const bool page : {false, true}) {
+            type("gg");
+            page ? press(Qt::Key_PageDown) : press(Qt::Key_D, Qt::ControlModifier);
+            QVERIFY(browser()->placeRow() > 1);
+            checkOpen(place(), "half a page down");
+            const int at = browser()->placeRow();
+            page ? press(Qt::Key_PageUp) : press(Qt::Key_U, Qt::ControlModifier);
+            QVERIFY(browser()->placeRow() < at);
+            checkOpen(place(), "half a page up");
+        }
+    }
+
+    // Moving back to where one was keeps the item; another place starts at its first.
+    void movingKeepsTheItemOfTheOpenPlace() {
+        serve(Fake::items());
+        openVault();
+        type("jjhk");
+        QCOMPARE(browser()->itemRow(), 2);
+        type("j");
+        QCOMPARE(browser()->item()->id(), QString("alpha"));
+    }
+
+    void typesNarrowOnlyByClick_data() { widthsAndVaults(); }
+    void typesNarrowOnlyByClick() {
+        QFETCH(int, width);
+        QFETCH(bool, filled);
+        openAt(width, filled);
+        const auto clickType = [&] {
+            if (browser()->pane() != Folders)
+                type("h");
+            click("place:type:1");
+            settle();
+        };
+        goToPlace("folder:f-work");
+        clickType();
+        QCOMPARE(browser()->heading(), QString("Work · Logins"));
+        QCOMPARE(browser()->items()->rowCount(), filled ? 2 : 0);
+        QCOMPARE(place(), QString("type:1"));
+        // Back from the items, on the folder.
+        type(browser()->pane() == Folders ? "lh" : "h");
+        QCOMPARE(place(), QString("folder:f-work"));
+        QCOMPARE(browser()->heading(), QString("Work · Logins"));
+        clickType(); // lets it go: the folder is what is open now
+        QCOMPARE(browser()->heading(), QString("Work"));
+        QCOMPARE(place(), QString("folder:f-work"));
+        // And by keys the type is that of the whole vault.
+        clickType();
+        if (browser()->pane() != Folders)
+            type("h");
+        goToPlace("type:2");
+        checkOpen("type:2", "j");
+        type("k");
+        checkOpen("type:1", "k");
+        type("lh");
+        checkOpen("type:1", "back from the items");
+    }
+
+    void enterNeverChangesTheList_data() { widthsAndVaults(); }
+    void enterNeverChangesTheList() {
+        QFETCH(int, width);
+        QFETCH(bool, filled);
+        openAt(width, filled);
+        for (const QString key : {"all", "folder:f-home", "folder:f-work", "none", "type:1", "type:3", "trash"}) {
+            goToPlace(key);
+            const QString heading = browser()->heading();
+            const QStringList ids = browser()->items()->keys();
+            for (int i = 0; i < 2; ++i) {
+                press(Qt::Key_Return);
+                settle();
+                QCOMPARE(browser()->heading(), heading);
+                QCOMPARE(browser()->items()->keys(), ids);
+                const bool stays = width >= 980 && ids.isEmpty();
+                QCOMPARE(browser()->pane(), int(stays ? Folders : Items));
+                if (stays) // and says why
+                    QCOMPARE(message(), browser()->itemsNote());
+                type("h");
+                checkOpen(key, "h");
+            }
+            type("l");
+            QCOMPARE(browser()->pane(), int(Items));
+            QCOMPARE(browser()->items()->keys(), ids);
+        }
+        if (width < 980)
+            return;
+        goToPlace("folder:f-work");
+        click("place:type:1");
+        press(Qt::Key_Return);
+        QCOMPARE(browser()->heading(), QString("Work · Logins"));
+    }
+
+    void heldKeysPassManyFoldersQuickly() {
+        QJsonArray items, folders;
+        for (int i = 0; i < 300; ++i)
+            folders << Fake::folder(QString("f%1").arg(i), QString("Folder %1").arg(i, 3, 10, QChar('0')));
+        for (int i = 0; i < 3000; ++i)
+            items << Fake::login(QString("n%1").arg(i), QString("Number %1").arg(i, 4, 10, QChar('0')),
+                                 {{"username", "user"}, {"password", QString("pw-%1").arg(i)}}, {{"folderId", QString("f%1").arg(i % 300)}});
+        serve(items, folders);
+        openVault();
+        type("h");
+        QElapsedTimer time;
+        qint64 longest = 0;
+        time.start();
+        for (int i = 1; i <= 300; ++i) {
+            QElapsedTimer step;
+            step.start();
+            repeat(Qt::Key_J, "j");
+            QCOMPARE(browser()->placeRow(), i);
+            QCoreApplication::processEvents(); // and draws it
+            longest = qMax(longest, step.elapsed());
+        }
+        qInfo("300 rows in %lld ms, the longest %lld ms", time.elapsed(), longest);
+        QVERIFY(time.elapsed() < 300 * 30); // the pace of a held key
+        checkOpen(place(), "held j");
+        // What comes right after a move is about the row under the cursor.
+        type("ggjjyp");
+        QCOMPARE(clip(), QString("pw-0"));
+        type("jyy");
+        QCOMPARE(clip(), QString("Folder 001"));
+        type("jl");
+        QCOMPARE(browser()->item()->id(), QString("n2"));
+        type("hj\r");
+        QCOMPARE(browser()->item()->id(), QString("n3"));
+    }
+
+    void syncKeepsCursorAndListTogether() {
+        serve(Fake::items());
+        openVault();
+        const auto sync = [&](const QJsonArray &folders) {
+            serve(Fake::items(), folders);
+            type("gs");
+            settle();
+        };
+        goToPlace("folder:f-work");
+        sync({Fake::folder("f-work", "Zoo"), Fake::folder("f-servers", "Work/Servers"), Fake::folder("f-home", "Home")});
+        checkOpen("folder:f-work", "renamed");
+        QCOMPARE(browser()->heading(), QString("Zoo"));
+        QCOMPARE(browser()->placeRow(), 4);
+        sync({Fake::folder("f-servers", "Work/Servers"), Fake::folder("f-home", "Home")});
+        QCOMPARE(browser()->placeRow(), 0);
+        QCOMPARE(browser()->openPlace(), QString("all"));
+        QCOMPARE(browser()->items()->rowCount(), 10);
+        // Narrowed by a click, with the cursor back on the folder.
+        goToPlace("folder:f-servers");
+        click("place:type:2");
+        type("lh");
+        QCOMPARE(place(), QString("folder:f-servers"));
+        sync({Fake::folder("f-home", "Home")});
+        checkOpen("type:2", "removed");
+        // While its name is searched for.
+        serve(Fake::items());
+        type("gs");
+        settle();
+        type("/or"); // Work, and Servers in it
+        QCOMPARE(place(), QString("folder:f-work"));
+        serve(Fake::items(), {Fake::folder("f-servers", "Work/Servers"), Fake::folder("f-home", "Home")});
+        browser()->vault()->load({});
+        settle();
+        QCOMPARE(place(), QString("folder:f-servers"));
+        type("\r");
+        checkOpen("folder:f-servers", "found");
+    }
+
+    void folderSearchOpensWhenLeft_data() { widthsAndVaults(); }
+    void folderSearchOpensWhenLeft() {
+        QFETCH(int, width);
+        QFETCH(bool, filled);
+        openAt(width, filled);
+        for (const int key : {Qt::Key_Return, Qt::Key_Escape}) {
+            goToPlace("favourites");
+            press(Qt::Key_Slash);
+            for (const char c : QByteArray("or")) {
+                type(QString(QChar(c)));
+                QCOMPARE(browser()->openPlace(), QString("favourites"));
+            }
+            QCOMPARE(place(), QString("folder:f-work"));
+            press(key);
+            checkOpen("folder:f-work", "left");
+            type("n");
+            checkOpen("folder:f-servers", "n");
+            type("N");
+            checkOpen("folder:f-work", "N");
+            press(Qt::Key_Escape); // clears it
+            checkOpen("folder:f-work", "cleared");
+        }
+        // Emptied again, or left for elsewhere, it opened nothing.
+        goToPlace("favourites");
+        type("/home");
+        for (int i = 0; i < 4; ++i)
+            press(Qt::Key_Backspace);
+        QCOMPARE(place(), QString("favourites"));
+        type("home");
+        if (width < 980 || !filled)
+            return;
+        click("item:alpha");
+        QCOMPARE(browser()->pane(), int(Items));
+        QCOMPARE(browser()->openPlace(), QString("favourites"));
+        type("h");
+        QCOMPARE(browser()->placeRow(), -1); // not among those found
+        press(Qt::Key_Escape);
+        checkOpen("favourites", "cleared");
+    }
+
+    // It goes on in each place, and one of the whole vault finds the same everywhere.
+    void movingKeepsTheItemSearch() {
+        serve(Fake::items());
+        openVault();
+        type("/ann\r");
+        QCOMPARE(browser()->items()->keys(), (QStringList{"alpha", "me"}));
+        goToPlace("folder:f-work");
+        QCOMPARE(browser()->search(), QString("ann"));
+        QCOMPARE(browser()->items()->keys(), QStringList{"alpha"});
+        type("g/");
+        type("example\r");
+        const QStringList everywhere = browser()->items()->keys();
+        QCOMPARE(everywhere.size(), 4);
+        goToPlace("folder:f-home");
+        QCOMPARE(browser()->items()->keys(), everywhere);
+        type("l");
+        press(Qt::Key_Escape);
+        QCOMPARE(browser()->items()->rowCount(), 0);
+        QCOMPARE(browser()->openPlace(), QString("folder:f-home"));
     }
 
     void folderDrawer() {
@@ -856,7 +1143,7 @@ private slots:
         serve(Fake::items(), Fake::folders(), {Fake::login("gone", "Gone", {}, {{"deletedDate", "2026-01-01"}})});
         openVault();
         const auto say = [&](const QString &keys, const QString &expected) {
-            type("gg"); // empties the message
+            type("G"); // empties the message, and in the folders goes to the trash
             QCOMPARE(message(), QString());
             type(keys);
             QVERIFY2(message() == expected, qPrintable(keys + ": " + message()));

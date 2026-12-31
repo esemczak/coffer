@@ -26,6 +26,33 @@ bool onlyMoves(int key, Qt::KeyboardModifiers modifiers, const QString &text) {
     }
 }
 
+// The rows of the sidebar for what a filter says.
+QString placeKey(const Filter &filter) {
+    switch (filter.place) {
+    case Filter::Favourites:
+        return "favourites";
+    case Filter::Folder:
+        return "folder:" + filter.folderId;
+    case Filter::NoFolder:
+        return "none";
+    case Filter::Archive:
+        return "archive";
+    case Filter::Trash:
+        return "trash";
+    default:
+        return "all";
+    }
+}
+
+QString typeKey(const Filter &filter) {
+    return filter.type ? QString("type:%1").arg(filter.type) : QString();
+}
+
+// The one the cursor belongs on: a type only if it is that of the whole vault.
+QString rowKey(const Filter &filter) {
+    return filter.type && filter.place == Filter::All ? typeKey(filter) : placeKey(filter);
+}
+
 } // namespace
 
 Browser::Browser(VaultApi *api, Session *session, Settings *settings, QObject *parent)
@@ -153,8 +180,10 @@ QString Browser::problem() const {
 // rows again.
 void Browser::refresh() {
     m_placeRow = places()->rowOf(m_placeKey);
-    if (m_folderSearch.isEmpty() && m_placeRow < 0) {
-        m_placeKey = openPlace();
+    if (m_placeRow < 0 && m_folderSearch.isEmpty()) {
+        cursorToOpenPlace();
+    } else if (m_placeRow < 0 && m_searching && m_pane == ListKeys::Sidebar) {
+        m_placeKey = foundPlace();
         m_placeRow = places()->rowOf(m_placeKey);
     }
     const int row = items()->rowOf(item()->id());
@@ -199,26 +228,11 @@ bool Browser::idle() const {
 }
 
 QString Browser::openPlace() const {
-    const Filter filter = m_vault.filter();
-    switch (filter.place) {
-    case Filter::Favourites:
-        return "favourites";
-    case Filter::Folder:
-        return "folder:" + filter.folderId;
-    case Filter::NoFolder:
-        return "none";
-    case Filter::Archive:
-        return "archive";
-    case Filter::Trash:
-        return "trash";
-    default:
-        return "all";
-    }
+    return placeKey(m_vault.filter());
 }
 
 QString Browser::openType() const {
-    const int type = m_vault.filter().type;
-    return type ? QString("type:%1").arg(type) : QString();
+    return typeKey(m_vault.filter());
 }
 
 QString Browser::heading() const {
@@ -355,7 +369,7 @@ void Browser::act(ListKeys::Action action, int count, int rows) {
         break;
     case ListKeys::Open:
         if (inSidebar)
-            openPlaceRow(false);
+            enterPlace();
         else
             setPane(ListKeys::Details);
         break;
@@ -463,8 +477,14 @@ void Browser::moveTo(int row) {
     const QString key = model->keys().at(row);
     if (m_pane == ListKeys::Sidebar) {
         m_leftInFolders = false;
-        m_placeRow = row;
-        m_placeKey = key;
+        const Filter filter = filterOf(row);
+        if (filter == m_vault.filter()) {
+            m_placeRow = row;
+            m_placeKey = key;
+        } else {
+            showPlace(key, filter);
+            m_terminal.placeReached();
+        }
     } else {
         m_fieldRow = row;
         m_fieldKey = key;
@@ -523,37 +543,62 @@ void Browser::cancel() {
         emit moved(ListKeys::Items);
     } else if (m_pane == ListKeys::Sidebar && !m_folderSearch.isEmpty()) {
         m_folderSearch.clear();
-        if (m_placeKey.isEmpty())
-            m_placeKey = openPlace();
         m_vault.setFolderSearch({});
+        cursorToOpenPlace();
         emit moved(ListKeys::Sidebar);
     } else if (m_pane == ListKeys::Sidebar) {
         setPane(ListKeys::Items);
     }
 }
 
-// On to the items, if there are any. With `stay` the keyboard stays with the
-// folders, unless they cover what was opened.
-void Browser::openPlaceRow(bool stay) {
-    if (m_placeRow < 0)
-        return;
-    const auto filter = places()->index(m_placeRow).data(places()->roleNames().key("filter")).value<Filter>();
-    Filter next = filter;
-    if (filter.type) { // narrows what is open, or no longer does
-        next = m_vault.filter();
-        next.type = next.type == filter.type ? 0 : filter.type;
-    }
+// The only way another place is opened, by key or by mouse: the cursor and the
+// list go there together, or neither does.
+void Browser::showPlace(const QString &cursor, const Filter &filter) {
+    m_placeKey = cursor;
     m_actions.open({});
     m_itemRow = 0;
-    if (next == m_vault.filter())
+    if (filter == m_vault.filter())
         refresh();
     else
-        m_vault.setFilter(next);
-    m_terminal.placeOpened();
+        m_vault.setFilter(filter);
+    emit moved(ListKeys::Items);
+}
+
+Filter Browser::filterOf(int row) {
+    return places()->index(row).data(places()->roleNames().key("filter")).value<Filter>();
+}
+
+// Enter on a row: on to its items, which are listed already.
+void Browser::enterPlace() {
+    if (m_placeRow < 0)
+        return;
+    leaveInFolders(false);
+    if (m_pane == ListKeys::Sidebar) {
+        say(itemsNote());
+        m_saidEmpty = true;
+    }
+}
+
+// On to the items, if there are any. With `stay` the keyboard stays with the
+// folders, unless they cover what is open.
+void Browser::leaveInFolders(bool stay) {
     const bool left = m_foldersBeside && (stay || items()->rowCount() == 0);
     setPane(left ? ListKeys::Sidebar : ListKeys::Items);
     m_leftInFolders = left;
-    emit moved(ListKeys::Items);
+}
+
+void Browser::cursorToOpenPlace() {
+    m_placeKey = rowKey(m_vault.filter());
+    m_placeRow = places()->rowOf(m_placeKey);
+}
+
+// The first folder that was found, not its parent above it.
+QString Browser::foundPlace() const {
+    const QStringList keys = m_vault.sidebar()->keys();
+    const auto hit = std::find_if(keys.begin(), keys.end(), [this](const QString &key) {
+        return m_vault.foundFolder(key);
+    });
+    return hit == keys.end() ? QString() : *hit;
 }
 
 void Browser::setPane(int pane) {
@@ -562,6 +607,8 @@ void Browser::setPane(int pane) {
     interrupt();
     m_actions.closeText();
     leaveSearch();
+    if (pane == ListKeys::Sidebar && m_pane != ListKeys::Sidebar)
+        cursorToOpenPlace();
     if (pane == ListKeys::Details && !item()->item())
         pane = ListKeys::Items;
     m_pane = pane;
@@ -589,8 +636,19 @@ void Browser::clickPlace(int row) {
     if (waitsForForm([this, row] { clickPlace(row); }))
         return;
     goTo(ListKeys::Sidebar);
-    moveTo(qMax(0, row));
-    openPlaceRow(true);
+    row = qMin(qMax(0, row), places()->rowCount() - 1);
+    if (row < 0)
+        return;
+    const QString key = places()->keys().at(row);
+    Filter next = filterOf(row);
+    if (next.type) { // narrows what is open, or no longer does
+        const int type = next.type;
+        next = m_vault.filter();
+        next.type = next.type == type ? 0 : type;
+    }
+    showPlace(next.type ? key : rowKey(next), next);
+    m_terminal.placeOpened();
+    leaveInFolders(true);
 }
 
 void Browser::clickItem(int row) {
@@ -674,16 +732,7 @@ void Browser::setSearch(int pane, const QString &text) {
             return;
         m_folderSearch = text;
         m_vault.setFolderSearch(text);
-        // The first that was found, not its parent above it.
-        if (!text.isEmpty()) {
-            const QStringList keys = places()->keys();
-            const auto hit = std::find_if(keys.begin(), keys.end(), [this](const QString &key) {
-                return m_vault.foundFolder(key);
-            });
-            m_placeKey = hit == keys.end() ? QString() : *hit;
-        } else if (m_placeKey.isEmpty()) {
-            m_placeKey = openPlace();
-        }
+        m_placeKey = text.isEmpty() ? rowKey(m_vault.filter()) : foundPlace();
         refresh();
     } else {
         if (text == m_search)
@@ -697,8 +746,12 @@ void Browser::setSearch(int pane, const QString &text) {
 }
 
 void Browser::endSearch() {
+    const bool folders = m_searching && m_pane == ListKeys::Sidebar && !m_folderSearch.isEmpty();
+    const QString found = folders ? m_placeKey : QString();
     leaveSearch();
     interrupt();
+    if (!found.isEmpty())
+        moveTo(places()->rowOf(found));
 }
 
 void Browser::leaveSearch() {
@@ -711,6 +764,7 @@ void Browser::leaveSearch() {
         m_terminal.searched(int(std::count_if(keys.begin(), keys.end(), [this](const QString &key) {
             return m_vault.foundFolder(key);
         })));
+        cursorToOpenPlace(); // what was found is not open yet
     }
 }
 

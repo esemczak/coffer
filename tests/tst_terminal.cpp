@@ -200,6 +200,34 @@ private slots:
         QCOMPARE(lines().filter("GUARDED").size(), 1);
     }
 
+    void tellsOnlyWhereTheFolderCursorStays() {
+        openVault();
+        log()->clear();
+        type("hjjj");
+        QTRY_VERIFY(says("scanning sector: WORK"));
+        QCOMPARE(lines().size(), 1);
+        type("jk"); // back before anything was told
+        QTest::qWait(3 * moment);
+        QCOMPARE(lines().size(), 1);
+        type("jjj");
+        QTRY_VERIFY(says("LOGINS"));
+        QCOMPARE(lines().size(), 2);
+        type("\r"); // opens nothing
+        QTest::qWait(3 * moment);
+        QCOMPARE(lines().size(), 2);
+        // Copied before the place was told of: that goes first.
+        type("hjyy");
+        QCOMPARE(lines().size(), 4);
+        QVERIFY(lines()[2].contains("scanning sector"));
+        QVERIFY(lines()[3].contains("copied"));
+        QTest::qWait(3 * moment);
+        QCOMPARE(lines().size(), 4);
+        type("j");
+        m_backend->lock();
+        QTest::qWait(3 * moment);
+        QVERIFY(!says("scanning"));
+    }
+
     // Copied right after moving there, before the item's own line was due.
     void tellsOfTheItemFirst() {
         openVault();

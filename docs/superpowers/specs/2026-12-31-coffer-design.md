@@ -108,7 +108,7 @@ The keyboard starts in the item list. Where all three panes show and there are n
 | `j` `k`, `gg` `G`, `Ctrl+D` `Ctrl+U`, counts | Move |
 | Arrow keys, `Home` `End`, `Page Down` `Page Up` | The same as `h` `j` `k` `l`, `gg` `G`, `Ctrl+D` `Ctrl+U`, counts included |
 | `/`, then `n` `N` | Search, next and previous result |
-| `Enter` | Open |
+| `Enter` | From the folders to the items, from the items to the details |
 | `yy` | Copy what is under the cursor (see Copying) |
 | `yp` `yu` `yt` `yn` | From any pane, copy the item's password (card number for cards), username, one-time code, notes |
 | `gr` | Show or hide secrets |
@@ -126,13 +126,15 @@ The keyboard starts in the item list. Where all three panes show and there are n
 | `t` / `T` | Show or hide the terminal strip / turn effects on or off |
 | `?` | All keys |
 
-**Opening a folder or type:** `Enter` goes on to its items. Where all three panes show and it has none, the keyboard stays in the folder list. A click there leaves the keyboard in the folder list too, so `j` and `k` go on from the clicked row; where the folder list covers the items, a click goes on to them. So does narrowing the window until it covers them, unless the person went to the folder list or moved in it by key.
+**Opening a folder or type** (owner's request): each opens as the cursor comes to it in the folder list, by any movement, and the keyboard stays there. A type reached by key is that of the whole vault. A click on a type narrows the open folder instead, and one more click lets it go, with the cursor back on the folder. Coming back to the folder list puts the cursor on what is open, or on the folder if that is narrowed. An item search goes on in each place.
+
+`Enter` goes on to the items and never changes what is listed. Where all three panes show and there are none, the keyboard stays in the folder list. A click there leaves the keyboard in the folder list too, so `j` and `k` go on from the clicked row; where the folder list covers the items, a click goes on to them. So does narrowing the window until it covers them, unless the person went to the folder list or moved in it by key.
 
 **An empty item list:** keys that move or open say in the bottom bar that nothing is here and that `h` goes to the folders. Until the vault has been read, they say that instead, or why it could not be.
 
 **Search:** results filter while typing. `Enter` and `Esc` both leave the field, keep the results and put the keyboard in the item list. `Esc` in the list then clears the search. Search covers name, username, URLs and notes, never passwords or hidden fields, nor the notes of an item with master password re-prompt.
 
-**Folders** (owner's request for search): `/` in the sidebar filters folders by name, ignoring case and accents, and shows a match's parent folders so its place is clear. `Enter` and `Esc` leave the field as in item search; `Enter` in the list then opens the folder, and `Esc` clears. The folder list in `m` filters the same way, starts in its text field, and offers "No folder" and, when nothing has that exact name, "Create". Bitwarden stores a subfolder only as a name such as `Work/Servers`, so renaming a folder also renames its subfolders, one save each. If one fails, the app stops, says which were renamed, and offers to continue.
+**Folders** (owner's request for search): `/` in the sidebar filters folders by name, ignoring case and accents, and shows a match's parent folders so its place is clear. Typing opens nothing. `Enter` and `Esc` leave the field and open the folder that was found, `n` and `N` the next and previous one, and `Esc` in the list then clears the search. A click elsewhere leaves the field and opens nothing. The folder list in `m` filters the same way, starts in its text field, and offers "No folder" and, when nothing has that exact name, "Create". Bitwarden stores a subfolder only as a name such as `Work/Servers`, so renaming a folder also renames its subfolders, one save each. If one fails, the app stops, says which were renamed, and offers to continue.
 
 **In the details pane** (builder's call), `j` and `k` move between fields, scrolling as needed, and long notes scroll with `Ctrl+D` and `Ctrl+U`. 
 
@@ -231,7 +233,7 @@ This is a personal app at first: installed for this user only, no package and no
 ## Decided by the owner
 
 - **Organisation items** are view and copy only in the first version.
-- **A folder and a type work together.** Pick a folder, then narrow it by type. Search covers the current selection; `g/` searches the whole vault (key: builder's call).
+- **A folder and a type work together.** Pick a folder, then narrow it by clicking a type. Search covers the current selection; `g/` searches the whole vault (key: builder's call).
 - **Closing the window locks the vault and quits.** Idle means nobody using the computer for 15 minutes, taken from the compositor's idle notification.
 
 ## Left to the builder

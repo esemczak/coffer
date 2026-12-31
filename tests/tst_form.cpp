@@ -398,6 +398,7 @@ private slots:
     void newItem() {
         openVault();
         browser()->clickPlace(browser()->places()->rowOf("folder:f-home")); // it is empty
+        browser()->goTo(Items); // the click leaves the keyboard in the folders
         type("o");
         settle();
         QVERIFY(shown("choicePanel"));
@@ -601,7 +602,7 @@ private slots:
     void aFolderSearchHidesNoFolder() {
         openVault();
         browser()->startSearch(ListKeys::Sidebar, false);
-        type("home");
+        type("servers"); // opens it, and the item is there
         press(Qt::Key_Return);
         const QStringList before = browser()->places()->keys();
         edit("diary");
