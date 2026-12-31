@@ -118,6 +118,8 @@ It must work down to 360 wide. Selection, scroll position and an unsaved edit su
 
 **Search:** results filter while typing. `Enter` and `Esc` both leave the field, keep the results and put the keyboard in the item list. `Esc` in the list then clears the search. Search covers name, username, URLs and notes, never passwords or hidden fields.
 
+**In the details pane** (builder's call), `j` and `k` move between fields, scrolling as needed, and long notes scroll with `Ctrl+D` and `Ctrl+U`. There, `yy` copies the focused field, whatever it is: a URL, custom field, card code, identity field or SSH key. `gx` opens the focused URL in the browser, for `http` and `https` only.
+
 ### Text fields
 
 Normal, insert and visual (character and line) modes, with the mode shown. A form opens in normal mode; `Tab` and `Shift+Tab` move between fields in any mode, and `j` `k` do so from single-line fields in normal mode.
@@ -139,6 +141,12 @@ The mouse works everywhere.
 - **On a conflict:** keep the draft, fetch the server's version, list the fields that differ, and offer to keep mine, take theirs, or choose per field. The result is saved against the new revision date.
 - If a save fails or its outcome is unknown, keep the draft, sync, and compare before offering to retry. Never retry a create automatically.
 - Offline: read and copy only. Drafts stay open.
+
+## Special items (builder's calls)
+
+- **Master password re-prompt:** honoured. Showing, copying a secret, editing or deleting such an item asks for the master password first, once each time the item is opened. The check goes through `bw`; which call does this safely while unlocked must be tested in step 1.
+- **Archived items:** left out of All items and shown under an Archive entry, which appears only if there are any. They can be viewed and copied. Archiving is not in the first version.
+- **Nested folders:** Bitwarden stores nesting in the name (`Work/Servers`). They are shown indented, without collapsing. Renaming or deleting affects only that folder, and the app says so if it has subfolders.
 
 ## Login, locking and secrets
 
@@ -167,6 +175,16 @@ The mouse works everywhere.
 5. Checks on a Bitwarden test account, then the real vault.
 
 It is ready for daily use only after all five.
+
+## Release (builder's call)
+
+This is a personal app at first: installed for this user only, no package and no public repository. It follows the scaffold, including its translation files, but ships in English. The name must be final before scaffolding.
+
+## Open, for the owner
+
+1. What the app may do to items shared through an organisation.
+2. Whether a folder and a type can be active together.
+3. What closing the window does, and what counts as idle.
 
 ## Left to the builder
 
