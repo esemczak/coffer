@@ -231,6 +231,7 @@ private:
     void changeFolder(ListKeys::Action action);
     bool mayTouch(const QString &id); // the master password was given, if it asks for one
     void showItem(const QString &id);
+    bool untouched() const; // since the command that has its answer now
     void showFolder(const QString &id);
     void leaveFolder();
     bool panelOpen() const;
@@ -261,6 +262,8 @@ private:
     bool m_unlocking = false;
     bool m_loaded = false, m_loading = false, m_failed = false;
     bool m_firstSync = false, m_syncing = false;
+    int m_moves = 0;  // raised with each key and click for the panes
+    int m_begun = -1; // what it was when the last command began that moves a cursor once it is done
     bool m_closing = false; // the window, once nothing runs
 
     int m_pane = ListKeys::Items;

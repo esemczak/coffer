@@ -557,6 +557,160 @@ private slots:
         QVERIFY(browser()->refused());
     }
 
+    // Late answers move no cursor that somebody has moved since
+
+    void lateUndoLeavesTheCursor() {
+        openDemo();
+        select(github);
+        type("dd");
+        done();
+        m_demo->setDelay(30);
+        select(vpn);
+        type("u");
+        type("k");
+        const QString here = browser()->item()->id();
+        QVERIFY(here != github && here != vpn);
+        type("d");
+        done();
+        QCOMPARE(browser()->item()->id(), here);
+        type("d"); // of the item that the first d was typed on
+        done();
+        QVERIFY(onServer(github)["deletedDate"].isNull());
+        QVERIFY(!onServer(here)["deletedDate"].isNull());
+    }
+
+    void lateUndoLeavesQuestionsAlone() {
+        openDemo();
+        select(github);
+        type("dd");
+        done();
+        m_demo->setDelay(30);
+        type("u");
+        select(guarded);
+        type("dd");
+        QVERIFY(browser()->asking());
+        done();
+        QVERIFY(browser()->asking());
+        QCOMPARE(browser()->item()->id(), guarded);
+        press(Qt::Key_Escape);
+    }
+
+    void lateRenameLeavesTheCursor() {
+        openDemo();
+        browser()->clickPlace(browser()->places()->rowOf("folder:" + work));
+        m_demo->setDelay(30);
+        type("cw");
+        type("Job");
+        press(Qt::Key_Return);
+        press(Qt::Key_Escape);
+        type("lj");
+        const QString here = browser()->item()->id();
+        QVERIFY(browser()->itemRow() == 1);
+        type("d");
+        done();
+        QCOMPARE(browser()->item()->id(), here);
+        QCOMPARE(browser()->pane(), int(ListKeys::Items));
+        // And without a key since, the open item stays selected all the same.
+        m_demo->setDelay(1);
+        press(Qt::Key_Escape);
+        browser()->goTo(ListKeys::Sidebar);
+        type("cw");
+        enter("Work");
+        QCOMPARE(browser()->item()->id(), here);
+        QCOMPARE(browser()->openPlace(), "folder:" + work);
+    }
+
+    void lateFolderLeavesTheCursor() {
+        openDemo();
+        browser()->clickPlace(browser()->places()->rowOf("folder:" + work));
+        m_demo->setDelay(30);
+        type("O");
+        type("New");
+        press(Qt::Key_Return);
+        press(Qt::Key_Escape);
+        type("lj");
+        const QString here = browser()->item()->id();
+        done();
+        QCOMPARE(browser()->item()->id(), here);
+        QCOMPARE(browser()->openPlace(), "folder:" + work);
+    }
+
+    // A sync that takes the item away leaves no half command for the next one.
+    void goneItemEndsTheCommand() {
+        openDemo();
+        select(github);
+        server()->changeElsewhere(github, {});
+        type("d");
+        sync();
+        const QString next = browser()->item()->id();
+        QVERIFY(next != github && !next.isEmpty());
+        QCOMPARE(browser()->pending(), QString());
+        type("d");
+        done();
+        QVERIFY(onServer(next)["deletedDate"].isNull());
+    }
+
+    void pickerWaitsWhenItsFolderIsGone() {
+        openDemo();
+        const auto dropFolder = [&](const QString &folder) {
+            server()->call("DELETE", "/object/folder/" + folder.toLatin1(), std::nullopt, [](const ApiReply &) {});
+            sync();
+        };
+        for (const char *filter : {"", "schoo"}) {
+            const QString doomed = *filter ? id("09") : personal;
+            select(github);
+            type("m");
+            type(filter);
+            for (int i = 0; i < 30 && choices().value(picker()->row()) != doomed; ++i)
+                press(i < 15 ? Qt::Key_Up : Qt::Key_Down);
+            QCOMPARE(choices().value(picker()->row()), doomed);
+            dropFolder(doomed);
+            QVERIFY(shown("picker"));
+            QCOMPARE(picker()->row(), -1);
+            QVERIFY(text("pickerProblem").contains("no longer"));
+            press(Qt::Key_Return); // chooses nothing
+            done();
+            QVERIFY(shown("picker"));
+            QCOMPARE(folderOf(github), work);
+            press(Qt::Key_Down);
+            QCOMPARE(picker()->row(), 0);
+            press(Qt::Key_Escape);
+        }
+    }
+
+    void failedCreateIsSaidAfterEsc() {
+        serve(Fake::items());
+        openVault();
+        select("alpha");
+        type("m");
+        type("Fresh");
+        api().reply("POST /object/folder", {ApiReply::Refused, {}, {}});
+        api().hold = true;
+        press(Qt::Key_Return);
+        press(Qt::Key_Escape);
+        QVERIFY(!shown("picker"));
+        api().release();
+        settle();
+        QVERIFY(browser()->refused() && !message().isEmpty());
+        QVERIFY(!browser()->problem().isEmpty());
+    }
+
+    void turningEditingOffStopsARename() {
+        openDemo();
+        browser()->clickPlace(browser()->places()->rowOf("folder:" + work));
+        m_demo->setDelay(30);
+        type("cw");
+        type("Job");
+        press(Qt::Key_Return);
+        QTRY_COMPARE(browser()->vault()->folderName(work), QString("Job"));
+        m_settings->setEditingEnabled(false);
+        done();
+        const QStringList names = namesOnServer("folders");
+        QVERIFY(names.contains("Job") && names.contains("Work/Servers/Staging"));
+        QVERIFY(shown("questionPanel"));
+        QVERIFY(anywhere("Editing is off") && anywhere("Not renamed: "));
+    }
+
     // The window waits for a change that runs, and closes after it.
     void closingWaits() {
         openDemo();

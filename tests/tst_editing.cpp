@@ -548,6 +548,123 @@ private slots:
         QVERIFY(editor()->dirty());
     }
 
+    // A sync failed while the form was open
+    void savesOnceBackOnline() {
+        serve(Fake::items());
+        openVault();
+        select("alpha");
+        type("i");
+        settle();
+        QVERIFY(editor()->isOpen());
+        put("name", "Alpha II");
+        browser()->vault()->setOffline(true);
+        const QJsonObject before = editor()->draft()->toJson();
+        api().reply("POST /sync", {ApiReply::Unknown, {}, {}});
+        api().reply("POST /sync", {ApiReply::Ok, {}, {}});
+        command(":w");
+        settle();
+        QVERIFY(text("formProblem").contains("offline"));
+        QCOMPARE(writes(), QStringList());
+        QJsonObject saved = before;
+        saved["revisionDate"] = "2026-06-02T10:00:00.000Z";
+        api().reply("PUT /object/item/alpha", {ApiReply::Ok, saved, {}});
+        command(":w"); // the connection is back
+        settle();
+        QCOMPARE(writes(), QStringList{"PUT /object/item/alpha"});
+        QVERIFY(editor()->isOpen() && !editor()->dirty());
+        QCOMPARE(text("formProblem"), QString());
+    }
+
+    // An edit whose answer was lost, and then the connection: the next save
+    // finds out first, and sends nothing if it had arrived.
+    void doubtfulEditIsLookedFor() {
+        serve(Fake::items());
+        openVault();
+        select("alpha");
+        type("i");
+        settle();
+        put("name", "Alpha II");
+        QJsonObject saved = editor()->draft()->toJson();
+        saved["revisionDate"] = "2026-06-02T10:00:00.000Z";
+        api().reply("PUT /object/item/alpha", {ApiReply::Unknown, {}, {}});
+        api().reply("POST /sync", {ApiReply::Unknown, {}, {}});
+        command(":w");
+        settle();
+        QVERIFY(editor()->dirty() && text("formProblem").contains("may or may not"));
+        command(":w"); // still away
+        settle();
+        QVERIFY(editor()->dirty());
+        QCOMPARE(writes().size(), 1);
+        api().reply("POST /sync", {ApiReply::Ok, {}, {}});
+        QJsonArray items = Fake::items();
+        for (qsizetype i = 0; i < items.size(); ++i)
+            if (items[i].toObject()["id"] == "alpha")
+                items[i] = saved;
+        serve(items);
+        api().reply("GET /object/item/alpha", {ApiReply::Ok, saved, {}});
+        command(":w");
+        settle();
+        QCOMPARE(writes().size(), 1);
+        QVERIFY2(editor()->isOpen() && !editor()->dirty(), qPrintable(text("formProblem")));
+    }
+
+    // "Save it again" allows one send, not every later one.
+    void refusedSecondSaveAsksAgain() {
+        serve(Fake::items());
+        openVault();
+        select("alpha");
+        type("o");
+        settle();
+        answer("Login");
+        put("name", "Lost");
+        api().reply("POST /object/item", {ApiReply::Unknown, {}, {}});
+        api().reply("POST /object/item", {ApiReply::Refused, {}, {}});
+        api().reply("POST /sync", {ApiReply::Ok, {}, {}});
+        command(":w");
+        settle();
+        if (!shown("questionPanel")) {
+            command(":w");
+            settle();
+        }
+        answer("second");
+        settle();
+        QCOMPARE(writes().size(), 2);
+        QVERIFY(editor()->dirty() && text("formProblem").contains("refused"));
+        command(":w");
+        settle();
+        QVERIFY(shown("questionPanel"));
+        QCOMPARE(writes().size(), 2);
+        press(Qt::Key_Escape);
+    }
+
+    void nothingSentNothingLogged() {
+        openDemo();
+        makeConflict();
+        const QString before = onServer(github)["revisionDate"].toString();
+        click("takeTheirs");
+        done();
+        QVERIFY(editor()->isOpen() && !editor()->dirty());
+        QCOMPARE(onServer(github)["revisionDate"].toString(), before);
+        QVERIFY(!log().contains("patched", Qt::CaseInsensitive));
+        // Nor for a draft with nothing in it to save.
+        command(":wq");
+        QVERIFY(!log().contains("patched", Qt::CaseInsensitive));
+    }
+
+    // The row that was clicked, though the save moves all rows about.
+    void clickWaitsForItsRow() {
+        openDemo();
+        m_demo->setDelay(5);
+        edit(github);
+        put("name", "Zzz last now");
+        server()->changeElsewhere(vpn, {{"name", "Aaa first now"}});
+        browser()->clickItem(browser()->items()->rowOf(looseEnd));
+        answer("Save");
+        QVERIFY(!editor()->isOpen());
+        QCOMPARE(onServer(github)["name"].toString(), QString("Zzz last now"));
+        QCOMPARE(browser()->item()->id(), looseEnd);
+    }
+
     // The other version asks for the master password
 
     void conflictAsksThePasswordFirst() {

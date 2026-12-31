@@ -805,6 +805,10 @@ void VaultChanges::nextRename(const Op &op) {
         end(op, op->outcome);
         return;
     }
+    if (!m_enabled) { // since the last one
+        stopRename(op, Refused, refusal());
+        return;
+    }
     // Before each: nothing may end up with a name that another folder has.
     const auto &names = m_vault->m_folderNames;
     for (const Rename &one : std::as_const(op->outcome.left)) {

@@ -113,6 +113,10 @@ Browser::Browser(VaultApi *api, Session *session, Settings *settings, QObject *p
     connect(&m_names, &NameBox::changed, this, &Browser::changed);
     connect(&m_picker, &FolderPicker::changed, this, &Browser::changed);
     connect(&m_picker, &FolderPicker::ended, this, &Browser::refuse);
+    connect(&m_picker, &FolderPicker::failed, this, [this](const QString &message) {
+        refuse(message);
+        m_failure = message;
+    });
     connect(&m_settingsBox, &SettingsBox::changed, this, &Browser::changed);
     connect(&m_settingsBox, &SettingsBox::effectsTurned, &m_terminal, &TerminalLog::effectsTurned);
     connect(settings, &Settings::changed, this, &Browser::changed);
@@ -131,12 +135,16 @@ Browser::Browser(VaultApi *api, Session *session, Settings *settings, QObject *p
     });
     connect(&m_organiser, &Organiser::worked, this, [this] { m_failure.clear(); });
     connect(&m_organiser, &Organiser::itemBack, this, [this](const QString &id) {
-        if (items()->rowOf(id) >= 0 && !panelOpen() && !m_editor.busy())
+        if (items()->rowOf(id) >= 0 && untouched())
             showItem(id);
     });
-    connect(&m_organiser, &Organiser::folderMade, this, &Browser::showFolder);
+    connect(&m_organiser, &Organiser::folderMade, this, [this](const QString &id) {
+        if (untouched())
+            showFolder(id);
+    });
     connect(&m_organiser, &Organiser::folderRenamed, this, [this](const QString &id) {
-        if (m_placeKey == "folder:" + id)
+        // It keeps its row, unless it was searched for by the old name.
+        if (places()->rowOf("folder:" + id) < 0 && m_vault.filter().folderId == id && untouched())
             showFolder(id);
     });
     connect(&m_organiser, &Organiser::folderGone, this, &Browser::leaveFolder);
@@ -246,6 +254,7 @@ QString Browser::problem() const {
 // The vault's contents or what is shown of them changed: finds the cursors'
 // rows again.
 void Browser::refresh() {
+    const QString place = m_placeKey, open = item()->id();
     m_placeRow = places()->rowOf(m_placeKey);
     if (m_placeRow < 0 && m_searching && m_pane == ListKeys::Sidebar && !m_folderSearch.isEmpty()) {
         m_placeKey = foundPlace();
@@ -262,6 +271,11 @@ void Browser::refresh() {
         m_itemRow = qMin(qMax(0, m_itemRow), items()->rowCount() - 1);
         m_fieldKey.clear();
         m_actions.open(items()->keys().value(m_itemRow));
+    }
+    // Half a command was meant for what is no longer there.
+    if ((!open.isEmpty() && item()->id() != open) || m_placeKey != place) {
+        m_keys.reset();
+        m_pending.clear();
     }
     if (m_saidEmpty && items()->rowCount() > 0)
         say({});
@@ -390,6 +404,7 @@ void Browser::press(int key, int modifiers, const QString &text, bool repeated, 
     emit keyPressed();
     if (m_session->state() != Session::Unlocked || asking() || m_helping || m_editor.busy() || panelOpen())
         return;
+    ++m_moves;
     const bool inTrash = m_vault.filter().place == Filter::Trash;
     const auto [action, count] = m_keys.press(ListKeys::Pane(m_pane), inTrash, key, held, text);
     if (action == ListKeys::Pending) {
@@ -421,6 +436,8 @@ void Browser::interrupt() {
 void Browser::act(ListKeys::Action action, int count, int rows) {
     const bool inSidebar = m_pane == ListKeys::Sidebar;
     const int half = qMax(1, rows / 2) * count;
+    if (!m_organiser.running()) // or it would be taken for that one
+        m_begun = m_moves;
     if (isEditing(action) && !m_settings->editingEnabled()) {
         refuse(tr("Editing is off. Press g, for the settings, where you can turn it on."));
         return;
@@ -709,6 +726,7 @@ QString Browser::foundPlace() const {
 
 void Browser::setPane(int pane) {
     m_touched = true;
+    ++m_moves;
     m_leftInFolders = false;
     interrupt();
     m_actions.closeText();
@@ -728,6 +746,7 @@ void Browser::setPane(int pane) {
 
 void Browser::clicked() {
     m_touched = true;
+    ++m_moves;
     if (m_flow.reading())
         m_flow.giveUp();
     interrupt();
@@ -1090,6 +1109,8 @@ void Browser::changeFolder(ListKeys::Action action) {
 
 // The folder the cursor was on is no more, and Vault shows all items.
 void Browser::leaveFolder() {
+    if (!untouched())
+        return;
     const int row = places()->rowOf(std::exchange(m_folderAfter, {}));
     if (row >= 0 && m_pane == ListKeys::Sidebar && !m_searching && m_vault.filter().place == Filter::All
         && m_vault.filter().type == 0)
@@ -1127,6 +1148,11 @@ void Browser::showFolder(const QString &id) {
         showPlace(key, {Filter::Folder, id});
     emit changed();
     emit moved(ListKeys::Sidebar);
+}
+
+// Nobody did anything since, so the cursor may still go where the answer is.
+bool Browser::untouched() const {
+    return m_begun == m_moves && idle();
 }
 
 void Browser::openSettings() {

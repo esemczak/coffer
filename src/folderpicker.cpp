@@ -19,7 +19,8 @@ void FolderPicker::ask(Question question) {
     close();
     m_question = std::move(question);
     list();
-    moveTo(qMax(0, m_rows.rowOf(m_question.current.isEmpty() ? none : m_question.current)));
+    m_row = m_rows.rowOf(m_question.current.isEmpty() ? none : m_question.current);
+    emit changed();
 }
 
 void FolderPicker::close() {
@@ -44,7 +45,11 @@ void FolderPicker::refresh() {
     }
     const QString here = m_rows.keys().value(m_row);
     list();
-    moveTo(qMax(0, m_rows.rowOf(here)));
+    m_row = m_rows.rowOf(here);
+    // Another in its place could be taken for it.
+    if (m_row < 0 && !here.isEmpty())
+        m_problem = tr("That folder is no longer in this list. Choose one.");
+    emit changed();
 }
 
 void FolderPicker::setText(const QString &text) {
@@ -109,6 +114,7 @@ void FolderPicker::click(int row) {
 
 void FolderPicker::moveTo(int row) {
     m_row = qBound(-1, qMax(0, row), m_rows.rowCount() - 1);
+    m_problem.clear();
     emit changed();
 }
 
@@ -126,8 +132,13 @@ void FolderPicker::choose() {
     m_problem.clear();
     emit changed();
     m_create(m_text.trimmed(), [self = QPointer<FolderPicker>(this), asked = m_asked](const QString &id, const QString &problem) {
-        if (!self || self->m_asked != asked)
+        if (!self)
             return;
+        if (self->m_asked != asked) {
+            if (id.isEmpty())
+                emit self->failed(problem);
+            return;
+        }
         self->m_busy = false;
         if (id.isEmpty()) {
             self->m_problem = problem;

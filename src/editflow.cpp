@@ -62,13 +62,27 @@ void EditFlow::save(Draft *draft, Done done) {
     m_done = std::move(done);
     m_wasNew = draft->isNew();
     m_merges = 0;
-    if (m_doubt && m_doubt->draft == draft && draft->isNew()) {
+    if (m_doubt && m_doubt->draft == draft) {
         // It may be there already: looks, and sends nothing.
         m_vault->changes()->recheck(draft, m_doubt->attempt, report(true));
         return;
     }
     m_doubt.reset();
-    send();
+    if (!m_vault->offline()) {
+        send();
+        return;
+    }
+    // The connection may be back.
+    m_vault->sync([self = QPointer<EditFlow>(this), save = ++m_saves](bool ok) {
+        if (!self || self->m_saves != save || !self->m_draft)
+            return;
+        const QString why = self->m_vault->changes()->refusal();
+        if (ok)
+            self->send();
+        else
+            self->finish(false, (why.isEmpty() ? tr("The vault could not be read, so nothing was saved.") : why) + ' '
+                                    + tr("Your changes are kept here, unsaved."));
+    });
 }
 
 void EditFlow::send() {
@@ -99,10 +113,19 @@ void EditFlow::settle(const VaultChanges::Outcome &outcome, bool again) {
         merge(outcome.comparison, outcome.message);
         break;
     case VaultChanges::Refused:
-        finish(false, outcome.message);
+        // A new item stays in doubt: this says nothing about the save before.
+        if (!m_draft->isNew())
+            m_doubt.reset();
+        // The one before did not arrive, and saving was asked for just now.
+        if (const Item *const now = again && !m_draft->isNew() ? m_vault->item(Item(m_draft->toJson()).id()) : nullptr;
+            now && now->json().value("revisionDate") == m_draft->toJson().value("revisionDate"))
+            send();
+        else
+            finish(false, outcome.message);
         break;
     case VaultChanges::Unknown:
         if (!m_draft->isNew()) {
+            m_doubt = Doubt{m_draft, {}};
             finish(false, outcome.message);
             break;
         }
@@ -213,8 +236,7 @@ void EditFlow::askWhich(const QStringList &candidates) {
                           if (answer < none) {
                               isThisOne(candidates[answer]);
                           } else if (answer == none) {
-                              m_doubt.reset();
-                              send();
+                              send(); // this once; the doubt stays until something is saved
                           } else {
                               finish(false, tr("It is not known whether this item was saved. It is kept here."));
                           }

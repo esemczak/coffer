@@ -14,7 +14,7 @@ class FolderPicker : public QObject {
     Q_PROPERTY(bool open READ isOpen NOTIFY changed)
     Q_PROPERTY(QString heading READ heading NOTIFY changed)
     Q_PROPERTY(QString text READ text WRITE setText NOTIFY changed)
-    Q_PROPERTY(int row READ row NOTIFY changed) // -1 for none
+    Q_PROPERTY(int row READ row NOTIFY changed) // -1 if one has to be chosen first
     Q_PROPERTY(bool busy READ busy NOTIFY changed) // making the folder; only Esc does something
     Q_PROPERTY(QString problem READ problem NOTIFY changed)
 
@@ -55,6 +55,7 @@ public:
 signals:
     void changed();
     void ended(const QString &why); // by itself
+    void failed(const QString &why); // to make a folder, after it was closed
 
 private:
     void list();
