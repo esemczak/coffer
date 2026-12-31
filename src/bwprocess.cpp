@@ -84,6 +84,10 @@ QString tookTooLong() {
     return BwProcess::tr("bw took too long and was stopped.");
 }
 
+QString noDataFolder() {
+    return BwProcess::tr("Coffer can't use its data folder.");
+}
+
 QString noConnection() {
     return BwProcess::tr("bw did not open a private connection to Coffer.");
 }
@@ -169,9 +173,25 @@ void BwProcess::start(Ready ready) {
     tellCutShort();
 }
 
-void BwProcess::stop() {
-    if (const Ready cutShort = endServe())
+void BwProcess::stop(std::function<void()> ended) {
+    const Ready cutShort = endServe();
+    if (ended)
+        afterEnding(std::move(ended));
+    if (cutShort)
         cutShort(-1, stopped());
+}
+
+void BwProcess::checkLogin(std::function<void(Account, QString)> done) {
+    command({"login", "--check"}, [done = std::move(done)](bool ok, const QString &error) {
+        if (ok)
+            done(Account::LoggedIn, {});
+        else if (error == notLoggedIn)
+            done(Account::LoggedOut, {});
+        else if (QStringList{missingProgram(), noDataFolder(), tookTooLong(), stopped()}.contains(error))
+            done(Account::Unknown, error);
+        else
+            done(Account::Unknown, tr("bw could not tell whether you are logged in."));
+    });
 }
 
 void BwProcess::login(const Login &login, std::function<void(Code)> askCode, Done done) {
@@ -186,6 +206,10 @@ void BwProcess::login(const Login &login, std::function<void(Code)> askCode, Don
             configureServer(attempt);
     });
     tellCutShort();
+}
+
+QString BwProcess::needsMethod() {
+    return tr("This account has several two-step login methods. Choose the method to use.");
 }
 
 void BwProcess::cancelLogin() {
@@ -255,7 +279,7 @@ bool BwProcess::makeDataDir() const {
 
 void BwProcess::launchServe() {
     if (!makeDataDir()) {
-        startFailed(tr("Coffer can't use its data folder."));
+        startFailed(noDataFolder());
         return;
     }
     int fds[2];
@@ -391,7 +415,7 @@ void BwProcess::afterEnding(std::function<void()> next) {
 
 QProcess *BwProcess::runCommand(const QStringList &arguments, Done done) {
     if (!makeDataDir()) {
-        done(false, tr("Coffer can't use its data folder."));
+        done(false, noDataFolder());
         return nullptr;
     }
     auto *process = newProcess(arguments);
@@ -529,8 +553,7 @@ void BwProcess::hearLogin(const std::shared_ptr<Attempt> &attempt) {
     const QStringList lines = plain(attempt->heard).split('\n');
     for (const QString &line : lines) {
         if (line.startsWith(methodPrompt)) {
-            finishLogin(attempt, false,
-                        tr("This account has several two-step login methods. Choose the method to use."));
+            finishLogin(attempt, false, needsMethod());
             return;
         }
     }
@@ -542,18 +565,19 @@ void BwProcess::hearLogin(const std::shared_ptr<Attempt> &attempt) {
     }
 }
 
-void BwProcess::sendCode(const QString &code) {
+bool BwProcess::sendCode(const QString &code) {
     if (!m_login || m_login->state != Attempt::Asking)
-        return;
+        return false;
     // `bw` would take a control character for a key press.
     const QString text = code.trimmed();
     if (text.isEmpty() || text.size() > longestCode || !isOneLine(text) || !std::all_of(text.begin(), text.end(), [](QChar c) { return c.isPrint(); }))
-        return;
+        return false;
     m_login->state = Attempt::Answered;
     m_login->heard.clear();
     m_login->codes << text;
     m_login->limit.start(m_commandMs);
     m_login->process->write(text.toUtf8() + '\n');
+    return true;
 }
 
 void BwProcess::finishLogin(const std::shared_ptr<Attempt> &attempt, bool ok, const QString &error) {

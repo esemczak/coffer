@@ -3,7 +3,7 @@
 
 Each run appends a line of JSON to `calls` in its data folder: its arguments,
 the names of its environment variables, and so on. The test steers it through
-files there: `serve`, `login` and `logout` hold what to do instead of working,
+files there: `serve`, `login`, `logout` and `account` hold what to do instead of working,
 and `prompts` what `login` asks for first.
 """
 import ctypes, json, os, resource, signal, socket, stat, sys, time
@@ -107,6 +107,16 @@ def ask(question):
     say("\x1b[2K\x1b[G" + prompt + "\x1b[36m" + code + "\x1b[39m\n")
 
 
+def check():
+    record()
+    todo = told("account")
+    if todo == "hang":
+        time.sleep(60)
+    if todo != "in":
+        fail(todo or "You are not logged in.")
+    print("You are logged in!")
+
+
 def login():
     more = {}
     if "--passwordfile" in args:
@@ -136,6 +146,8 @@ def logout():
 
 if args[0] == "serve":
     serve()
+elif args == ["login", "--check"]:
+    check()
 elif args[0] == "login":
     login()
 elif args[0] == "logout":

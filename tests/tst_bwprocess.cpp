@@ -488,6 +488,59 @@ private slots:
         QCOMPARE(done, 1);
     }
 
+    void checksLogin_data() {
+        QTest::addColumn<QByteArray>("answer");
+        QTest::addColumn<int>("account");
+        QTest::addColumn<QString>("error"); // part of it
+        QTest::newRow("in") << QByteArray("in") << int(BwProcess::Account::LoggedIn) << "";
+        QTest::newRow("out") << QByteArray() << int(BwProcess::Account::LoggedOut) << "";
+        QTest::newRow("its own error") << QByteArray("a@example.com broke") << int(BwProcess::Account::Unknown)
+                                       << "could not tell";
+        QTest::newRow("too long") << QByteArray("hang") << int(BwProcess::Account::Unknown) << "too long";
+        QTest::newRow("missing") << QByteArray("missing") << int(BwProcess::Account::Unknown) << "bin/get-bw";
+    }
+
+    void checksLogin() {
+        QFETCH(QByteArray, answer);
+        QFETCH(int, account);
+        QFETCH(QString, error);
+        if (answer == "missing")
+            m_bw = std::make_unique<BwProcess>(m_data, m_root->filePath("no-such-bw"));
+        tell("account", answer);
+        m_bw->setTimeouts(10000, answer == "hang" ? 300 : 10000, 100);
+        int calls = 0, found = -1;
+        QString said;
+        m_bw->checkLogin([&](BwProcess::Account result, const QString &text) {
+            ++calls;
+            found = int(result);
+            said = text;
+        });
+        QTRY_COMPARE(calls, 1);
+        QCOMPARE(found, account);
+        QCOMPARE(said.isEmpty(), error.isEmpty());
+        QVERIFY2(said.contains(error), qPrintable(said));
+        QVERIFY(!said.contains("a@example.com"));
+        if (answer != "missing")
+            QCOMPARE(this->calls().constLast()["folder"].toString(), m_data);
+    }
+
+    void stopTellsWhenAllIsGone() {
+        tell("serve", "stubborn");
+        close(start().fd);
+        const qint64 pid = calls().constFirst()["pid"].toInteger();
+        bool ended = false, wasGone = false;
+        m_bw->stop([&] {
+            ended = true;
+            wasGone = gone(pid);
+        });
+        QVERIFY(!ended);
+        QTRY_VERIFY(ended);
+        QVERIFY(wasGone);
+        ended = false;
+        m_bw->stop([&] { ended = true; }); // nothing left to end
+        QVERIFY(ended);
+    }
+
     void logoutEndsServeFirst() {
         const Started started = start();
         QSignalSpy died(m_bw.get(), &BwProcess::died);

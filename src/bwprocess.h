@@ -21,7 +21,7 @@ class BwClient;
 //   code for a new device.)
 //
 // One `bw` at a time, as two would overwrite each other's data: start(),
-// login() and logout() each first end whatever runs, and tell its caller that
+// checkLogin(), login() and logout() each first end whatever runs, and tell its caller that
 // it was stopped. A logout cut short this way may have left data behind.
 // Callbacks run once, possibly before the function returns, but not after this
 // object is gone. They may call it again or delete it.
@@ -42,6 +42,12 @@ public:
         NewDevice, // mailed to the account's address
     };
 
+    enum class Account {
+        LoggedIn,
+        LoggedOut,
+        Unknown, // it could not be found out, and the error says why
+    };
+
     // dataDir becomes `bw`'s own data folder, and is made if missing.
     explicit BwProcess(const QString &dataDir, const QString &program = "bw", QObject *parent = nullptr);
     ~BwProcess() override;
@@ -54,14 +60,22 @@ public:
     // answered on it; or -1 and what went wrong. There is no other way in: a
     // `bw` that can't do this is not started on a network port instead.
     void start(std::function<void(int fd, QString error)> ready);
-    // Ends `bw serve`; a login goes on.
-    void stop();
+    // Ends `bw serve`; a login goes on. `ended` runs once nothing that was told
+    // to end is left.
+    void stop(std::function<void()> ended = {});
+
+    // start() can't tell why `bw serve` ended, which it also does when nobody
+    // is logged in. The error is always our own text.
+    void checkLogin(std::function<void(Account, QString error)> done);
+
+    // The error of a login that must be tried again with Login::method set.
+    static QString needsMethod();
 
     // askCode runs each time `bw` asks for a code; sendCode() answers it, and
     // the same login goes on.
     void login(const Login &login, std::function<void(Code)> askCode, std::function<void(bool ok, QString error)> done);
-    // Does nothing unless a code is being asked for and this can be one.
-    void sendCode(const QString &code);
+    // False, and nothing done, unless a code is being asked for and this can be one.
+    bool sendCode(const QString &code);
     void cancelLogin();
 
     // Not ok means the account's data may still be on disk. Having been logged
@@ -76,7 +90,7 @@ private:
     using Ready = std::function<void(int fd, QString error)>;
     using Done = std::function<void(bool ok, QString error)>;
     struct Attempt; // a login under way
-    struct Command; // a logout under way
+    struct Command; // a logout or check under way
 
     QProcess *newProcess(const QStringList &arguments, int inheritedFd = -1);
     bool makeDataDir() const;
@@ -110,6 +124,6 @@ private:
     Ready m_ready; // set while a start is under way
     QTimer m_startLimit;
     std::shared_ptr<Attempt> m_login; // set while a login is under way
-    std::shared_ptr<Command> m_command; // set while a logout is under way
+    std::shared_ptr<Command> m_command; // set while a logout or check is under way
     std::unique_ptr<BwClient> m_probe;
 };
