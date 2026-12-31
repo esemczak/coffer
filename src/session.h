@@ -59,8 +59,10 @@ public:
     // Safe at any time. A login under way is given up, and its password dropped.
     void lock();
     // Whether this is the master password, asked while the vault is open. It
-    // stays open either way.
-    void checkPassword(const QString &password, std::function<void(bool)> done);
+    // stays open either way. NoAnswer is also for a vault that isn't, or was
+    // locked meanwhile.
+    enum Check { Right, Wrong, NoAnswer };
+    void checkPassword(const QString &password, std::function<void(Check)> done);
 
     // Locks, ends `bw`, then runs `done`. Nothing else works afterwards.
     void quit(std::function<void()> done);

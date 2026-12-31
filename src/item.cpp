@@ -163,11 +163,12 @@ QList<Item::Field> Item::fields(const QString &folderName) const {
         const int type = field["type"].toInt();
         const QString name = field["name"].toString();
         add({QString("fields.%1").arg(i), name.isEmpty() ? tr("Custom field") : name,
-             type == Linked ? linkedLabel(m_type, field["linkedId"].toInt()) : field["value"].toString(), type == Hidden});
+             type == Linked ? linkedLabel(m_type, field["linkedId"].toInt()) : field["value"].toString(),
+             type == Hidden || (m_reprompt && type != Linked)});
     }
 
     add({"folder", tr("Folder"), folderName});
-    add({"notes", tr("Notes"), m_json["notes"].toString()});
+    add({"notes", tr("Notes"), m_json["notes"].toString(), m_reprompt});
     return all;
 }
 

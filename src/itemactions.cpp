@@ -5,7 +5,7 @@
 #include "weblink.h"
 
 ItemActions::ItemActions(VaultApi *api, Session *session, const Vault *vault, QObject *parent)
-    : QObject(parent), m_session(session), m_item(api, vault) {
+    : QObject(parent), m_session(session), m_vault(vault), m_item(api, vault) {
     connect(&m_item, &OpenItem::changed, this, &ItemActions::updateText);
 }
 
@@ -15,7 +15,48 @@ QString ItemActions::oneLine(const QString &text) {
 }
 
 void ItemActions::open(const QString &id) {
+    // Before the item is read again: a text or a question must not come to
+    // stand for another item or field, not even while this runs.
+    if (id != m_item.id()) {
+        if (asking() || !m_textKey.isEmpty()) {
+            dropText();
+            cancelAsking();
+            refuse(tr("The item is no longer here."));
+        }
+    } else {
+        if (!m_textKey.isEmpty() && (isAnother(m_textField) || (isSecret(m_textKey) && m_item.needsPassword()))) {
+            closeText();
+            refuse(tr("The item was changed, so its text was closed."));
+        }
+        if (asking() && m_asked->field && isAnother(*m_asked->field)) {
+            cancelAsking();
+            refuse(tr("The item was changed. Try again."));
+        }
+    }
     m_item.open(id);
+}
+
+// Keys can be places in a list, such as a custom field's, where a sync may put
+// something else. A new value alone is no other field.
+bool ItemActions::isAnother(const Item::Field &before) const {
+    const auto now = m_item.field(before.key);
+    return !now || now->label != before.label || now->secret != before.secret;
+}
+
+bool ItemActions::isSecret(const QString &key) const {
+    const auto field = m_item.field(key);
+    return field && OpenItem::isSecret(*field);
+}
+
+// Whether something asked for with this item open may still be done. `asked`
+// is whether the item had the question then: if so, it was answered.
+bool ItemActions::stillAllowed(const QString &id, bool asked) {
+    const Item *const now = m_vault->item(id);
+    if (!now)
+        refuse(tr("The item is no longer here."));
+    else if (now->reprompt() && !asked)
+        refuse(tr("The item was changed. Try again."));
+    return now && (asked || !now->reprompt());
 }
 
 void ItemActions::forget() {
@@ -27,18 +68,21 @@ void ItemActions::forget() {
     m_clipboard.clearNow();
 }
 
-// After the item was read again.
+// After the item was read again, or its code came or went. Only the value can
+// be new: open() saw to the rest.
 void ItemActions::updateText() {
-    if (!m_textKey.isEmpty()) {
-        const auto field = m_item.field(m_textKey);
-        if (!field) {
-            closeText();
-        } else if (m_text) {
-            const QString text = OpenItem::isCode(*field) ? m_item.code() : field->value;
-            // A code is gone for a moment when the next is due.
-            if (text != m_text->text() && !(OpenItem::isCode(*field) && text.isEmpty()))
-                m_text->open(text, OpenItem::hasLines(*field), true);
+    const auto field = m_item.field(m_textKey);
+    if (field && m_text) {
+        const bool code = OpenItem::isCode(*field);
+        if (code && m_item.codeFailed()) {
+            closeText(); // rather than leave the last one there
+            refuse(tr("bw gave no one-time code for this item."));
+            return;
         }
+        const QString text = code ? m_item.code() : field->value;
+        // A code is gone for a moment when the next is due.
+        if (text != m_text->text() && !(code && text.isEmpty()))
+            m_text->open(text, OpenItem::hasLines(*field), true);
     }
     emit changed();
 }
@@ -52,28 +96,26 @@ void ItemActions::toggleSecrets() {
     if (m_item.revealed())
         m_item.reveal(false);
     else
-        withPassword([this] { m_item.reveal(true); });
+        withPassword({}, [this] { m_item.reveal(true); });
 }
 
 // The text of a field
 
 void ItemActions::enterText(const QString &key, const QString &keys, std::function<bool()> still) {
-    const auto field = m_item.field(key);
-    if (!field)
-        return;
-    if (!OpenItem::isSecret(*field)) {
-        showText(field->key, keys);
+    if (!isSecret(key)) {
+        showText(key, keys);
         return;
     }
-    withPassword([this, key, keys, still, code = OpenItem::isCode(*field)] {
-        if (!code || !m_item.code().isEmpty()) {
+    withPassword(key, [this, key, keys, still] {
+        const auto field = m_item.field(key);
+        if (!field || !OpenItem::isCode(*field) || !m_item.code().isEmpty()) {
             showText(key, keys);
             return;
         }
         // There is no text to enter before the code is here.
         say(tr("Asking bw for the code…"));
-        m_item.requestCode([this, key, keys, still, id = m_item.id()](const QString &text) {
-            if (m_item.id() != id || m_item.needsPassword() || !still())
+        m_item.requestCode([this, key, keys, still, id = m_item.id(), asked = m_item.item()->reprompt()](const QString &text) {
+            if (!stillAllowed(id, asked) || m_item.id() != id || m_item.needsPassword() || !still())
                 return;
             if (text.isEmpty()) {
                 refuse(tr("bw gave no one-time code for this item."));
@@ -88,8 +130,12 @@ void ItemActions::enterText(const QString &key, const QString &keys, std::functi
 
 // QML makes a VimField where `textKey` says, which comes back to attach().
 void ItemActions::showText(const QString &key, const QString &keys) {
+    const auto field = m_item.field(key);
+    if (!field)
+        return;
     emit takingKeyboard();
     m_item.peek(key);
+    m_textField = {field->key, field->label, {}, field->secret};
     m_textKeys = keys;
     m_textKey = key;
     emit changed();
@@ -110,14 +156,18 @@ void ItemActions::attach(VimField *text) {
 void ItemActions::closeText(int towards) {
     if (m_textKey.isEmpty())
         return;
+    dropText();
+    m_item.peek({});
+    emit textLeft(towards);
+    emit changed();
+}
+
+void ItemActions::dropText() {
     if (m_text)
         m_text->close();
     m_text = nullptr;
     m_textKey.clear();
     m_textKeys.clear();
-    m_item.peek({});
-    emit textLeft(towards);
-    emit changed();
 }
 
 // Copying
@@ -161,34 +211,41 @@ void ItemActions::copyKind(ListKeys::Action what) {
 }
 
 void ItemActions::copyField(const QString &key) {
+    if (isSecret(key))
+        withPassword(key, [this, key] { copyNow(key); });
+    else
+        copyNow(key);
+}
+
+// Reads the field only now: a sync may have changed it during the question.
+void ItemActions::copyNow(const QString &key) {
     const auto field = m_item.field(key);
     if (!field)
         return;
-    if (!OpenItem::isSecret(*field)) {
-        deliver(field->label, field->value, false, ListKeys::Details, key);
+    if (!OpenItem::isCode(*field)) {
+        deliver(field->label, field->value, OpenItem::isSecret(*field), ListKeys::Details, key);
         return;
     }
-    withPassword([this, field = *field] {
-        if (!OpenItem::isCode(field)) {
-            deliver(field.label, field.value, true, ListKeys::Details, field.key);
+    say(tr("Asking bw for the code…"));
+    m_item.requestCode([this, key, label = field->label, copies = ++m_copies, id = m_item.id(),
+                        asked = m_item.item()->reprompt()](const QString &code) {
+        if (m_copies != copies || !stillAllowed(id, asked))
             return;
-        }
-        say(tr("Asking bw for the code…"));
-        m_item.requestCode([this, field, copies = ++m_copies](const QString &code) {
-            if (m_copies != copies)
-                return;
-            if (code.isEmpty())
-                refuse(tr("bw gave no one-time code for this item."));
-            else
-                deliver(field.label, code, true, ListKeys::Details, field.key);
-        });
+        if (code.isEmpty())
+            refuse(tr("bw gave no one-time code for this item."));
+        else
+            deliver(label, code, true, ListKeys::Details, key);
     });
 }
 
 void ItemActions::copyPart(const QString &text) {
     const auto field = m_item.field(m_textKey);
-    if (!field)
+    if (!field || (OpenItem::isSecret(*field) && m_item.needsPassword()))
         return;
+    if (OpenItem::isCode(*field) && m_item.code().isEmpty()) { // this one is over
+        refuse(tr("Asking bw for the code…"));
+        return;
+    }
     const bool whole = m_text && text == m_text->text();
     deliver(whole ? field->label : tr("Part of %1").arg(field->label), text, OpenItem::isSecret(*field),
             ListKeys::Details, {}); // the text flashes by itself
@@ -237,25 +294,26 @@ QUrl ItemActions::website(const QString &key) {
 }
 
 void ItemActions::openWebsite(const QString &here, bool copyPassword) {
-    const QUrl url = website(here);
-    if (url.isEmpty())
+    if (website(here).isEmpty())
         return;
-    const auto start = [this, url] { return m_opener && m_opener(url); };
-    const QString failed = tr("The browser could not be started.");
     if (!copyPassword) {
-        if (start())
+        if (start(website(here)))
             say(tr("Opening the website."));
         else
-            refuse(failed);
+            refuse(tr("The browser could not be started."));
         return;
     }
-    withPassword([this, start, failed] {
+    withPassword(here, [this, here] {
+        const QUrl url = website(here); // a sync may have changed it
+        if (url.isEmpty())
+            return;
         // First, as the clipboard is only ours while the window has the keyboard.
         const QString key = passwordKey();
         if (!key.isEmpty())
-            copyField(key);
-        if (!start())
-            refuse(failed);
+            copyNow(key);
+        if (!start(url))
+            refuse(key.isEmpty() ? tr("The browser could not be started.")
+                                 : tr("Password copied, but the browser could not be started."));
         else
             say(key.isEmpty() ? tr("This item has no password. Opening the website.")
                               : tr("Password copied, opening the website"));
@@ -264,17 +322,16 @@ void ItemActions::openWebsite(const QString &here, bool copyPassword) {
 
 // The master password, for an item that wants it again
 
-// Does it at once, or after the question if the item asks one.
-void ItemActions::withPassword(std::function<void()> then) {
+// Does it at once, or after the question if the item asks one. `key` is the
+// field it is about, or empty for none in particular.
+void ItemActions::withPassword(const QString &key, std::function<void()> then) {
     if (!m_item.needsPassword()) {
         then();
         return;
     }
     emit takingKeyboard();
-    ++m_question;
-    m_checking = false;
-    m_askMessage.clear();
-    m_asked = std::move(then);
+    cancelAsking();
+    m_asked = Question{m_item.id(), m_item.field(key), std::move(then)};
     emit changed();
 }
 
@@ -284,19 +341,20 @@ void ItemActions::answer(const QString &password) {
     m_checking = true;
     m_askMessage.clear();
     emit changed();
-    m_session->checkPassword(password, [self = QPointer<ItemActions>(this), question = m_question,
-                                        id = m_item.id()](bool right) {
-        if (!self || self->m_question != question || !self->asking())
+    m_session->checkPassword(password, [self = QPointer<ItemActions>(this), question = m_question](Session::Check check) {
+        if (!self || self->m_question != question)
             return;
         self->m_checking = false;
-        if (self->m_item.id() != id) { // a sync took it away
+        if (self->m_item.id() != self->m_asked->item) {
             self->cancelAsking();
-        } else if (right) {
+        } else if (check == Session::Right) {
             self->m_item.permit();
-            const auto then = std::exchange(self->m_asked, {});
+            const auto then = self->m_asked->then;
+            self->cancelAsking();
             then();
         } else {
-            self->m_askMessage = tr("Wrong master password.");
+            self->m_askMessage = check == Session::Wrong ? tr("Wrong master password.")
+                                                         : tr("bw did not answer. Try again.");
         }
         emit self->changed();
     });
@@ -304,7 +362,7 @@ void ItemActions::answer(const QString &password) {
 
 void ItemActions::cancelAsking() {
     ++m_question;
-    m_asked = {};
+    m_asked.reset();
     m_checking = false;
     m_askMessage.clear();
     emit changed();

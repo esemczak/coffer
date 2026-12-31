@@ -197,9 +197,9 @@ private slots:
         QCOMPARE(m_session->state(), Session::Unlocked);
         if (during == "request")
             m_engine->vault.call("GET", "/other", std::nullopt, [](const ApiReply &) {});
-        QList<bool> right;
+        QList<Session::Check> right;
         if (during == "check")
-            m_session->checkPassword(password, [&](bool yes) { right << yes; });
+            m_session->checkPassword(password, [&](Session::Check check) { right << check; });
         QSignalSpy about(m_session.get(), &Session::aboutToLock);
         m_engine->log.clear();
         m_engine->holdStop = true;
@@ -212,7 +212,7 @@ private slots:
         QVERIFY(!m_session->exposed());
         QCOMPARE(m_session->state(), Session::Locked);
         QCOMPARE(m_session->message(), QString("bw stopped answering, so the vault was locked."));
-        QCOMPARE(right, during == "check" ? QList<bool>{false} : QList<bool>());
+        QCOMPARE(right, during == "check" ? QList<Session::Check>{Session::NoAnswer} : QList<Session::Check>());
     }
 
     void lostWhileUnlockingOrLocking_data() {
@@ -415,24 +415,28 @@ private slots:
 
     void checkPasswordKeepsVaultOpen_data() {
         QTest::addColumn<ApiReply>("reply");
-        QTest::newRow("wrong") << ::wrongPassword;
-        QTest::newRow("wrong, older wording") << wrongPasswordBefore;
-        QTest::newRow("unknown wording") << rawError;
+        QTest::addColumn<Session::Check>("expected");
+        QTest::newRow("wrong") << ::wrongPassword << Session::Wrong;
+        QTest::newRow("wrong, older wording") << wrongPasswordBefore << Session::Wrong;
+        QTest::newRow("unknown wording") << rawError << Session::Wrong;
+        QTest::newRow("no answer") << ApiReply{ApiReply::Unknown, {}, "raw"} << Session::NoAnswer;
+        QTest::newRow("locked by itself") << ApiReply{ApiReply::Locked, {}, "raw"} << Session::NoAnswer;
     }
 
     void checkPasswordKeepsVaultOpen() {
         QFETCH(ApiReply, reply);
-        QList<bool> answers;
-        const auto note = [&](bool right) { answers << right; };
+        QFETCH(Session::Check, expected);
+        QList<Session::Check> answers;
+        const auto note = [&](Session::Check check) { answers << check; };
         m_session->begin();
         m_session->checkPassword(password, note); // it isn't open yet
-        QCOMPARE(answers, QList<bool>{false});
+        QCOMPARE(answers, QList<Session::Check>{Session::NoAnswer});
         QVERIFY(!m_engine->log.contains("POST /unlock"));
         unlocked();
         m_session->checkPassword(password, note);
         m_engine->vault.replies["POST /unlock"] = reply;
         m_session->checkPassword("other", note);
-        QCOMPARE(answers, (QList<bool>{false, true, false}));
+        QCOMPARE(answers, (QList<Session::Check>{Session::NoAnswer, Session::Right, expected}));
         QCOMPARE(m_session->state(), Session::Unlocked);
         QCOMPARE(m_engine->log, (QStringList{"POST /unlock", "POST /unlock"}));
     }
@@ -440,11 +444,11 @@ private slots:
     void checkPasswordEndsWithTheLock() {
         unlocked();
         m_engine->vault.hold = true;
-        QList<bool> answers;
-        m_session->checkPassword(password, [&](bool right) { answers << right; });
+        QList<Session::Check> answers;
+        m_session->checkPassword(password, [&](Session::Check check) { answers << check; });
         m_session->lock();
         m_engine->vault.release();
-        QCOMPARE(answers, QList<bool>{false});
+        QCOMPARE(answers, QList<Session::Check>{Session::NoAnswer});
     }
 
     void lockEmitsFirst() {

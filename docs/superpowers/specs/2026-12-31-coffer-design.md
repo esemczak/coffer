@@ -184,7 +184,7 @@ Rules:
 
 ## Special items (builder's calls)
 
-- **Master password re-prompt:** honoured. Showing, copying a secret, editing or deleting such an item asks for the master password first, once each time the item is opened. The check is `POST /unlock` while unlocked: a wrong password is refused and the vault stays open.
+- **Master password re-prompt:** honoured. Showing, copying a secret, editing or deleting such an item asks for the master password first, once each time the item is opened. The check is `POST /unlock` while unlocked: a wrong password is refused and the vault stays open. On such an item the notes and every custom field with a value are secrets too, like a password: dots until shown, asked for before showing or copying, and cleared from the clipboard. Its name, username and websites are not, nor is a linked field, which only names another. If the item changes or goes away elsewhere meanwhile, an open text or question about it ends.
 - **Archived items:** left out of All items and shown under an Archive entry, which appears only if there are any. They can be viewed and copied. Archiving is not in the first version.
 - **Nested folders:** Bitwarden stores nesting in the name (`Work/Servers`). They are shown indented, without collapsing. Renaming or deleting affects only that folder, and the app says so if it has subfolders.
 

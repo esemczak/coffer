@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QPointer>
 #include <functional>
+#include <optional>
 
 #include "clipboard.h"
 #include "listkeys.h"
@@ -29,7 +30,8 @@ public:
     Clipboard *clipboard() { return &m_clipboard; }
 
     // The one way another item is opened, or the same one read again after the
-    // vault changed. Empty for none.
+    // vault changed; empty for none. A text or a question that was about
+    // something that is gone or different now ends here.
     void open(const QString &id);
     void forget();
 
@@ -50,7 +52,7 @@ public:
     // From `here`, a field's key, or empty if the keyboard is on none.
     void openWebsite(const QString &here, bool copyPassword);
 
-    bool asking() const { return bool(m_asked); }
+    bool asking() const { return m_asked.has_value(); }
     bool checking() const { return m_checking; }
     QString askMessage() const { return m_askMessage; }
     void answer(const QString &password);
@@ -67,27 +69,41 @@ signals:
     void textLeft(int towards);
 
 private:
+    struct Question {
+        QString item;
+        std::optional<Item::Field> field;
+        std::function<void()> then; // what the master password is wanted for
+    };
+
+    bool isAnother(const Item::Field &before) const;
+    bool isSecret(const QString &key) const;
+    bool stillAllowed(const QString &id, bool asked);
     void updateText();
     void showText(const QString &key, const QString &keys);
+    void dropText();
+    void copyNow(const QString &key);
     void copyPart(const QString &text);
     void deliver(const QString &name, const QString &text, bool secret, int pane, const QString &key);
     QString passwordKey() const;
     QUrl website(const QString &here);
-    void withPassword(std::function<void()> then);
+    bool start(const QUrl &url) const { return m_opener && m_opener(url); }
+    void withPassword(const QString &key, std::function<void()> then);
 
     void say(const QString &message) { emit said(message, false); }
     void refuse(const QString &message) { emit said(message, true); }
 
     Session *const m_session;
+    const Vault *const m_vault;
     OpenItem m_item;
     Clipboard m_clipboard;
     Opener m_opener;
 
     QString m_textKey, m_textKeys;
+    Item::Field m_textField; // as it was when its text was opened, without the value
     QPointer<VimField> m_text;
 
-    std::function<void()> m_asked; // what the master password is wanted for
-    int m_question = 0;
+    std::optional<Question> m_asked;
+    int m_question = 0; // raised when one is asked or ends, so a late answer finds none
     bool m_checking = false;
     QString m_askMessage;
 

@@ -50,7 +50,15 @@ FocusScope {
         passwordCharacter: "█"
         inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                           | (field.secret ? Qt.ImhHiddenText | Qt.ImhSensitiveData : 0)
+        // A key was pressed here: until then, repeats are of the one that led here.
+        property bool pressed
+        onActiveFocusChanged: pressed = false
         Keys.onPressed: event => {
+            if (event.isAutoRepeat && !pressed) {
+                event.accepted = true
+                return
+            }
+            pressed = true
             field.typed()
             event.accepted = false
         }

@@ -50,10 +50,14 @@ public:
     // Shows one secret while the keyboard is in its text; empty for none.
     void peek(const QString &key);
     QString code() const { return m_code; } // that shows, or empty
+    bool codeFailed() const { return m_codeFailed; } // none was to be had for this period
 
     // Asks for the item's one-time code: empty if there was none to be had.
     // Never answers after clear().
     void requestCode(std::function<void(const QString &)> done);
+    // If the period of the one that shows is over, asks for the next. Runs by
+    // itself, too.
+    void refreshCode() { if (!m_code.isEmpty()) tick(); }
     // One just asked for, to show without asking again; empty if none came.
     void takeCode(const QString &code);
 

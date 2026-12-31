@@ -39,7 +39,9 @@ public:
 
     // What there is to show, in order; what is empty is left out. The item
     // knows only its folder's id, so the folder is there only if named here.
-    // "login.totp" has no value: the code comes from the API.
+    // "login.totp" has no value: the code comes from the API. On an item that
+    // asks for the master password again, the notes and custom fields are
+    // secret too.
     QList<Field> fields(const QString &folderName = {}) const;
 
     // What a search looks in: name, username, websites and notes.

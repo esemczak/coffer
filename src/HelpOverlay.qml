@@ -44,6 +44,8 @@ Overlay {
         event.accepted = true
         const by = distance => list.contentY = Math.max(0, Math.min(list.contentHeight - list.height, list.contentY + distance))
         const control = event.modifiers & Qt.ControlModifier
+        if (event.isAutoRepeat && (event.text === "?" || event.text === "q"))
+            return // the ? that opened this may still be down
         if (event.key === Qt.Key_Escape || event.text === "?" || event.text === "q")
             browser.help(false)
         else if (event.key === Qt.Key_Down || event.text === "j")

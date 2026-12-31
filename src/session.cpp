@@ -329,14 +329,17 @@ void Session::endEngine() {
     }));
 }
 
-void Session::checkPassword(const QString &password, std::function<void(bool)> done) {
+void Session::checkPassword(const QString &password, std::function<void(Check)> done) {
     if (m_state != Unlocked || m_quitting) {
-        done(false);
+        done(NoAnswer);
         return;
     }
     m_engine->api()->call("POST", "/unlock", QJsonObject{{"password", password}},
                           [self = QPointer<Session>(this), epoch = m_epoch, done](const ApiReply &reply) {
-                              done(self && self->m_epoch == epoch && reply.kind == ApiReply::Ok);
+                              const bool open = self && self->m_epoch == epoch;
+                              done(open && reply.kind == ApiReply::Ok        ? Right
+                                   : open && reply.kind == ApiReply::Refused ? Wrong
+                                                                             : NoAnswer);
                           });
 }
 

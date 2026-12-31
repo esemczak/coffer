@@ -68,7 +68,7 @@ bool OpenItem::needsPassword() const {
 }
 
 bool OpenItem::isShown(const Item::Field &field) const {
-    return !isSecret(field) || m_revealed || field.key == m_peeked;
+    return !isSecret(field) || (!needsPassword() && (m_revealed || field.key == m_peeked));
 }
 
 void OpenItem::reveal(bool shown) {

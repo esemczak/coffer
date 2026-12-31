@@ -29,6 +29,9 @@ Item {
             right: parent.right; rightMargin: 14
             verticalCenter: parent.verticalCenter
         }
+        // A key was pressed here: until then, repeats are of the one that led here.
+        property bool pressed
+
         clip: true
         selectByMouse: true
         maximumLength: 1000
@@ -42,6 +45,7 @@ Item {
 
         onTextEdited: backend.browser.setSearch(line.pane, text)
         onActiveFocusChanged: {
+            pressed = false
             if (!activeFocus)
                 return
             // A click gives it the keyboard before anybody else knows.
@@ -49,6 +53,11 @@ Item {
             selectAll()
         }
         Keys.onPressed: event => {
+            if (event.isAutoRepeat && !pressed) {
+                event.accepted = true
+                return
+            }
+            pressed = true
             if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Escape) {
                 event.accepted = true
                 if (!event.isAutoRepeat)
