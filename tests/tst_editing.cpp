@@ -80,6 +80,23 @@ private slots:
         QCOMPARE(browser()->openPlace(), "folder:" + home);
     }
 
+    void commandsAfterGivingUp() {
+        openDemo();
+        m_demo->setDelay(60);
+        select(github);
+        type("i");
+        press(Qt::Key_Escape);
+        type("s"); // the item is still being read
+        QVERIFY(browser()->refused());
+        QCOMPARE(message(), QString("The item is still being opened. Wait a moment."));
+        done();
+        type("s");
+        QVERIFY(!browser()->refused());
+        type("s"); // now something is being saved
+        QCOMPARE(message(), QString("The last change is still being saved. Wait a moment."));
+        done();
+    }
+
     void itemGoneWhileReading() {
         openDemo();
         server()->changeElsewhere(github, {});

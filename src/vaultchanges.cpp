@@ -95,6 +95,7 @@ bool arrived(const QJsonObject &before, const QJsonObject &sent, const QJsonObje
 struct VaultChanges::Operation {
     QString key;
     Report report;
+    bool opening = false; // it only reads, for the form
     bool sent = false;    // something that changes the vault was
     Outcome outcome = {}; // what is known of it so far
     QPointer<Draft> draft = {};
@@ -123,8 +124,11 @@ bool VaultChanges::busy(const QString &id) const {
 
 VaultChanges::Op VaultChanges::begin(const QString &key, const Report &report,
                                      const std::function<void(const Op &)> &prepare) {
-    if (m_running.contains(key)) {
-        report({Refused, tr("The last change is still being saved. Wait a moment."), {}});
+    if (const Op other = m_running.value(key)) {
+        report({Refused,
+                other->opening ? tr("The item is still being opened. Wait a moment.")
+                               : tr("The last change is still being saved. Wait a moment."),
+                {}});
         return {};
     }
     const Op op = std::make_shared<Operation>(Operation{key, report});
@@ -301,7 +305,7 @@ void VaultChanges::startEdit(const QString &id, std::function<void(std::unique_p
         const Item *const item = outcome.result == Saved ? vault->item(id) : nullptr;
         done(std::unique_ptr<Draft>(item ? Draft::edit(*item) : nullptr),
              outcome.result == Saved && !item ? lockedFirst() : outcome.message);
-    });
+    }, [](const Op &op) { op->opening = true; });
     if (!op)
         return;
     m_vault->sync(during(op, [this, id](const Op &op, bool ok) {
