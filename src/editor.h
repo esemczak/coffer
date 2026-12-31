@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QJsonArray>
 #include <QObject>
 #include <QPointer>
 #include <functional>
@@ -147,7 +148,7 @@ private:
     int optionOf(const QString &path, const QList<Option> &options) const;
 
     void goTo(QString key); // by value: the rows it may come from change
-    void startOn(QString key);
+    void startOn(QString key, bool keepPlace = false);
     void endCommand();
     void commitInput();
     void moveBy(int rows);
@@ -159,8 +160,12 @@ private:
     void add(const QString &list);
     void ask(int event);
     void save(bool close);
-    void saved(bool worked, const QString &message);
+    void saved(bool worked, const QString &message, bool merged);
+    void showSaved();
+    QJsonArray sitesNow() const;
+    bool addSite();
     void leaveOutEmptySites();
+    void putBackEmptySites();
     void takeText();
     void dropText();
     void startLists();
@@ -181,13 +186,16 @@ private:
     QList<Row> m_rows;
     QList<Custom> m_custom; // one for each row of "fields"
     QList<bool> m_added;    // for each website, whether it was added here
+    QJsonArray m_ownSites;  // the item's websites when it was opened or merged
+    QList<int> m_leftOut;   // rows of websites that are not in the draft while it is saved
     int m_form = 0; // raised when one opens or closes, so a late answer finds none
 
     QString m_current;
     bool m_revealed = false;
     bool m_entered = false; // the current row's secret is shown, to be typed in
     QPointer<VimField> m_text;
-    QString m_textKeys;
+    QString m_textKeys;    // for the next text, once it is there
+    int m_textPlace = -1; // and where its cursor goes, if anywhere
 
     ListKeys m_keys;
     VimText m_commands{false}; // `:` on a row without a text

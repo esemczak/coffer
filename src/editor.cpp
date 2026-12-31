@@ -95,6 +95,7 @@ void Editor::open(std::unique_ptr<Draft> draft, const QString &path) {
     m_type = item.type();
     m_reprompt = item.reprompt();
     m_draft = std::move(draft);
+    m_ownSites = sitesNow();
     m_folderNames = m_folders ? m_folders() : QList<std::pair<QString, QString>>();
     m_custom.clear();
     m_added.clear();
@@ -117,6 +118,8 @@ void Editor::close() {
     m_keys.reset();
     m_commands.setText({});
     m_draft.reset();
+    m_ownSites = {};
+    m_leftOut.clear();
     m_folderNames.clear();
     m_custom.clear();
     m_added.clear();
@@ -192,14 +195,18 @@ void Editor::save(bool closing) {
     if (m_problem.isEmpty())
         leaveOutEmptySites();
     if (m_problem.isEmpty() && !dirty() && !m_draft->isNew()) {
-        if (closing)
+        if (closing) {
             closeAndGoOn();
-        else
+        } else {
+            showSaved();
             say(tr("Nothing was changed."));
+        }
         return;
     }
-    if (m_problem.isEmpty() && !m_saver)
+    if (m_problem.isEmpty() && !m_saver) {
+        putBackEmptySites();
         m_problem = tr("Saving is not available yet.");
+    }
     if (!m_problem.isEmpty()) {
         emit changed();
         return;
@@ -213,35 +220,79 @@ void Editor::save(bool closing) {
                             before = revision(*m_draft)](bool worked, const QString &message) {
         if (!self || self->m_form != form || !self->m_saving)
             return;
-        const bool merged = !worked && revision(*self->m_draft) != before;
-        self->saved(worked, message);
-        if (merged)
-            self->rebased();
+        self->saved(worked, message, !worked && revision(*self->m_draft) != before);
     });
 }
 
-// Those that were added here and never filled in.
+QJsonArray Editor::sitesNow() const {
+    return m_draft->toJson().value("login").toObject().value("uris").toArray();
+}
+
+// Takes those that were added here and never filled in out of the draft, for as
+// long as it is being saved. The form goes on showing them.
 void Editor::leaveOutEmptySites() {
-    QString current = m_current;
     for (int i = int(m_added.size()) - 1; i >= 0; --i) {
         const QString row = QString("%1.%2.").arg(sites).arg(i);
         if (!m_added[i] || !m_draft->value(row + "uri").toString().isEmpty() || m_draft->value(row + "match").isValid()
             || !m_draft->removeRow(sites, i))
             continue;
         m_added.removeAt(i);
-        const int at = current.startsWith(sites + ".") ? current.section('.', 2, 2).toInt() : -1;
-        if (at == i)
-            current = "add:" + sites;
-        else if (at > i)
-            current = QString("%1.%2.%3").arg(sites).arg(at - 1).arg(current.section('.', 3));
+        m_leftOut.prepend(i);
     }
-    if (current != m_current)
-        startOn(current);
-    else
-        update();
 }
 
-void Editor::saved(bool worked, const QString &message) {
+// Rows can only be added at the end, so what followed moves down again. All of
+// that was added here too, and has nothing but these two values.
+void Editor::putBackEmptySites() {
+    if (m_leftOut.isEmpty())
+        return;
+    const QList<int> places = std::exchange(m_leftOut, {});
+    const int count = m_draft->value(sites).toInt();
+    QList<std::pair<QVariant, QVariant>> rows;
+    for (int i = places.first(); i < count; ++i) {
+        const QString row = QString("%1.%2.").arg(sites).arg(i);
+        rows << std::pair(m_draft->value(row + "uri"), m_draft->value(row + "match"));
+    }
+    for (const int place : places) {
+        rows.insert(place - places.first(), {QString(), QVariant()});
+        addSite();
+    }
+    for (int i = 0; i < rows.size(); ++i) {
+        const QString row = QString("%1.%2.").arg(sites).arg(places.first() + i);
+        set(row + "uri", rows[i].first);
+        set(row + "match", rows[i].second);
+    }
+}
+
+bool Editor::addSite() {
+    if (!m_draft->addRow(sites))
+        return false;
+    m_added << true;
+    return true;
+}
+
+// The form as it is once the draft is what the vault has: without the websites
+// that were left out, and with the cursor and the mode where they were.
+void Editor::showSaved() {
+    QString current = m_current;
+    const QList<int> places = std::exchange(m_leftOut, {});
+    if (current.startsWith(sites + ".")) {
+        const int at = current.section('.', 2, 2).toInt();
+        const int before = int(std::lower_bound(places.begin(), places.end(), at) - places.begin());
+        current = places.contains(at) ? "add:" + sites
+                                      : QString("%1.%2.%3").arg(sites).arg(at - before).arg(current.section('.', 3));
+    }
+    m_ownSites = sitesNow();
+    m_added.fill(false, m_draft->value(sites).toInt());
+    if (current != m_current) {
+        startOn(current, true);
+    } else {
+        update();
+        emit changed();
+    }
+}
+
+void Editor::saved(bool worked, const QString &message, bool merged) {
     if (worked) {
         closeAndGoOn();
         say(message.isEmpty() ? tr("Saved.") : message);
@@ -249,6 +300,10 @@ void Editor::saved(bool worked, const QString &message) {
     }
     m_after.clear();
     m_saving = false;
+    if (merged)
+        rebased(); // before anything is drawn by what was known of the old rows
+    else
+        putBackEmptySites();
     m_problem = message.isEmpty() ? tr("The item was not saved.") : message;
     endCommand();
     update();
@@ -268,7 +323,10 @@ void Editor::rebased() {
     m_commands.setText({});
     m_revealed = false;
     m_custom.fill({true, {}}, m_draft->value(customs).toInt());
+    m_ownSites = sitesNow();
     m_added.fill(false, m_draft->value(sites).toInt());
+    for (qsizetype left = std::exchange(m_leftOut, {}).size(); left > 0; --left)
+        addSite();
     startOn("name");
     emit moved();
 }
@@ -332,6 +390,9 @@ QList<Editor::Row> Editor::layout() const {
 // Once hidden, a value stays so until it is shown, whatever its type is now.
 void Editor::startLists() {
     m_added.resize(m_draft ? m_draft->value(sites).toInt() : 0);
+    // Once they are the item's own again, none counts as added.
+    if (m_added.contains(true) && sitesNow() == m_ownSites)
+        m_added.fill(false);
     const int count = m_draft ? m_draft->value(customs).toInt() : 0;
     m_custom.resize(count);
     for (int i = 0; i < count; ++i)
@@ -471,8 +532,14 @@ void Editor::goTo(QString key) {
 }
 
 // Away and back, so that a new text is made even for the same row.
-void Editor::startOn(QString key) {
+void Editor::startOn(QString key, bool keepPlace) {
+    const bool inserting = m_text && m_text->mode() == "insert";
+    const int place = m_text ? m_text->cursorStart() : -1;
     dropText();
+    if (keepPlace && place >= 0) {
+        m_textKeys = inserting ? "i" : "";
+        m_textPlace = place;
+    }
     m_entered = false;
     m_current.clear();
     emit changed();
@@ -554,14 +621,12 @@ void Editor::activate() {
 
 void Editor::add(const QString &list) {
     const int index = m_draft->value(list).toInt();
-    if (!m_draft->addRow(list)) {
+    if (!(list == sites ? addSite() : m_draft->addRow(list))) {
         refuse(tr("This can't be changed here."));
         return;
     }
     m_problem.clear();
     update();
-    if (list == sites)
-        m_added[index] = true;
     goTo(QString("%1.%2.%3").arg(list).arg(index).arg(list == sites ? "uri" : "name"));
 }
 
@@ -734,6 +799,7 @@ void Editor::attach(VimField *text) {
     if (!text || !typing())
         return;
     const QString keys = m_textKeys;
+    const int place = m_textPlace;
     dropText();
     const Row row = *find(m_current);
     m_text = text;
@@ -748,7 +814,10 @@ void Editor::attach(VimField *text) {
         const QString name = custom ? m_draft->value(row.key.chopped(5) + "name").toString() : row.label;
         emit copying(name.isEmpty() ? tr("Custom field") : VimField::shown(name, false), part, row.secret);
     });
-    text->press(keys); // no changed(): QML is in the middle of making this
+    text->press(keys);
+    if (place >= 0)
+        text->pointAt(place, false);
+    // no changed(): QML is in the middle of making this
 }
 
 void Editor::takeText() {
@@ -770,4 +839,5 @@ void Editor::dropText() {
     }
     m_text = nullptr;
     m_textKeys.clear();
+    m_textPlace = -1;
 }
