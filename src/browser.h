@@ -195,6 +195,7 @@ private:
     int m_pane = ListKeys::Items;
     bool m_foldersBeside = false;
     bool m_touched = false; // a key or a click came since the unlock
+    bool m_leftInFolders = false; // the keyboard is there, but nobody went or moved there by key
     bool m_searching = false, m_helping = false;
     QString m_placeKey = "all", m_fieldKey;
     int m_placeRow = -1, m_itemRow = -1, m_fieldRow = -1;

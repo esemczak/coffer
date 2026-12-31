@@ -123,6 +123,7 @@ private slots:
         QVERIFY(!anywhere("raw text"));
         type("j"); // not that nothing is there: nobody knows
         QCOMPARE(message(), browser()->problem());
+        QVERIFY(browser()->refused());
         type("gs");
         settle();
         QCOMPARE(browser()->items()->rowCount(), 10);
@@ -613,6 +614,90 @@ private slots:
         type("j");
         QCOMPARE(browser()->itemRow(), 1);
         QCOMPARE(message(), QString());
+    }
+
+    void emptyMessageEndsWithTheEmptyList() {
+        openAt(1420, true);
+        const auto searchForNothing = [&] {
+            press(Qt::Key_Slash);
+            type("zzz\rj");
+            QVERIFY(message().startsWith("Nothing here."));
+        };
+        searchForNothing();
+        click("itemSearch");
+        QVERIFY(browser()->searching());
+        QCOMPARE(message(), QString());
+        for (int i = 0; i < 3; ++i)
+            press(Qt::Key_Backspace);
+        QCOMPARE(browser()->items()->rowCount(), 10);
+        QCOMPARE(message(), QString());
+        press(Qt::Key_Return);
+        // Also if the items come back in some other way.
+        searchForNothing();
+        browser()->setSearch(Items, {});
+        QCOMPARE(browser()->items()->rowCount(), 10);
+        QCOMPARE(message(), QString());
+    }
+
+    void narrowingShowsTheItems_data() {
+        QTest::addColumn<int>("width");
+        QTest::addColumn<bool>("filled");
+        QTest::addColumn<QString>("place"); // clicked, if any
+        QTest::addColumn<QString>("keys");
+        QTest::addColumn<bool>("stays");
+        for (const int width : {700, 400}) {
+            const auto row = [&](const char *how, bool filled, const char *place, const char *keys, bool stays) {
+                QTest::addRow("%s, to %d", how, width) << width << filled << place << keys << stays;
+            };
+            row("clicked", true, "folder:f-work", "", false);
+            row("clicked an empty one", true, "folder:f-home", "", false);
+            row("Enter on an empty one", true, "", "h/home\r\r", false);
+            row("started empty", false, "", "", false);
+            row("started empty, other key", false, "", "t", false);
+            row("h", true, "", "h", true);
+            row("gf", true, "", "gf", true);
+            row("clicked, then h", true, "folder:f-work", "h", true);
+            row("clicked, then moved", true, "folder:f-work", "j", true);
+            row("started empty, then moved", false, "", "j", true);
+            row("clicked, then searched", true, "folder:f-work", "/w\r", true);
+        }
+    }
+    void narrowingShowsTheItems() {
+        QFETCH(int, width);
+        QFETCH(bool, filled);
+        QFETCH(QString, place);
+        QFETCH(QString, keys);
+        QFETCH(bool, stays);
+        openAt(1420, filled);
+        if (!place.isEmpty())
+            click("place:" + place);
+        type(keys);
+        settle();
+        QCOMPARE(browser()->pane(), int(Folders));
+        m_window->resize(width, 700);
+        settle();
+        QCOMPARE(browser()->pane(), int(stays ? Folders : Items));
+        QCOMPARE(shown("placesPane"), stays);
+        QVERIFY(item(stays ? "placesPane" : "itemsPane")->hasActiveFocus());
+    }
+
+    void readingIsNoRefusal() {
+        serve(Fake::items());
+        openWindow();
+        api().hold = true;
+        m_backend->session()->unlock(Fake::masterPassword);
+        QTest::qWait(1);
+        api().releaseOne();
+        settle();
+        QVERIFY(shown("vault"));
+        type("j");
+        QCOMPARE(message(), QString("Reading the vault…"));
+        QVERIFY(shown("barMessage"));
+        QCOMPARE(item("barMessage")->property("color"), m_theme->property("foreground"));
+        api().release();
+        settle();
+        QCOMPARE(message(), QString());
+        QCOMPARE(browser()->items()->rowCount(), 10);
     }
 
     void folderDrawer() {

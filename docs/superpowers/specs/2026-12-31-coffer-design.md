@@ -126,7 +126,7 @@ The keyboard starts in the item list. Where all three panes show and there are n
 | `t` / `T` | Show or hide the terminal strip / turn effects on or off |
 | `?` | All keys |
 
-**Opening a folder or type:** `Enter` goes on to its items. Where all three panes show and it has none, the keyboard stays in the folder list. A click there leaves the keyboard in the folder list too, so `j` and `k` go on from the clicked row; where the folder list covers the items, a click goes on to them.
+**Opening a folder or type:** `Enter` goes on to its items. Where all three panes show and it has none, the keyboard stays in the folder list. A click there leaves the keyboard in the folder list too, so `j` and `k` go on from the clicked row; where the folder list covers the items, a click goes on to them. So does narrowing the window until it covers them, unless the person went to the folder list or moved in it by key.
 
 **An empty item list:** keys that move or open say in the bottom bar that nothing is here and that `h` goes to the folders. Until the vault has been read, they say that instead, or why it could not be.
 

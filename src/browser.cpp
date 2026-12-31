@@ -83,7 +83,7 @@ void Browser::forget() {
         text->clear();
     m_placeKey = "all";
     m_pane = ListKeys::Items;
-    m_touched = m_saidEmpty = false;
+    m_touched = m_leftInFolders = m_saidEmpty = false;
     m_vault.clear();
     m_terminal.clear(); // last, for what the rest may have told it
     emit changed();
@@ -158,6 +158,8 @@ void Browser::refresh() {
         m_fieldKey.clear();
         m_actions.open(items()->keys().value(m_itemRow));
     }
+    if (m_saidEmpty && items()->rowCount() > 0)
+        say({});
     emit changed();
 }
 
@@ -166,7 +168,8 @@ void Browser::refresh() {
 void Browser::choosePane() {
     if (m_touched || !m_loaded)
         return;
-    m_pane = m_foldersBeside && items()->rowCount() == 0 ? ListKeys::Sidebar : ListKeys::Items;
+    m_leftInFolders = m_foldersBeside && items()->rowCount() == 0;
+    m_pane = m_leftInFolders ? ListKeys::Sidebar : ListKeys::Items;
     emit changed();
 }
 
@@ -175,6 +178,8 @@ void Browser::setFoldersBeside(bool beside) {
         return;
     m_foldersBeside = beside;
     choosePane();
+    if (!beside && m_leftInFolders) // they would cover what was opened
+        setPane(ListKeys::Items);
     emit changed();
 }
 
@@ -249,7 +254,12 @@ void Browser::refuse(const QString &message) {
 
 // For a key that has no item to go to.
 void Browser::refuseEmpty() {
-    refuse(m_loaded ? tr("Nothing here. Press h to go to the folders.") : itemsNote());
+    if (m_loaded)
+        refuse(tr("Nothing here. Press h to go to the folders."));
+    else if (m_loading)
+        say(itemsNote());
+    else
+        refuse(itemsNote());
     m_saidEmpty = true;
 }
 
@@ -439,6 +449,7 @@ void Browser::moveTo(int row) {
         return;
     const QString key = model->keys().at(row);
     if (m_pane == ListKeys::Sidebar) {
+        m_leftInFolders = false;
         m_placeRow = row;
         m_placeKey = key;
     } else {
@@ -526,12 +537,15 @@ void Browser::openPlaceRow(bool stay) {
     else
         m_vault.setFilter(next);
     m_terminal.placeOpened();
-    setPane(m_foldersBeside && (stay || items()->rowCount() == 0) ? ListKeys::Sidebar : ListKeys::Items);
+    const bool left = m_foldersBeside && (stay || items()->rowCount() == 0);
+    setPane(left ? ListKeys::Sidebar : ListKeys::Items);
+    m_leftInFolders = left;
     emit moved(ListKeys::Items);
 }
 
 void Browser::setPane(int pane) {
     m_touched = true;
+    m_leftInFolders = false;
     interrupt();
     m_actions.closeText();
     leaveSearch();
@@ -621,6 +635,8 @@ void Browser::help(bool shown) {
 void Browser::startSearch(int pane, bool wholeVault) {
     if (m_searching && m_pane == pane)
         return;
+    if (m_saidEmpty)
+        say({});
     setPane(pane);
     m_searching = true;
     if (pane == ListKeys::Items && wholeVault != m_wholeVault) {
