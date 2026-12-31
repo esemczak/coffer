@@ -123,6 +123,8 @@ It must work down to 360 wide. Selection, scroll position and an unsaved edit su
 **In the details pane** (builder's call), `j` and `k` move between fields, scrolling as needed, and long notes scroll with `Ctrl+D` and `Ctrl+U`. There, `yy` copies the focused field, whatever it is: a URL, custom field, card code, identity field or SSH key.
 **Opening a website** (owner's request): `gx` works in the item list and the details pane. It opens the focused URL, or the item's first URL if none is focused, in the default browser. An address saved without a scheme, such as `github.com`, opens as `https`. Anything other than `http` and `https` is refused, and so is a regular-expression match rule. An item with no website says so.
 
+`gX` does the same and also copies the password, with the usual marking and 30 second clearing. It copies first, because a window may only set the clipboard while it has the keyboard. If the address is missing or refused, nothing is copied. If there is no password, the website still opens and the app says so. An item with master-password re-prompt asks before either happens.
+
 ### Text fields
 
 Normal, insert and visual (character and line) modes, with the mode shown. A form opens in normal mode; `Tab` and `Shift+Tab` move between fields in any mode, and `j` `k` do so from single-line fields in normal mode.
