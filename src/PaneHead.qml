@@ -67,7 +67,7 @@ Item {
     TextButton {
         id: deed
         objectName: head.actionName
-        anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
+        anchors { right: parent.right; rightMargin: 14; baseline: aside.baseline }
         visible: head.action !== ""
         text: head.action
         onClicked: head.actionClicked()

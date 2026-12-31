@@ -67,7 +67,7 @@ Overlay {
             id: idle
             objectName: "setting:idle"
             number: 1
-            label: qsTr("Lock when nobody is here for")
+            label: qsTr("Lock when idle for")
             value: qsTr("%1 min").arg(backend.settings.idleMinutes)
             Step {
                 objectName: "idleLess"

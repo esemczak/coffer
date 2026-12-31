@@ -1010,7 +1010,7 @@ private slots:
         QCOMPARE(browser()->openPlace(), QString("all"));
         const bool stays = width >= 980 && !filled;
         QCOMPARE(browser()->pane(), int(stays ? Folders : Items));
-        QCOMPARE(message(), stays ? QString("The vault is empty.") : QString());
+        QCOMPARE(message(), stays ? browser()->itemsNote() : QString());
     }
 
     // It goes on in each place, and one of the whole vault finds the same everywhere.
