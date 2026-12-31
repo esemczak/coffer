@@ -228,6 +228,25 @@ private slots:
         QVERIFY(!says("scanning"));
     }
 
+    void tellsOfNoItemOfAnotherFolder() {
+        openVault();
+        log()->clear();
+        type("jhj");
+        QTRY_VERIFY(says("scanning sector: FAVOURITES"));
+        QTest::qWait(3 * moment);
+        QCOMPARE(lines().size(), 1);
+        type("klj"); // that item after all
+        QTRY_VERIFY(says("target acquired: BANK CARD"));
+        QVERIFY(lines()[1].contains("ALL ITEMS"));
+        QCOMPARE(lines().size(), 3);
+        // A click on a folder is no different.
+        type("j");
+        browser()->clickPlace(browser()->places()->rowOf("favourites"));
+        QTest::qWait(3 * moment);
+        QCOMPARE(lines().size(), 4);
+        QVERIFY(lines()[3].contains("FAVOURITES"));
+    }
+
     // Copied right after moving there, before the item's own line was due.
     void tellsOfTheItemFirst() {
         openVault();

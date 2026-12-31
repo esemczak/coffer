@@ -149,7 +149,7 @@ Rectangle {
         anchors.fill: parent
         onClicked: {
             if (strip.browser.searching)
-                strip.browser.endSearch()
+                strip.browser.goTo(strip.browser.pane) // like any click elsewhere, opens nothing
             strip.clicked()
         }
         onWheel: wheel => wheel.accepted = true

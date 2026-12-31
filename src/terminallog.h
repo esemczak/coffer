@@ -32,7 +32,8 @@ public:
     // The cursor came to an item. Told a moment later, if it stayed there.
     void reached(const QString &itemId);
     void setMoment(int ms) { m_reaching.setInterval(ms); } // for tests
-    void placeOpened(); // the one the vault shows now
+    // The one the vault shows now. An item of the last one is not told of any more.
+    void placeOpened();
     void placeReached(); // that too, but only told a moment later, if it stays so
     void searched(int hits); // never for what
     void secretsTurned(bool shown);
@@ -63,6 +64,8 @@ private:
 
     void say(const QString &text, Kind kind = Plain);
     void joke();
+    void tellPlace();
+    void dropItem();
     void tellReached(); // now, a place and an item that are still due
     QString itemName(const QString &id) const;
 

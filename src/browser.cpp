@@ -180,11 +180,11 @@ QString Browser::problem() const {
 // rows again.
 void Browser::refresh() {
     m_placeRow = places()->rowOf(m_placeKey);
-    if (m_placeRow < 0 && m_folderSearch.isEmpty()) {
-        cursorToOpenPlace();
-    } else if (m_placeRow < 0 && m_searching && m_pane == ListKeys::Sidebar) {
+    if (m_placeRow < 0 && m_searching && m_pane == ListKeys::Sidebar && !m_folderSearch.isEmpty()) {
         m_placeKey = foundPlace();
         m_placeRow = places()->rowOf(m_placeKey);
+    } else if (m_placeRow < 0) {
+        cursorToOpenPlace();
     }
     const int row = items()->rowOf(item()->id());
     if (row >= 0) {
@@ -568,10 +568,8 @@ Filter Browser::filterOf(int row) {
     return places()->index(row).data(places()->roleNames().key("filter")).value<Filter>();
 }
 
-// Enter on a row: on to its items, which are listed already.
+// Enter: on to the items, which are listed already.
 void Browser::enterPlace() {
-    if (m_placeRow < 0)
-        return;
     leaveInFolders(false);
     if (m_pane == ListKeys::Sidebar) {
         say(itemsNote());
@@ -633,7 +631,11 @@ void Browser::goTo(int pane) {
 }
 
 void Browser::clickPlace(int row) {
-    if (waitsForForm([this, row] { clickPlace(row); }))
+    // A sync may move the rows while it waits.
+    if (waitsForForm([this, key = places()->keys().value(row)] {
+            const int now = places()->rowOf(key);
+            now < 0 ? refuse(tr("The folder is no longer here.")) : clickPlace(now);
+        }))
         return;
     goTo(ListKeys::Sidebar);
     row = qMin(qMax(0, row), places()->rowCount() - 1);
@@ -652,7 +654,10 @@ void Browser::clickPlace(int row) {
 }
 
 void Browser::clickItem(int row) {
-    if (waitsForForm([this, row] { clickItem(row); }))
+    if (waitsForForm([this, id = items()->keys().value(row)] {
+            const int now = items()->rowOf(id);
+            now < 0 ? refuse(tr("The item is no longer here.")) : clickItem(now);
+        }))
         return;
     goTo(ListKeys::Items);
     selectItem(qMax(0, row));

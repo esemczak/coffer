@@ -327,6 +327,45 @@ private slots:
         QCOMPARE(browser()->item()->id(), QString("alpha"));
     }
 
+    void waitingClicksKeepTheirRow_data() {
+        QTest::addColumn<QString>("target");
+        QTest::addColumn<bool>("gone");
+        for (const bool gone : {false, true}) {
+            const char *how = gone ? "gone" : "moved";
+            QTest::addRow("folder %s", how) << "place:folder:f-home" << gone;
+            QTest::addRow("item %s", how) << "item:diary" << gone;
+        }
+    }
+    void waitingClicksKeepTheirRow() {
+        QFETCH(QString, target);
+        QFETCH(bool, gone);
+        openVault();
+        edit("alpha");
+        type("x");
+        click(target);
+        QVERIFY(shown("choicePanel"));
+        // Meanwhile a sync puts others above them, or takes them away.
+        QJsonArray items{Fake::login("aaa", "Aaa", {})}, folders{Fake::folder("f-attic", "Attic")};
+        for (const QJsonValue &one : Fake::items())
+            if (!gone || one["id"] != "diary")
+                items << one;
+        for (const QJsonValue &one : Fake::folders())
+            if (!gone || one["id"] != "f-home")
+                folders << one;
+        serve(items, folders);
+        browser()->vault()->load({});
+        settle();
+        answerChoice(1);
+        QVERIFY(!editor()->isOpen());
+        const bool folder = target.startsWith("place:");
+        QCOMPARE(browser()->openPlace(), QString(folder && !gone ? "folder:f-home" : "all"));
+        if (!folder || gone)
+            QCOMPARE(browser()->item()->id(), QString(gone ? "alpha" : "diary"));
+        QCOMPARE(browser()->pane(), int(folder && !gone ? ListKeys::Sidebar : ListKeys::Items));
+        QCOMPARE(message(), !gone ? QString() : folder ? QString("The folder is no longer here.")
+                                                       : QString("The item is no longer here."));
+    }
+
     void closingTheWindowAsksFirst() {
         openVault();
         QSignalSpy finished(m_backend.get(), &Backend::finished);
