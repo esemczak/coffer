@@ -133,6 +133,7 @@ private:
     int m_type = 0;
     bool m_new = false;
     bool m_held = false; // being saved
+    const quint64 m_number; // no other draft's, not even a deleted one's
     quint64 m_state = 0; // never the same twice, in any draft
     QMap<QString, QJsonValue> m_changes; // by path, all but the lists
     std::array<List, 2> m_lists;

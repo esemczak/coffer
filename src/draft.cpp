@@ -144,7 +144,7 @@ struct Draft::Target {
     QJsonValue now = {};
 };
 
-Draft::Draft(QJsonObject original, bool isNew) : m_new(isNew) {
+Draft::Draft(QJsonObject original, bool isNew) : m_new(isNew), m_number(nextState()) {
     setOriginal(original);
 }
 

@@ -298,6 +298,83 @@ private slots:
         }
     }
 
+    void listenersFindTheDraftHeld() {
+        Desk d({login("a", "Acme")});
+        const auto draft = d.edit("a", "name", "Mine");
+        d.api.reply("PUT /object/item/a", ok(login("a", "Mine", {{"revisionDate", second}})));
+        QList<bool> taken;
+        const auto connection = connect(d.changes(), &Changes::busyChanged, this, [&] {
+            taken << draft->set("name", d.changes()->busy() ? "Lost" : "Next");
+        });
+        RESULT(d.save(draft.get()), Saved);
+        QCOMPARE(taken, (QList<bool>{false, true}));
+        QCOMPARE(d.lastBody()["name"].toString(), QString("Mine"));
+        QCOMPARE(draft->value("name").toString(), QString("Next"));
+        disconnect(connection);
+
+        // A save begun as the last one ends keeps its own hold.
+        d.api.reply("PUT /object/item/a", ok(login("a", "Next", {{"revisionDate", third}})));
+        std::optional<Outcome> next;
+        bool begun = false;
+        connect(d.changes(), &Changes::busyChanged, this, [&] {
+            if (d.changes()->busy() || begun)
+                return;
+            begun = true;
+            QVERIFY(draft->set("name", "Last"));
+            d.changes()->save(draft.get(), [&](const Outcome &outcome) { next = outcome; });
+        });
+        std::optional<Outcome> outcome;
+        d.changes()->save(draft.get(), [&](const Outcome &got) { outcome = got; });
+        QTRY_VERIFY(outcome);
+        QVERIFY(begun && !next && !draft->set("name", "Lost"));
+        QTRY_VERIFY(next);
+        QVERIFY(draft->set("name", "Free"));
+    }
+
+    // Locked by a listener as it begins: then nothing goes out.
+    void lockAsAChangeBegins() {
+        for (int kind = 0; kind < 5; ++kind) {
+            Desk d({login("a", "Acme")}, {folder("f", "Work"), folder("s", "Work/Servers")});
+            const auto draft = d.edit("a", "name", "Mine");
+            const std::unique_ptr<Draft> made(Draft::create(Item::Login, {}));
+            QVERIFY(made->set("name", "New"));
+            const auto connection = connect(d.changes(), &Changes::busyChanged, this, [&] { if (d.changes()->busy()) d.vault->clear(); });
+            const Changes::Attempt attempt{{"old"}, "New", Item::Login};
+            const Outcome outcome = d.wait([&](auto r) {
+                Changes *const c = d.changes();
+                switch (kind) {
+                case 0: return c->save(draft.get(), r);
+                case 1: return c->save(made.get(), r);
+                case 2: return c->trash("a", r);
+                case 3: return c->finishRename({{"f", "Work", "Job"}}, r);
+                case 4: return c->recheck(made.get(), attempt, r);
+                }
+            });
+            QCOMPARE(outcome.result, kind == 4 ? Changes::Unknown : Changes::Refused);
+            QCOMPARE(outcome.left.size(), kind == 3 ? 1 : 0); // still to be done
+            QCOMPARE(outcome.attempt.name, kind == 4 ? QString("New") : QString());
+            QCOMPARE(d.calls(), none);
+            QVERIFY(draft->set("name", "Free") && made->set("name", "Free"));
+            disconnect(connection);
+        }
+    }
+
+    // One can be made where a deleted one was, and is not that one.
+    void newDraftsAreToldApart() {
+        Desk d({});
+        d.api.hold = true;
+        d.api.reply("POST /object/item", ok(login("n", "New")));
+        int refusals = 0;
+        for (int i = 0; i < 200; ++i) {
+            std::unique_ptr<Draft> draft(Draft::create(Item::Login, {}));
+            QVERIFY(draft->set("name", "New"));
+            d.changes()->save(draft.get(), [&](const Outcome &outcome) { refusals += outcome.result == Changes::Refused; });
+        }
+        QCOMPARE(refusals, 0);
+        QTest::qWait(1);
+        d.api.release();
+    }
+
     // A new item, and looking for one.
     void newDraftIsHeldToo() {
         Desk d({});
@@ -1071,6 +1148,28 @@ private slots:
         // Unless it was made all the same.
         d.holds({}, {folder("f", "Work"), folder("n", "New")});
         RESULT(d.wait([&](auto r) { d.changes()->createFolder("New", r); }), Saved);
+    }
+
+    void aTimeoutIsNoReason() {
+        for (const char *said : {"status code 504: the upstream server took too long to respond",
+                                 "bw took too long and was stopped.", "status code 502: status code 429"}) {
+            const ApiReply reply{ApiReply::Unknown, {}, "No usable answer came back.", said};
+            Desk d({login("a", "Acme")}, {folder("f", "Work")});
+            for (const char *call : {"POST /object/folder", "PUT /object/folder/f", "POST /object/item", "PUT /object/item/a"})
+                d.api.reply(call, reply);
+            d.api.reply("GET /object/item/a", ok(login("a", "Acme")));
+            const std::unique_ptr<Draft> made(Draft::create(Item::Login, {}));
+            QVERIFY(made->set("name", "New"));
+            // Either may still come, so there is no word that it wasn't made.
+            RESULT(d.wait([&](auto r) { d.changes()->createFolder("New", r); }), Unknown);
+            RESULT(d.save(made.get()), Unknown);
+            const auto draft = d.edit("a", "name", "Mine");
+            for (const Outcome &outcome : {d.wait([&](auto r) { d.changes()->renameFolder("f", "Job", r); }),
+                                           d.wait([&](auto r) { d.changes()->moveToFolder("a", "f", r); }), d.save(draft.get())}) {
+                RESULT(outcome, Refused);
+                QVERIFY2(!outcome.message.contains("too long") && !outcome.message.contains("wait"), qPrintable(outcome.message));
+            }
+        }
     }
 
     void unsentIsNotTheServersDoing() {

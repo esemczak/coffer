@@ -38,14 +38,14 @@ QString cleanName(const QString &name) {
     return parts.join('/');
 }
 
-// What the server objects to, or empty if it isn't known here. Its own words
-// are never shown: they may hold anything.
+// That something is too long, if the server says so, or empty. Its own words are
+// never shown: they may hold anything, "took too long" among them.
 QString objection(const QString &text) {
     using Changes = VaultChanges;
     const auto says = [&](const char *pattern) {
         return QRegularExpression(pattern, QRegularExpression::CaseInsensitiveOption).match(text);
     };
-    if (says("maximum (encrypted value )?length|too long").hasMatch()) {
+    if (says("maximum (encrypted value )?length of [0-9]").hasMatch()) {
         const QHash<QString, QString> names{{"name", Changes::tr("Name")}, {"notes", Changes::tr("Notes")},
                                             {"username", Changes::tr("Username")}, {"password", Changes::tr("Password")},
                                             {"uri", Changes::tr("Website")}};
@@ -54,8 +54,6 @@ QString objection(const QString &text) {
                    ? Changes::tr("%1: this is too long for the server, so nothing was saved.").arg(names.value(field))
                    : Changes::tr("Something in it is too long for the server, so nothing was saved.");
     }
-    if (says("(status code |\"statusCode\"\\s*:\\s*)429").hasMatch())
-        return Changes::tr("The server wants you to wait a moment. Nothing was changed.");
     return {};
 }
 
@@ -65,6 +63,9 @@ QString inPlainWords(const ApiReply &reply) {
         return Changes::tr("The vault is locked, so nothing was changed.");
     if (!reply.sent)
         return Changes::tr("This could not be sent to bw, so nothing was changed.");
+    static const QRegularExpression tooMany("(status code |\"statusCode\"\\s*:\\s*)429");
+    if (tooMany.match(reply.message).hasMatch())
+        return Changes::tr("The server wants you to wait a moment. Nothing was changed.");
     const QString why = objection(reply.message);
     return why.isEmpty() ? Changes::tr("The server refused this, so nothing was changed.") : why;
 }
@@ -116,16 +117,19 @@ bool VaultChanges::busy(const QString &id) const {
 
 // Operations
 
-// Null, and reported, if something is being done to the same already.
-VaultChanges::Op VaultChanges::begin(const QString &key, const Report &report) {
+VaultChanges::Op VaultChanges::begin(const QString &key, const Report &report,
+                                     const std::function<void(const Op &)> &prepare) {
     if (m_running.contains(key)) {
         report({Refused, tr("The last change is still being saved. Wait a moment."), {}});
         return {};
     }
     const Op op = std::make_shared<Operation>(Operation{key, report});
+    if (prepare)
+        prepare(op);
     m_running.insert(key, op);
+    const QPointer<VaultChanges> self(this);
     emit busyChanged();
-    return op;
+    return self && m_running.value(key) == op ? op : Op();
 }
 
 void VaultChanges::hold(const Op &op, Draft *draft) {
@@ -148,11 +152,11 @@ bool VaultChanges::rebaseHeld(const Op &op, const Draft::Comparison &comparison)
 // Nothing may follow this: the report may delete this object.
 void VaultChanges::end(const Op &op, Outcome outcome) {
     const Report report = std::exchange(op->report, {});
-    m_running.remove(op->key);
-    emit busyChanged();
     if (!report)
         return; // over already
-    release(op);
+    m_running.remove(op->key);
+    release(op); // whoever is told may save it again
+    emit busyChanged();
     report(outcome);
 }
 
@@ -308,7 +312,7 @@ void VaultChanges::save(Draft *draft, Report report) {
     const QJsonObject json = draft->toJson();
     const Item mine(json);
     const Item *const now = draft->isNew() ? nullptr : m_vault->item(mine.id());
-    const QString key = draft->isNew() ? QString("new:%1").arg(quintptr(draft)) : mine.id();
+    const QString key = draft->isNew() ? QString("new:%1").arg(draft->m_number) : mine.id();
     if (!draft->isNew()) {
         if (!now)
             return no(tr("This item is no longer in the vault, so your changes can't be saved to it."));
@@ -325,22 +329,26 @@ void VaultChanges::save(Draft *draft, Report report) {
         if (const QString why = folderProblem(mine.folderId()); !why.isEmpty())
             return no(why);
 
-    const Op op = begin(key, report);
+    // Whoever is told of the beginning may change the vault or drop the draft.
+    const QJsonObject before = now ? now->json() : QJsonObject();
+    const bool isNew = !now, dirty = draft->dirty();
+    const Op op = begin(key, report, [&](const Op &op) {
+        hold(op, draft);
+        op->json = json;
+        op->outcome.id = mine.id();
+    });
     if (!op)
         return;
-    hold(op, draft);
-    op->json = json;
-    op->outcome.id = mine.id();
-    if (!now) {
+    if (isNew) {
         op->outcome.attempt = {m_vault->allItems().keys(), mine.name(), mine.type()};
         send(op, "POST", "/object/item", json, [this](const Op &op, const ApiReply &reply) { saved(op, reply); });
-    } else if (now->json().value("revisionDate") != json.value("revisionDate")) {
+    } else if (before.value("revisionDate") != json.value("revisionDate")) {
         // A server takes what is up to a second out of date, so ask it nothing.
         compare(op, false);
-    } else if (!draft->dirty()) {
+    } else if (!dirty) {
         end(op, {Saved, {}, mine.id()});
     } else {
-        op->before = now->json();
+        op->before = before;
         send(op, "PUT", pathTo("/object/item/", mine.id()), json,
              [this](const Op &op, const ApiReply &reply) { saved(op, reply); });
     }
@@ -448,14 +456,15 @@ void VaultChanges::recheck(Draft *draft, const Attempt &attempt, Report report) 
     }
     const QJsonObject json = draft->toJson();
     const QString id = Item(json).id();
-    const Op op = begin(draft->isNew() ? QString("new:%1").arg(quintptr(draft)) : id, report);
+    const Op op = begin(draft->isNew() ? QString("new:%1").arg(draft->m_number) : id, report, [&](const Op &op) {
+        op->sent = true; // before this
+        hold(op, draft);
+        op->json = json;
+        op->outcome.id = id;
+        op->outcome.attempt = attempt;
+    });
     if (!op)
         return;
-    op->sent = true; // before this
-    hold(op, draft);
-    op->json = json;
-    op->outcome.id = id;
-    op->outcome.attempt = attempt;
     if (draft->isNew())
         lookForNew(op);
     else
@@ -756,10 +765,9 @@ void VaultChanges::finishRename(const QList<Rename> &left, Report report) {
         report({Refused, why, {}, {}, {}, false, {}, {}, left});
         return;
     }
-    const Op op = begin(folderKey, report);
+    const Op op = begin(folderKey, report, [&](const Op &op) { op->outcome.left = left; });
     if (!op)
         return;
-    op->outcome.left = left;
     m_vault->sync(during(op, [this](const Op &op, bool ok) {
         if (!ok) {
             stopRename(op, Refused, tr("The folders could not be read again."));

@@ -141,7 +141,9 @@ private:
     static void release(const Op &op);
     static bool rebaseHeld(const Op &op, const Draft::Comparison &comparison);
 
-    Op begin(const QString &key, const Report &report);
+    // Null, and reported, if something is being done to the same already, or if
+    // it was locked by whoever was told of this. `prepare` runs before anyone is.
+    Op begin(const QString &key, const Report &report, const std::function<void(const Op &)> &prepare = {});
     void end(const Op &op, Outcome outcome);
     void refuse(const Op &op, const QString &message) { end(op, {Refused, message, {}}); }
     // The callback, dropped once the operation is over. It gets the operation

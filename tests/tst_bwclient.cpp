@@ -128,6 +128,20 @@ private slots:
         QVERIFY(pair.replies[0].sent);
     }
 
+    // Something in between spoke, not the server: that is no reason.
+    void openStatusGivesNoReason() {
+        for (const char *said : {"status code 504 Gateway Timeout: the upstream server took too long to respond",
+                                 "status code 408 Request Timeout: maximum length", R"({"response":"status code 429","statusCode":502})",
+                                 "status code 400: exceeds the maximum length of 9, status code 503"}) {
+            Pair pair;
+            pair.call("POST", "/object/item", QJsonObject{{"name", "x"}});
+            pair.say(refusal(said));
+            QTRY_COMPARE(pair.replies.size(), 1);
+            QCOMPARE(pair.replies[0].kind, ApiReply::Unknown);
+            QCOMPARE(pair.replies[0].reason, QString());
+        }
+    }
+
     void saysWhatNeverWentOut() {
         Pair pair;
         pair.call("PUT", "/object/item/1", QJsonObject{});
