@@ -13,7 +13,9 @@
 namespace {
 
 // bw leaves archived items out of a list unless asked for them, and then
-// gives only those.
+// gives only those. Without premium, or once it has ended, bw ignores
+// `archived`: such an item is then in none of these lists, not even in the
+// trash, and can't be shown here. It is still in the vault.
 const QList<QByteArray> itemLists{"/list/object/items", "/list/object/items?archived", "/list/object/items?trash",
                                   "/list/object/items?trash&archived"};
 const QByteArray folderList = "/list/object/folders";

@@ -2,7 +2,7 @@
 
 A Bitwarden client for [Omarchy](https://omarchy.org), driven from the keyboard with nvim's keys. It shows folders and item types, finds, copies and edits, fits any window width, and follows the Omarchy theme.
 
-Coffer does no encryption and doesn't talk to Bitwarden itself. It runs Bitwarden's own command-line tool, `bw`, in the background and talks to it over a private connection that no other program can use. No network port is opened.
+Coffer leaves the encryption of your vault, and all contact with Bitwarden, to Bitwarden's own command-line tool, `bw`. It runs `bw` in the background and talks to it over a private connection that no other program can use. No network port is opened. The one thing Coffer encrypts itself is an unsaved form while the vault is locked, and that only in memory.
 
 It works with bitwarden.com, bitwarden.eu and servers of your own.
 
@@ -11,7 +11,7 @@ It works with bitwarden.com, bitwarden.eu and servers of your own.
 Coffer needs these Arch packages:
 
 ```
-sudo pacman -S --needed base-devel cmake python qt6-base qt6-declarative qt6-svg wayland wayland-protocols
+sudo pacman -S --needed base-devel cmake openssl python qt6-base qt6-declarative qt6-svg wayland wayland-protocols
 ```
 
 And the official `bw`:
@@ -47,7 +47,7 @@ rm -r ~/.local/share/licenses/coffer ~/.local/share/coffer ~/.config/coffer ~/.c
 
 1. Choose the server, and enter your email and master password. If your account asks for a code from an authenticator app, an email or a YubiKey, Coffer asks for it next.
 2. If your account only has Duo or a passkey, or `bw` refuses the login, choose "Use an API key". You find the key in Bitwarden's web vault, in the security settings.
-3. Look around. **Editing is off** until you turn it on: press `g,` and then `Enter`.
+3. Look around. **Editing is off** until you turn it on: press `g,`, then `Enter`, and choose "Turn editing on".
 
 To try it with an invented vault and without `bw`, run `coffer --demo`. Any password but `wrong` opens it.
 
@@ -128,9 +128,10 @@ The settings (`g,`) are: editing, the minutes until it locks (15 at first), effe
 ## Known limits
 
 - **"Auto-fill on page load" is forgotten.** `bw` resets this choice of a login whenever the login is edited, moved or made a favourite. Coffer can't see or keep it.
-- **Two changes to one item within about a second are not seen as a conflict**, and the later one wins. The server decides this; with Vaultwarden it can be up to two seconds.
+- **A change made elsewhere can be missed if it came right after the version you are editing.** If another device changes the item within about a second after that version was saved (up to two seconds with Vaultwarden), the server doesn't count it as newer. Your save then replaces that change without asking, however much later you save, unless Coffer has synced in between.
 - Attachments can't be opened or added. Items with attachments are shown without them.
 - Items shared by an organisation can be viewed and copied, not changed. The contents of SSH keys can't be edited, and archived items can't be changed.
+- Archived items need Bitwarden's premium. Without it, or once it has ended, `bw` doesn't list them, so Coffer can't show them, not even in the trash. They are still in your vault: look in Bitwarden's web vault.
 - Without a connection you can read and copy, but not save.
 - Coffer clears secrets as soon as it can, but Qt can't promise that every copy of one is wiped from memory.
 - Accounts that need Duo or a passkey to log in must use the API key.
@@ -141,9 +142,9 @@ The settings (`g,`) are: editing, the minutes until it locks (15 at first), effe
 `bin/test` needs no network and no `bw`. The live tests run the app over the real `bw`, against a [Vaultwarden](https://github.com/dani-garcia/vaultwarden) server of their own on this computer, with an invented user in a temporary folder:
 
 ```
-cmake -B build -DCOFFER_LIVE_TESTS=ON
-cmake --build build
-tests/live/run-local
+cmake -B build-live -DCOFFER_LIVE_TESTS=ON
+cmake --build build-live
+tests/live/run-local build-live
 ```
 
 They need `vaultwarden` (`sudo pacman -S vaultwarden`), `openssl` and `ss` (from `iproute2`), take about a minute, and never touch your vault. Run them after an update of `bw`.

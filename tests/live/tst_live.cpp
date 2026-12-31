@@ -23,6 +23,8 @@ class TestLive : public QObject {
     const QString first = Elsewhere::secret("invented-first-password"),
                   second = Elsewhere::secret("invented-second-password"),
                   hidden = Elsewhere::secret("invented hidden value"), notes = Elsewhere::secret("invented notes\n\tof two lines  \n"),
+                  oneLine = Elsewhere::secret("invented notes in one line"), // JSON writes the others' line breaks as \n
+                  seed = Elsewhere::secret("INVENTEDSEED2345"), passkeyKey = Elsewhere::secret("aW52ZW50ZWQta2V5"),
                   number = Elsewhere::secret("4111111111111111");
     const QString oddName = QString::fromUtf8("  Sklep ąę 🐿  ");
 
@@ -133,7 +135,7 @@ private slots:
         QTest::addColumn<QString>("path");
         QTest::addColumn<QString>("value");
         QTest::newRow("login") << 1 << "login.password" << first;
-        QTest::newRow("secure note") << 2 << "notes" << notes;
+        QTest::newRow("secure note") << 2 << "notes" << oneLine;
         QTest::newRow("card") << 3 << "card.number" << number;
         QTest::newRow("identity") << 4 << "identity.lastName" << "Example";
         // Made elsewhere, as the app can't. Its contents can't be edited.
@@ -194,18 +196,18 @@ private slots:
     // `httpAuthenticationEnabled` is a field the app doesn't know at all.
     void whatIsNotShownSurvivesAnEdit() {
         const QJsonObject passkey{{"credentialId", "6d1c1f8e-2f1c-4a4e-9d2e-0a1b2c3d4e5f"}, {"keyType", "public-key"},
-                                  {"keyAlgorithm", "ECDSA"}, {"keyCurve", "P-256"}, {"keyValue", "aW52ZW50ZWQta2V5"},
+                                  {"keyAlgorithm", "ECDSA"}, {"keyCurve", "P-256"}, {"keyValue", passkeyKey},
                                   {"rpId", "shop.example"}, {"userHandle", "aW52ZW50ZWQ"}, {"userName", "jo"},
                                   {"counter", "0"}, {"rpName", "Shop"}, {"userDisplayName", "Jo"},
                                   {"discoverable", "true"}, {"creationDate", "2026-01-02T03:04:05.000Z"}};
-        const QJsonObject login{{"username", "jo"}, {"password", first}, {"totp", "JBSWY3DPEHPK3PXP"},
+        const QJsonObject login{{"username", "jo"}, {"password", first}, {"totp", seed},
                                 {"httpAuthenticationEnabled", true}, {"fido2Credentials", QJsonArray{passkey}},
                                 {"uris", QJsonArray{QJsonObject{{"uri", "https://shop.example"}, {"match", 3}}}}};
         const QString id = Elsewhere::make(Item::Login, "With a passkey", {{"login", login}})["id"].toString();
         QVERIFY(Elsewhere::changeLogin(id, "password", second)); // for a password history
         const QJsonObject before = Elsewhere::item(id);
         QCOMPARE(before["login"]["httpAuthenticationEnabled"].toBool(), true);
-        QCOMPARE(before["login"]["fido2Credentials"][0]["keyValue"].toString(), "aW52ZW50ZWQta2V5");
+        QCOMPARE(before["login"]["fido2Credentials"][0]["keyValue"].toString(), passkeyKey);
         QCOMPARE(before["passwordHistory"].toArray().size(), 1);
 
         QVERIFY(sync());
@@ -248,6 +250,25 @@ private slots:
         QVERIFY(draft->rebase(*outcome.comparison, {"login.username"}));
         QCOMPARE(save(draft.get()).result, Changes::Saved);
         QCOMPARE(Elsewhere::login(id)["username"].toString(), "mine");
+    }
+
+    // `bw` knows the newer version already, and only the vault's list is behind.
+    // Then nothing but the `revisionDate` that is sent shows that the edit is of
+    // the older one: without it `bw` takes its own.
+    void theRevisionThatIsSentDecides() {
+        const QString id = newLogin("Behind");
+        const auto draft = edit(id);
+        QVERIFY(Elsewhere::changeLogin(id, "username", "theirs"));
+        std::optional<ApiReply::Kind> synced;
+        m_bw.api()->call("POST", "/sync", std::nullopt, [&](const ApiReply &reply) { synced = reply.kind; });
+        QTRY_VERIFY_WITH_TIMEOUT(synced.has_value(), 60000);
+        QCOMPARE(*synced, ApiReply::Ok);
+        QCOMPARE(m_vault.item(id)->json()["login"]["username"].toString(), "jo");
+        QVERIFY(draft->set("notes", "mine"));
+        QCOMPARE(save(draft.get()).result, Changes::Conflict);
+        const QJsonObject there = Elsewhere::item(id);
+        QCOMPARE(there["login"]["username"].toString(), "theirs");
+        QCOMPARE(there["notes"].toString(), notes);
     }
 
     void tooLongIsRefused() {

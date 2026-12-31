@@ -9,7 +9,8 @@ class TestLiveWindow : public EditFixture {
     Q_OBJECT
 
     std::unique_ptr<BwEngine> m_bw;
-    const QString number = Elsewhere::secret("4111111111111111"), diary = Elsewhere::secret("dear invented diary");
+    const QString number = Elsewhere::secret("4111111111111111"), diary = Elsewhere::secret("dear invented diary"),
+                  cardCode = Elsewhere::secret("987654321987"); // longer than real ones, to be searched for
     QString m_bank; // the login most tests use
 
     Session *session() { return m_backend->session(); }
@@ -209,10 +210,21 @@ private slots:
         command(":w");
         QVERIFY(!browser()->conflict()->isOpen());
         QVERIFY2(!editor()->dirty(), qPrintable(editor()->problem()));
-        leaveForm();
         const QJsonObject there = Elsewhere::item(m_bank);
         QCOMPARE(there["name"].toString(), "My bank, mine");
         QCOMPARE(there["login"]["username"].toString(), "theirs");
+
+        // On in the same form, which goes by the merged version now.
+        QVERIFY(editor()->isOpen());
+        QVERIFY(Elsewhere::changeLogin(m_bank, "username", "theirs, later"));
+        put("login.username", "mine after the merge");
+        saveIntoConflict();
+        QCOMPARE(browser()->conflict()->count(), 1);
+        QCOMPARE(Elsewhere::login(m_bank)["username"].toString(), "theirs, later");
+        answerConflict(Conflict::KeepMine);
+        QVERIFY2(!editor()->dirty(), qPrintable(editor()->problem()));
+        leaveForm();
+        QCOMPARE(Elsewhere::login(m_bank)["username"].toString(), "mine after the merge");
     }
 
     void asksAboutAChangeOfTheSameField() {
@@ -316,11 +328,11 @@ private slots:
         QCOMPARE(note["type"].toInt(), 2);
         QCOMPARE(note["notes"].toString(), diary);
         const QJsonObject card = make("Card", {{"name", "A card"}, {"card.cardholderName", "Jo Example"}, {"card.number", number},
-                                               {"card.expMonth", "7"}, {"card.expYear", "2033"}, {"card.code", "987"}});
+                                               {"card.expMonth", "7"}, {"card.expYear", "2033"}, {"card.code", cardCode}});
         QCOMPARE(card["type"].toInt(), 3);
         QCOMPARE(card["card"]["number"].toString(), number);
         QCOMPARE(card["card"]["expMonth"].toString(), "7");
-        QCOMPARE(card["card"]["code"].toString(), "987");
+        QCOMPARE(card["card"]["code"].toString(), cardCode);
         const QJsonObject identity = make("Identity", {{"name", "Me"}, {"identity.firstName", "Jo"},
                                                        {"identity.lastName", "Example"}, {"identity.email", "jo@example.com"}});
         QCOMPARE(identity["type"].toInt(), 4);
