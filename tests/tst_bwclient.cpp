@@ -142,6 +142,18 @@ private slots:
             << QByteArray("DELETE") << item
             << refusal("DeleteCipherError: error in response: status code 502 Bad Gateway: status code 400")
             << int(ApiReply::Unknown);
+        QTest::newRow("gateway failed, page says out of date")
+            << QByteArray("PUT") << item
+            << refusal("EditCipherError: error in response: status code 502 Bad Gateway: "
+                       "<p>Your browser is out of date</p>")
+            << int(ApiReply::Unknown);
+        QTest::newRow("server timed out, page says out of date")
+            << QByteArray("PUT") << item << refusal("status code 408 Request Timeout: it is out of date")
+            << int(ApiReply::Unknown);
+        QTest::newRow("gateway failed, page names another status")
+            << QByteArray("POST") << QByteArray("/object/folder")
+            << refusal(R"({"response":{"page":"status code 400, is out of date"},"statusCode":502})")
+            << int(ApiReply::Unknown);
         QTest::newRow("gateway failed, folder")
             << QByteArray("POST") << QByteArray("/object/folder")
             << refusal(R"({"response":null,"statusCode":502})") << int(ApiReply::Unknown);

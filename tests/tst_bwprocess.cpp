@@ -25,12 +25,13 @@ struct Started {
     QString error;
 };
 
-struct LoggedIn {
+struct Outcome {
     int calls = 0;
     bool ok = false;
     QString error;
-    bool needsCode = false;
 };
+
+using Code = BwProcess::Code;
 
 bool gone(qint64 pid) {
     return kill(pid_t(pid), 0) != 0 && errno == ESRCH;
@@ -72,14 +73,44 @@ private:
         return result;
     }
 
-    LoggedIn login(const BwProcess::Login &login) {
-        LoggedIn result;
-        m_bw->login(login, [&result](bool ok, const QString &error, bool needsCode) {
-            result = {result.calls + 1, ok, error, needsCode};
-        });
+    // Starts a login whose prompts are listed in m_asked, and answered with
+    // m_codes as far as those go.
+    void beginLogin(const BwProcess::Login &login) {
+        m_asked.clear();
+        m_login = {};
+        m_bw->login(
+            login,
+            [this](Code code) {
+                m_asked << code;
+                if (!m_codes.isEmpty())
+                    m_bw->sendCode(m_codes.takeFirst());
+            },
+            [this](bool ok, const QString &error) { m_login = {m_login.calls + 1, ok, error}; });
+    }
+
+    Outcome login(const BwProcess::Login &login) {
+        beginLogin(login);
+        [&] { QTRY_COMPARE(m_login.calls, 1); }();
+        return m_login;
+    }
+
+    Outcome logout() {
+        Outcome result;
+        m_bw->logout([&result](bool ok, const QString &error) { result = {result.calls + 1, ok, error}; });
         [&] { QTRY_COMPARE(result.calls, 1); }();
         return result;
     }
+
+    QStringList codes() {
+        QFile file(m_data + "/codes");
+        return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()).split('\n', Qt::SkipEmptyParts)
+                                              : QStringList();
+    }
+
+    const BwProcess::Login m_account{"a@example.com", password, {}, {}, {}, {}};
+    QList<Code> m_asked;
+    QStringList m_codes;
+    Outcome m_login;
 
 private slots:
     void init() {
@@ -87,6 +118,7 @@ private slots:
         m_data = m_root->filePath("app/bw");
         m_bw = std::make_unique<BwProcess>(m_data, QFINDTESTDATA("fake-bw"));
         m_bw->setTimeouts(10000, 10000, 100);
+        m_codes.clear();
     }
 
     void cleanup() {
@@ -117,6 +149,29 @@ private slots:
         client.call("GET", "/status", std::nullopt,
                     [&](const ApiReply &reply) { status = reply.data.toObject()["status"].toString(); });
         QTRY_COMPARE(status, QString("locked"));
+    }
+
+    void inheritsOnlyItsDescriptor() {
+        // One of ours that a child would get by default.
+        const int stray = open("/dev/null", O_RDONLY);
+        QVERIFY(stray > 2);
+        const Started started = start();
+        close(started.fd);
+        QVERIFY(login(m_account).ok);
+        close(stray);
+
+        const auto made = calls();
+        QCOMPARE(made.size(), 3);
+        for (const QJsonObject &call : made) {
+            const QStringList arguments = strings(call["args"]);
+            QStringList expected; // config needs none
+            if (arguments[0] == "serve")
+                expected << arguments[2].section('/', -1);
+            else if (arguments[0] == "login")
+                expected << arguments[arguments.indexOf("--passwordfile") + 1].section('/', -1);
+            QCOMPARE(strings(call["fds"]), expected);
+            QCOMPARE(call["death"].toInt(), SIGKILL);
+        }
     }
 
     void closesExistingDataFolder() {
@@ -150,7 +205,7 @@ private slots:
     }
 
     void passwordNeverInArguments() {
-        const LoggedIn result = login({"a@example.com", password, "https://vault.example.com", {}, {}, {}, {}});
+        const Outcome result = login({"a@example.com", password, "https://vault.example.com", {}, {}, {}});
         QVERIFY2(result.ok, qPrintable(result.error));
         const auto made = calls();
         QCOMPARE(made.size(), 2);
@@ -170,7 +225,7 @@ private slots:
         BwProcess::Login key;
         key.clientId = "user.1";
         key.clientSecret = secret;
-        const LoggedIn result = login(key);
+        const Outcome result = login(key);
         QVERIFY2(result.ok, qPrintable(result.error));
         const auto made = calls();
         QCOMPARE(made.size(), 2);
@@ -183,36 +238,181 @@ private slots:
     }
 
     void loginAsksForCode_data() {
-        QTest::addColumn<QString>("code");
-        QTest::addColumn<QByteArray>("answer");
-        QTest::addColumn<bool>("needsCode");
-        // As the real bw words them.
-        QTest::newRow("no code yet") << "" << QByteArray("Code is required.") << true;
-        QTest::newRow("several methods") << "" << QByteArray("Login failed. No provider selected.") << true;
-        QTest::newRow("wrong code") << "123456" << QByteArray("Two-step token is invalid. Try again.") << true;
-        QTest::newRow("wrong code, Vaultwarden") << "123456" << QByteArray("Invalid TOTP code! Server time: x") << true;
-        // It wants the code it mails to a new device, and only takes it typed.
-        QTest::newRow("new device") << "123456" << QByteArray("Code is required.") << false;
-        QTest::newRow("wrong password") << "" << QByteArray("Username or password is incorrect. Try again") << false;
+        QTest::addColumn<QByteArray>("prompts");
+        QTest::addColumn<QList<Code>>("asked");
+        QTest::newRow("none") << QByteArray() << QList<Code>{};
+        QTest::newRow("two-step") << QByteArray("two-step") << QList<Code>{Code::TwoStep};
+        QTest::newRow("new device") << QByteArray("device") << QList<Code>{Code::NewDevice};
+        QTest::newRow("both") << QByteArray("two-step device") << QList<Code>{Code::TwoStep, Code::NewDevice};
+        QTest::newRow("twice") << QByteArray("two-step two-step") << QList<Code>{Code::TwoStep, Code::TwoStep};
     }
 
     void loginAsksForCode() {
-        QFETCH(QString, code);
-        QFETCH(QByteArray, answer);
-        QFETCH(bool, needsCode);
-        tell("login", answer);
-        const LoggedIn result = login({"a@example.com", password, {}, "0", code, {}, {}});
-        QVERIFY(!result.ok);
-        QCOMPARE(result.needsCode, needsCode);
-        QVERIFY(!result.error.isEmpty());
+        QFETCH(QByteArray, prompts);
+        QFETCH(QList<Code>, asked);
+        tell("prompts", prompts);
+        const QStringList typed = QStringList{" 123456\n", "654321"}.mid(0, asked.size());
+        m_codes = typed;
+        const Outcome result = login({"a@example.com", password, {}, "0", {}, {}});
+        QVERIFY2(result.ok, qPrintable(result.error));
+        QCOMPARE(m_asked, asked);
+        QCOMPARE(codes(), (QStringList{"123456", "654321"}.mid(0, asked.size())));
+        // One and the same process, with no code in its arguments.
+        QCOMPARE(calls().size(), 2);
         const QStringList arguments = strings(calls().constLast()["args"]);
-        QCOMPARE(arguments.contains("--code=" + code), !code.isEmpty());
-        QCOMPARE(arguments.contains("--method=0"), true);
+        QVERIFY(arguments.contains("--method=0"));
+        QVERIFY(!arguments.join(' ').contains("123456"));
+    }
+
+    void loginErrorAfterCode_data() {
+        QTest::addColumn<QByteArray>("answer");
+        QTest::addColumn<QString>("error"); // none: any text of our own
+        QTest::newRow("plain") << QByteArray("Two-step token is invalid. Try again.")
+                               << "Two-step token is invalid. Try again.";
+        QTest::newRow("coloured") << QByteArray("\x1b[31mTry again.\x1b[39m") << "Try again.";
+        QTest::newRow("holds the code") << QByteArray("123456 is wrong") << QString();
+        QTest::newRow("holds the code, coloured") << QByteArray("123\x1b[31m456 is wrong") << QString();
+        QTest::newRow("holds the password") << password.toUtf8() << QString();
+        QTest::newRow("holds the prompt") << QByteArray("? Two-step login code: 12") << QString();
+    }
+
+    void loginErrorAfterCode() {
+        QFETCH(QByteArray, answer);
+        QFETCH(QString, error);
+        tell("prompts", "two-step");
+        tell("login", answer);
+        m_codes = {"123456"};
+        const Outcome result = login(m_account);
+        QVERIFY(!result.ok);
+        QCOMPARE(m_asked.size(), 1);
+        if (error.isEmpty()) {
+            QVERIFY(!result.error.isEmpty());
+            for (const QString &part : {QString("123"), QString("Two-step"), password, QString("\x1b")})
+                QVERIFY2(!result.error.contains(part), qPrintable(result.error));
+        } else {
+            QCOMPARE(result.error, error);
+        }
+    }
+
+    void loginNeedsMethod() {
+        tell("prompts", "method");
+        const Outcome result = login(m_account);
+        QVERIFY(!result.ok);
+        QVERIFY(result.error.contains("method"));
+        QVERIFY(m_asked.isEmpty());
+    }
+
+    void sendsOnlyUsableCodes() {
+        m_bw->sendCode("111111"); // no login at all
+        tell("prompts", "two-step");
+        beginLogin(m_account);
+        m_bw->sendCode("222222"); // not asked yet
+        QTRY_COMPARE(m_asked.size(), 1);
+        for (const QString &bad : {QString(), QString(" \n"), QString("12\n34"), QString("12\r34"), QString("12\x03")})
+            m_bw->sendCode(bad);
+        QTest::qWait(100);
+        QCOMPARE(m_login.calls, 0);
+        m_bw->sendCode("333333");
+        m_bw->sendCode("444444"); // already answered
+        QTRY_COMPARE(m_login.calls, 1);
+        QVERIFY(m_login.ok);
+        QCOMPARE(codes(), QStringList{"333333"});
+        QCOMPARE(m_asked.size(), 1);
+    }
+
+    void timeWaitingForCodeIsNotCounted() {
+        tell("prompts", "two-step");
+        m_bw->setTimeouts(10000, 1000, 100);
+        beginLogin(m_account);
+        QTRY_COMPARE(m_asked.size(), 1);
+        QTest::qWait(1200);
+        QCOMPARE(m_login.calls, 0);
+        m_bw->sendCode("123456");
+        QTRY_COMPARE(m_login.calls, 1);
+        QVERIFY2(m_login.ok, qPrintable(m_login.error));
+    }
+
+    void waitsForCodeOnlySoLong() {
+        tell("prompts", "two-step");
+        m_bw->setTimeouts(10000, 10000, 100, 200);
+        const Outcome result = login(m_account);
+        QCOMPARE(m_asked.size(), 1);
+        QVERIFY(!result.ok);
+        QVERIFY(!result.error.isEmpty());
+    }
+
+    void loginTakesTooLongAfterCode() {
+        tell("prompts", "two-step");
+        tell("login", "hang");
+        m_bw->setTimeouts(10000, 500, 100);
+        m_codes = {"123456"};
+        const Outcome result = login(m_account);
+        QVERIFY(!result.ok);
+        QVERIFY(!result.error.contains("123456"));
+    }
+
+    void cancelsLogin_data() {
+        QTest::addColumn<bool>("asked");
+        QTest::newRow("at once") << false;
+        QTest::newRow("at the prompt") << true;
+    }
+
+    void cancelsLogin() {
+        QFETCH(bool, asked);
+        tell("prompts", "two-step");
+        beginLogin(m_account);
+        if (asked)
+            QTRY_COMPARE(m_asked.size(), 1);
+        m_bw->cancelLogin();
+        QCOMPARE(m_login.calls, 1);
+        QVERIFY(!m_login.ok);
+        QVERIFY(!m_login.error.isEmpty());
+        m_bw->cancelLogin();
+        m_bw->sendCode("123456");
+        // The next one starts only once the first is gone.
+        const Outcome first = m_login;
+        m_codes = {"654321"};
+        QVERIFY(login(m_account).ok);
+        QCOMPARE(first.calls, 1);
+        QCOMPARE(codes(), QStringList{"654321"});
+    }
+
+    void startCancelsLogin() {
+        tell("prompts", "two-step");
+        beginLogin(m_account);
+        QTRY_COMPARE(m_asked.size(), 1);
+        const Started started = start();
+        QVERIFY(started.fd >= 0);
+        close(started.fd);
+        QCOMPARE(m_login.calls, 1);
+        QVERIFY(!m_login.ok);
+    }
+
+    void askingMayCancelOrDelete_data() {
+        QTest::addColumn<bool>("destroy");
+        QTest::newRow("cancel") << false;
+        QTest::newRow("delete") << true;
+    }
+
+    void askingMayCancelOrDelete() {
+        QFETCH(bool, destroy);
+        tell("prompts", "two-step");
+        int asked = 0, done = 0;
+        m_bw->login(
+            m_account,
+            [&](Code) {
+                ++asked;
+                destroy ? m_bw.reset() : m_bw->cancelLogin();
+            },
+            [&](bool, const QString &) { ++done; });
+        QTRY_COMPARE(asked, 1);
+        QTest::qWait(150);
+        QCOMPARE(done, destroy ? 0 : 1);
     }
 
     void loginErrorHidesSecrets() {
         tell("login", "Could not use " + password.toUtf8());
-        const LoggedIn result = login({"a@example.com", password, {}, {}, {}, {}, {}});
+        const Outcome result = login(m_account);
         QVERIFY(!result.ok);
         QVERIFY(!result.error.isEmpty());
         QVERIFY(!result.error.contains(password));
@@ -234,9 +434,8 @@ private slots:
         QFETCH(QString, email);
         QFETCH(QString, password);
         QFETCH(QString, server);
-        const LoggedIn result = login({email, password, server, {}, {}, {}, {}});
+        const Outcome result = login({email, password, server, {}, {}, {}});
         QVERIFY(!result.ok);
-        QVERIFY(!result.needsCode);
         QVERIFY(!result.error.isEmpty());
         QVERIFY(calls().isEmpty());
     }
@@ -244,9 +443,35 @@ private slots:
     void loginTakesTooLong() {
         tell("login", "hang");
         m_bw->setTimeouts(10000, 500, 100);
-        const LoggedIn result = login({"a@example.com", password, {}, {}, {}, {}, {}});
+        const Outcome result = login(m_account);
         QVERIFY(!result.ok);
         QVERIFY(!result.error.isEmpty());
+    }
+
+    void loginEndMayDelete_data() {
+        QTest::addColumn<QByteArray>("prompts");
+        QTest::addColumn<bool>("cancel");
+        QTest::newRow("success") << QByteArray() << false;
+        QTest::newRow("no code in time") << QByteArray("two-step") << false;
+        QTest::newRow("no method") << QByteArray("method") << false;
+        QTest::newRow("cancelled") << QByteArray("two-step") << true;
+    }
+
+    void loginEndMayDelete() {
+        QFETCH(QByteArray, prompts);
+        QFETCH(bool, cancel);
+        tell("prompts", prompts);
+        m_bw->setTimeouts(10000, 10000, 100, 100);
+        int done = 0;
+        m_bw->login(m_account, [](Code) {}, [&](bool, const QString &) {
+            ++done;
+            m_bw.reset();
+        });
+        if (cancel)
+            m_bw->cancelLogin();
+        QTRY_COMPARE(done, 1);
+        QTest::qWait(50);
+        QCOMPARE(done, 1);
     }
 
     void logoutEndsServeFirst() {
@@ -254,8 +479,8 @@ private slots:
         QSignalSpy died(m_bw.get(), &BwProcess::died);
         const qint64 serve = calls().constFirst()["pid"].toInteger();
         bool done = false, serveGone = false;
-        m_bw->logout([&] {
-            done = true;
+        m_bw->logout([&](bool ok, const QString &) {
+            done = ok;
             serveGone = gone(serve);
         });
         QTRY_VERIFY(done);
@@ -265,15 +490,46 @@ private slots:
         close(started.fd);
     }
 
+    void logoutReportsFailure_data() {
+        QTest::addColumn<QByteArray>("answer");
+        QTest::addColumn<bool>("ok");
+        QTest::newRow("already out") << QByteArray("You are not logged in.") << true;
+        QTest::newRow("error") << QByteArray("Something else.") << false;
+        QTest::newRow("silent error") << QByteArray("silent") << false;
+        QTest::newRow("too long") << QByteArray("hang") << false;
+    }
+
+    void logoutReportsFailure() {
+        QFETCH(QByteArray, answer);
+        QFETCH(bool, ok);
+        tell("logout", answer);
+        m_bw->setTimeouts(10000, answer == "hang" ? 300 : 10000, 100);
+        const Outcome result = logout();
+        QCOMPARE(result.ok, ok);
+        QCOMPARE(result.error.isEmpty(), ok);
+    }
+
+    void unusableDataFolder() {
+        QVERIFY(QDir().mkpath(m_root->filePath("app")));
+        QFile inTheWay(m_data);
+        QVERIFY(inTheWay.open(QIODevice::WriteOnly));
+        QVERIFY(!start().error.isEmpty());
+        for (const Outcome &result : {login(m_account), logout()}) {
+            QVERIFY(!result.ok);
+            QVERIFY(!result.error.isEmpty());
+        }
+        QVERIFY(inTheWay.remove());
+    }
+
     void missingProgram() {
         m_bw = std::make_unique<BwProcess>(m_data, m_root->filePath("no-such-bw"));
         const Started started = start();
         QCOMPARE(started.fd, -1);
         QVERIFY(started.error.contains("bin/get-bw"));
-        QVERIFY(login({"a@example.com", password, {}, {}, {}, {}, {}}).error.contains("bin/get-bw"));
-        bool done = false;
-        m_bw->logout([&] { done = true; });
-        QTRY_VERIFY(done);
+        QVERIFY(login(m_account).error.contains("bin/get-bw"));
+        const Outcome result = logout();
+        QVERIFY(!result.ok);
+        QVERIFY(result.error.contains("bin/get-bw"));
     }
 
     // The start is cut short before the program turns out to be missing.
@@ -282,7 +538,7 @@ private slots:
         int started = 0;
         m_bw->start([&](int, const QString &) { ++started; });
         QThread::msleep(50); // it has failed, but the event loop has not heard
-        QVERIFY(login({"a@example.com", password, {}, {}, {}, {}, {}}).error.contains("bin/get-bw"));
+        QVERIFY(login(m_account).error.contains("bin/get-bw"));
         QCOMPARE(started, 1);
     }
 
@@ -304,6 +560,18 @@ private slots:
         QCOMPARE(started.fd, -1);
         QVERIFY(!started.error.isEmpty());
         QTRY_VERIFY(gone(calls().constFirst()["pid"].toInteger()));
+    }
+
+    // Whatever it is that holds the start up; here, the last bw won't end.
+    void startHasDeadline() {
+        tell("serve", "stubborn");
+        close(start().fd);
+        m_bw->setTimeouts(300, 10000, 20000);
+        Started again;
+        m_bw->start([&](int fd, const QString &error) { again = {again.calls + 1, fd, error}; });
+        QTRY_COMPARE_WITH_TIMEOUT(again.calls, 1, 2000);
+        QCOMPARE(again.fd, -1);
+        QVERIFY(!again.error.isEmpty());
     }
 
     void stopEndsIt_data() {

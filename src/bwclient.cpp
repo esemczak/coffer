@@ -14,14 +14,21 @@ namespace {
 // For a change to the vault, `bw` answers 400 both when it was turned down and
 // when the server's answer got lost, after perhaps saving it. Only its own
 // check of the item and a 4xx from the server say for certain it was not made.
-bool certainlyRefused(const QString &message) {
-    static const QRegularExpression serverStatus("(?:status code |\"statusCode\":)([0-9]{3})\\b");
-    const auto match = serverStatus.match(message); // the first: what follows is the server's own text
-    if (match.hasMatch()) {
-        const int status = match.captured(1).toInt();
-        return status >= 400 && status < 500 && status != 408;
+// The rest of the message may be any text of the server's, or of something in
+// between, so one status that leaves it open outweighs all else in there.
+ApiReply::Kind failedWrite(const QString &message) {
+    static const QRegularExpression statusCode("(?:status code |\"statusCode\"\\s*:\\s*)([0-9]{3})\\b");
+    bool refused = message == "Not found.";
+    for (auto it = statusCode.globalMatch(message); it.hasNext();) {
+        const int status = it.next().captured(1).toInt();
+        if (status < 400 || status >= 500 || status == 408)
+            return ApiReply::Unknown;
+        refused = true;
     }
-    return message == "Not found.";
+    // Bitwarden's servers and Vaultwarden word this differently.
+    if (message.contains("is out of date"))
+        return ApiReply::Conflict;
+    return refused ? ApiReply::Refused : ApiReply::Unknown;
 }
 
 ApiReply unknown() {
@@ -44,11 +51,8 @@ ApiReply interpret(const HttpFrame::Reply &reply, bool write) {
         return {ApiReply::Locked, {}, message};
     if (!write)
         return {ApiReply::Refused, {}, message};
-    // Bitwarden's servers and Vaultwarden word this differently, and `bw` may
-    // wrap it in more text.
-    if (message.contains("is out of date"))
-        return {ApiReply::Conflict, {}, message};
-    return certainlyRefused(message) ? ApiReply{ApiReply::Refused, {}, message} : unknown();
+    const auto kind = failedWrite(message);
+    return kind == ApiReply::Unknown ? unknown() : ApiReply{kind, {}, message};
 }
 
 } // namespace

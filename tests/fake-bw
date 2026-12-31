@@ -3,10 +3,31 @@
 
 Each run appends a line of JSON to `calls` in its data folder: its arguments,
 the names of its environment variables, and so on. The test steers it through
-files there: `serve` and `login` hold what to do instead of working.
+files there: `serve`, `login` and `logout` hold what to do instead of working,
+and `prompts` what `login` asks for first.
 """
-import json, os, resource, signal, socket, stat, sys, time
+import ctypes, json, os, resource, signal, socket, stat, sys, time
 
+
+def inherited():
+    """The open descriptors beyond the standard three. The one listing them is gone again when looked at."""
+    found = []
+    for fd in map(int, os.listdir("/proc/self/fd")):
+        try:
+            found += [fd] if fd > 2 and os.fstat(fd) else []
+        except OSError:
+            pass
+    return sorted(found)
+
+
+def death_signal():
+    """The signal this process gets when its parent goes."""
+    number = ctypes.c_int()
+    ctypes.CDLL(None).prctl(2, ctypes.byref(number))  # PR_GET_PDEATHSIG
+    return number.value
+
+
+descriptors = inherited()
 folder = os.environ["BITWARDENCLI_APPDATA_DIR"]
 args = sys.argv[1:]
 
@@ -21,7 +42,8 @@ def told(name):
 
 def record(**more):
     line = {"args": args, "env": sorted(os.environ), "pid": os.getpid(), "folder": folder,
-            "mode": stat.S_IMODE(os.stat(folder).st_mode), "core": resource.getrlimit(resource.RLIMIT_CORE)[0], **more}
+            "mode": stat.S_IMODE(os.stat(folder).st_mode), "fds": descriptors, "death": death_signal(),
+            "core": resource.getrlimit(resource.RLIMIT_CORE)[0], **more}
     with open(f"{folder}/calls", "a") as file:
         file.write(json.dumps(line) + "\n")
 
@@ -58,6 +80,33 @@ def serve():
         time.sleep(60)
 
 
+PROMPTS = {
+    "two-step": "? Two-step login code: ",
+    "device": "? New device verification required. Enter OTP sent to login email: ",
+}
+
+
+def ask(question):
+    """As the real one asks: on stderr, drawing the line again for every character typed."""
+    if os.environ.get("BW_NOINTERACTION") == "true":
+        fail("Code is required.")
+    say = lambda text: print(text, end="", file=sys.stderr, flush=True)
+    if question == "method":
+        say("? Two-step login method: (Use arrow keys)\n\u276f Authenticator App \n  Email \n  Cancel \x1b[9D\x1b[9C")
+        time.sleep(60)
+    prompt = PROMPTS[question]
+    # In two pieces, the way a pipe may deliver it.
+    say(prompt[:12])
+    time.sleep(0.05)
+    say(prompt[12:] + "\x1b[23D\x1b[23C")
+    code = sys.stdin.readline().rstrip("\n")
+    with open(f"{folder}/codes", "a") as file:
+        file.write(code + "\n")
+    for end in range(len(code) + 1):
+        say("\x1b[2K\x1b[G" + prompt + code[:end] + "\x1b[29D\x1b[29C")
+    say("\x1b[2K\x1b[G" + prompt + "\x1b[36m" + code + "\x1b[39m\n")
+
+
 def login():
     more = {}
     if "--passwordfile" in args:
@@ -66,6 +115,8 @@ def login():
     if "--apikey" in args:
         more["key"] = [os.environ.get("BW_CLIENTID"), os.environ.get("BW_CLIENTSECRET")]
     record(**more)
+    for question in told("prompts").split():
+        ask(question)
     todo = told("login")
     if todo == "hang":
         time.sleep(60)
@@ -74,9 +125,20 @@ def login():
     print("a session key that must not reach the terminal")
 
 
+def logout():
+    record()
+    todo = told("logout")
+    if todo == "hang":
+        time.sleep(60)
+    if todo:
+        fail(todo if todo != "silent" else "")
+
+
 if args[0] == "serve":
     serve()
 elif args[0] == "login":
     login()
+elif args[0] == "logout":
+    logout()
 else:
     record()

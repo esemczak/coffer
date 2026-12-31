@@ -16,7 +16,10 @@ struct ApiReply {
     };
     Kind kind = Unknown;
     QJsonValue data; // the reply's "data", for Ok
-    QString message; // what went wrong, otherwise
+    // What went wrong, otherwise. For Refused, Conflict and Locked it can be
+    // `bw`'s raw text, which may hold a server's whole response: never show or
+    // log it.
+    QString message;
 };
 
 // Requests to the vault. `path` comes already encoded.

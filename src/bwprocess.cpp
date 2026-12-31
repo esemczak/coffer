@@ -4,12 +4,15 @@
 #include <QFileInfo>
 #include <QPointer>
 #include <QRegularExpression>
-#include <QTimer>
 #include <QUrl>
 
+#include <algorithm>
+#include <csignal>
 #include <utility>
 
 #include <fcntl.h>
+#include <linux/close_range.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -38,7 +41,8 @@ QProcessEnvironment cleanEnvironment(const QString &dataDir) {
         if (ours.contains(name))
             environment.insert(name, ours.value(name));
     environment.insert("BITWARDENCLI_APPDATA_DIR", dataDir);
-    // A question becomes an error instead of waiting for a typed answer.
+    // A question becomes an error instead of waiting for a typed answer. Only
+    // `bw login` may ask.
     environment.insert("BW_NOINTERACTION", "true");
     return environment;
 }
@@ -76,13 +80,54 @@ QString serverAddress(const QString &text) {
     return url.toString(QUrl::FullyEncoded);
 }
 
+QString tookTooLong() {
+    return BwProcess::tr("bw took too long and was stopped.");
+}
+
+QString noConnection() {
+    return BwProcess::tr("bw did not open a private connection to Coffer.");
+}
+
+// `bw`'s questions, as they stand at the start of the last line it wrote.
+const QString twoStepPrompt = "? Two-step login code:";
+const QString newDevicePrompt = "? New device verification required. Enter OTP sent to login email:";
+const QString methodPrompt = "? Two-step login method:";
+
+// Text without the escape sequences and other control characters around it.
+QString plain(const QByteArray &bytes) {
+    static const QRegularExpression escapes("\\x1b(?:\\[[0-?]*[ -/]*[@-~]|[^\\[])|[\\x00-\\x09\\x0b-\\x1f\\x7f]");
+    return QString::fromUtf8(bytes).remove(escapes);
+}
+
+QString lastLine(const QByteArray &bytes) {
+    return plain(bytes).trimmed().section('\n', -1).trimmed();
+}
+
 } // namespace
 
+struct BwProcess::Attempt {
+    Login login;
+    std::function<void(Code)> askCode;
+    Done done;
+    QProcess *process = nullptr; // whichever `bw` runs for it now
+    enum { Listening, Asking, Answered } state = Listening;
+    QByteArray heard; // from `bw`, since the last answer
+    QStringList codes; // sent so far
+    QTimer limit;
+};
+
 BwProcess::BwProcess(const QString &dataDir, const QString &program, QObject *parent)
-    : QObject(parent), m_dataDir(dataDir), m_program(program) {}
+    : QObject(parent), m_dataDir(dataDir), m_program(program) {
+    m_startLimit.setSingleShot(true);
+    connect(&m_startLimit, &QTimer::timeout, this, [this] {
+        if (const Ready cutShort = endServe())
+            cutShort(-1, noConnection());
+    });
+}
 
 BwProcess::~BwProcess() {
     m_ready = {};
+    m_login.reset();
     m_probe.reset();
     // A killed process is gone in moments, and QProcess would wait for it (and
     // complain) in its own destructor anyway.
@@ -96,22 +141,23 @@ BwProcess::~BwProcess() {
     }
 }
 
-void BwProcess::setTimeouts(int startMs, int commandMs, int killMs) {
+void BwProcess::setTimeouts(int startMs, int commandMs, int killMs, int codeMs) {
     m_startMs = startMs;
     m_commandMs = commandMs;
     m_killMs = killMs;
+    m_codeMs = codeMs;
 }
 
 void BwProcess::start(Ready ready) {
-    const Ready cutShort = endServe();
+    const auto tellCutShort = endAll();
     m_ready = std::move(ready);
-    afterServe([this] {
+    m_startLimit.start(m_startMs);
+    afterEnding([this] {
         // Stopped, or started again, while the last one was ending?
         if (m_ready && !m_serve)
             launchServe();
     });
-    if (cutShort)
-        cutShort(-1, stopped());
+    tellCutShort();
 }
 
 void BwProcess::stop() {
@@ -119,20 +165,36 @@ void BwProcess::stop() {
         cutShort(-1, stopped());
 }
 
-void BwProcess::login(const Login &login, std::function<void(bool, QString, bool)> done) {
-    const Ready cutShort = endServe();
-    afterServe([this, login, done = std::move(done)] { runLogin(login, done); });
-    if (cutShort)
-        cutShort(-1, stopped());
+void BwProcess::login(const Login &login, std::function<void(Code)> askCode, Done done) {
+    const auto tellCutShort = endAll();
+    const auto attempt = std::make_shared<Attempt>();
+    attempt->login = login;
+    attempt->askCode = std::move(askCode);
+    attempt->done = std::move(done);
+    m_login = attempt;
+    afterEnding([this, attempt] {
+        if (m_login == attempt)
+            configureServer(attempt);
+    });
+    tellCutShort();
 }
 
-void BwProcess::logout(std::function<void()> done) {
-    const Ready cutShort = endServe();
-    afterServe([this, done = std::move(done)] {
-        runCommand({"logout"}, {}, -1, [done](const Result &) { done(); });
+void BwProcess::cancelLogin() {
+    if (m_login)
+        finishLogin(m_login, false, tr("The login was cancelled."));
+}
+
+void BwProcess::logout(Done done) {
+    const auto tellCutShort = endAll();
+    afterEnding([this, done = std::move(done)] {
+        runCommand({"logout"}, [done](bool ok, const QString &error) {
+            if (ok || error == "You are not logged in.")
+                done(true, {});
+            else
+                done(false, error.isEmpty() ? tr("bw could not log out.") : error);
+        });
     });
-    if (cutShort)
-        cutShort(-1, stopped());
+    tellCutShort();
 }
 
 QProcess *BwProcess::newProcess(const QStringList &arguments, int inheritedFd) {
@@ -143,8 +205,16 @@ QProcess *BwProcess::newProcess(const QStringList &arguments, int inheritedFd) {
     process->setStandardInputFile(QProcess::nullDevice());
     // `bw login` prints the session key, and `bw serve` may print anything.
     process->setStandardOutputFile(QProcess::nullDevice());
-    process->setChildProcessModifier([inheritedFd] {
+    process->setChildProcessModifier([inheritedFd, parent = getpid()] {
         // Between fork and exec: system calls only.
+        // `bw` must not outlive a Coffer that was killed. If that has already
+        // happened, no signal will come.
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+        if (getppid() != parent)
+            _exit(1);
+        // Nothing else of ours is for it. Marked, not closed: QProcess still
+        // needs its own pipe up to the exec.
+        close_range(3, ~0U, CLOSE_RANGE_CLOEXEC);
         const rlimit noCore{0, 0};
         setrlimit(RLIMIT_CORE, &noCore);
         if (inheritedFd >= 0)
@@ -167,7 +237,7 @@ void BwProcess::launchServe() {
     }
     int fds[2];
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) != 0) {
-        startFailed(tr("bw did not open a private connection to Coffer."));
+        startFailed(noConnection());
         return;
     }
     const int ours = fds[0], theirs = fds[1];
@@ -193,7 +263,7 @@ void BwProcess::launchServe() {
             return;
         m_serve = nullptr;
         if (m_ready)
-            startFailed(tr("bw did not open a private connection to Coffer."));
+            startFailed(noConnection());
         else
             emit died();
     });
@@ -214,10 +284,11 @@ void BwProcess::launchServe() {
             // else has already, the start ends here.
             if (m_ready && m_serve->state() != QProcess::Starting) {
                 const Ready ready = endServe();
-                ready(-1, tr("bw did not open a private connection to Coffer."));
+                ready(-1, noConnection());
             }
             return;
         }
+        m_startLimit.stop();
         const Ready ready = std::exchange(m_ready, {});
         m_probe.release()->deleteLater();
         ready(ours, {});
@@ -225,152 +296,252 @@ void BwProcess::launchServe() {
 }
 
 void BwProcess::startFailed(const QString &error) {
+    m_startLimit.stop();
     const Ready ready = std::exchange(m_ready, {});
     m_probe.reset();
     if (ready)
         ready(-1, error);
 }
 
+std::function<void()> BwProcess::endAll() {
+    const Ready start = endServe();
+    const auto login = std::exchange(m_login, {});
+    if (login)
+        end(login->process);
+    return [start, login] {
+        if (start)
+            start(-1, stopped());
+        if (login)
+            login->done(false, stopped());
+    };
+}
+
 BwProcess::Ready BwProcess::endServe() {
+    m_startLimit.stop();
     Ready cutShort = std::exchange(m_ready, {});
     m_probe.reset();
-    if (auto *process = std::exchange(m_serve, nullptr)) {
-        m_ending.append(process);
-        const auto ended = [this, process] {
-            m_ending.removeOne(process);
-            if (!m_ending.isEmpty())
-                return;
-            const QPointer<BwProcess> self(this);
-            for (const auto &next : std::exchange(m_afterServe, {}))
-                if (self)
-                    next();
-        };
-        connect(process, &QProcess::finished, this, ended);
-        // One that never ran doesn't finish.
-        connect(process, &QProcess::errorOccurred, this, [process, ended](QProcess::ProcessError error) {
-            if (error == QProcess::FailedToStart) {
-                process->deleteLater();
-                ended();
-            }
-        });
-        process->terminate();
-        QTimer::singleShot(m_killMs, process, &QProcess::kill);
-    }
+    end(std::exchange(m_serve, nullptr));
     return cutShort;
 }
 
-void BwProcess::afterServe(std::function<void()> next) {
+void BwProcess::end(QProcess *process) {
+    if (!process || process->state() == QProcess::NotRunning)
+        return;
+    m_ending.append(process);
+    const auto ended = [this, process] {
+        m_ending.removeOne(process);
+        if (!m_ending.isEmpty())
+            return;
+        const QPointer<BwProcess> self(this);
+        for (const auto &next : std::exchange(m_afterEnding, {}))
+            if (self)
+                next();
+    };
+    connect(process, &QProcess::finished, this, ended);
+    // One that never ran doesn't finish.
+    connect(process, &QProcess::errorOccurred, this, [process, ended](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            process->deleteLater();
+            ended();
+        }
+    });
+    if (process->state() == QProcess::Starting) {
+        // Not `bw` yet, but a copy of us, which would run our signal handlers.
+        process->kill();
+        return;
+    }
+    process->terminate();
+    QTimer::singleShot(m_killMs, process, &QProcess::kill);
+}
+
+void BwProcess::afterEnding(std::function<void()> next) {
     if (m_ending.isEmpty())
         next();
     else
-        m_afterServe.append(std::move(next));
+        m_afterEnding.append(std::move(next));
 }
 
-void BwProcess::runCommand(const QStringList &arguments, const QMap<QString, QString> &environment, int inheritedFd,
-                           std::function<void(Result)> done) {
+QProcess *BwProcess::runCommand(const QStringList &arguments, Done done) {
     if (!makeDataDir()) {
-        done({false, tr("Coffer can't use its data folder.")});
-        return;
+        done(false, tr("Coffer can't use its data folder."));
+        return nullptr;
     }
-    auto *process = newProcess(arguments, inheritedFd);
-    auto variables = process->processEnvironment();
-    for (auto it = environment.begin(); it != environment.end(); ++it)
-        variables.insert(it.key(), it.value());
-    process->setProcessEnvironment(variables);
-
+    auto *process = newProcess(arguments);
     connect(process, &QProcess::errorOccurred, this, [process, done](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart)
             return;
         process->deleteLater();
-        done({false, missingProgram()});
+        done(false, missingProgram());
     });
     connect(process, &QProcess::finished, this, [process, done](int code, QProcess::ExitStatus status) {
         process->deleteLater();
-        if (process->property("tookTooLong").toBool()) {
-            done({false, tr("bw took too long and was stopped.")});
-            return;
-        }
-        // The last line is its answer; notes about its files may come before.
-        const QString said = QString::fromUtf8(process->readAllStandardError()).trimmed();
-        done({status == QProcess::NormalExit && code == 0, said.section('\n', -1).trimmed()});
+        if (process->property("tookTooLong").toBool())
+            done(false, tookTooLong());
+        else
+            done(status == QProcess::NormalExit && code == 0, lastLine(process->readAllStandardError()));
     });
     QTimer::singleShot(m_commandMs, process, [process] {
         process->setProperty("tookTooLong", true);
         process->kill();
     });
     process->start();
+    return process;
 }
 
-void BwProcess::runLogin(const Login &login, std::function<void(bool, QString, bool)> done) {
-    const bool withKey = !login.clientId.isEmpty();
+void BwProcess::configureServer(const std::shared_ptr<Attempt> &attempt) {
+    const Login &login = attempt->login;
     const QString server = serverAddress(login.server);
     QString problem;
     if (server.isEmpty())
         problem = tr("The server address must start with https:// and hold no password.");
-    else if (withKey ? login.clientSecret.isEmpty() : login.email.isEmpty() || login.password.isEmpty())
+    else if (login.clientId.isEmpty() ? login.email.isEmpty() || login.password.isEmpty()
+                                      : login.clientSecret.isEmpty())
         problem = tr("Something is missing.");
     else if (!isOneLine(login.password))
         problem = tr("This password can't be passed to bw.");
     if (!problem.isEmpty()) {
-        done(false, problem, false);
+        finishLogin(attempt, false, problem);
         return;
     }
+    // Before logging in: `bw` takes it only while logged out.
+    attempt->process = runCommand({"config", "server", server}, [this, attempt](bool ok, const QString &error) {
+        if (m_login != attempt)
+            return;
+        attempt->process = nullptr;
+        if (ok)
+            launchLogin(attempt);
+        else
+            finishLogin(attempt, false, error);
+    });
+}
 
-    // The server first: `bw` takes it only while logged out.
-    runCommand({"config", "server", server}, {}, -1, [this, login, withKey, done](const Result &configured) {
-        const QString failed = tr("bw could not log in.");
-        if (!configured.ok) {
-            done(false, configured.error.isEmpty() ? failed : configured.error, false);
+void BwProcess::launchLogin(const std::shared_ptr<Attempt> &attempt) {
+    const Login &login = attempt->login;
+    const bool withKey = !login.clientId.isEmpty();
+    QStringList arguments{"login", "--raw"};
+    int pipe = -1;
+    if (withKey) {
+        arguments << "--apikey";
+    } else {
+        pipe = pipeWithLine(login.password);
+        if (pipe < 0) {
+            finishLogin(attempt, false, tr("This password can't be passed to bw."));
             return;
         }
+        arguments << "--passwordfile" << "/dev/fd/" + QString::number(pipe);
+        if (!login.method.isEmpty())
+            arguments << "--method=" + login.method;
+        arguments << "--" << login.email;
+    }
 
-        QStringList arguments{"login", "--raw"};
-        QMap<QString, QString> environment;
-        int pipe = -1;
-        if (withKey) {
-            arguments << "--apikey";
-            environment = {{"BW_CLIENTID", login.clientId}, {"BW_CLIENTSECRET", login.clientSecret}};
-        } else {
-            pipe = pipeWithLine(login.password);
-            if (pipe < 0) {
-                done(false, tr("This password can't be passed to bw."), false);
-                return;
-            }
-            arguments << "--passwordfile" << "/dev/fd/" + QString::number(pipe);
-            if (!login.method.isEmpty())
-                arguments << "--method=" + login.method;
-            if (!login.code.isEmpty())
-                arguments << "--code=" + login.code;
-            arguments << "--" << login.email;
-        }
+    auto *process = newProcess(arguments, pipe);
+    auto environment = process->processEnvironment();
+    if (withKey) {
+        environment.insert("BW_CLIENTID", login.clientId);
+        environment.insert("BW_CLIENTSECRET", login.clientSecret);
+    } else {
+        // Let it ask for codes, and read them from a pipe.
+        environment.remove("BW_NOINTERACTION");
+        process->setStandardInputFile({});
+        // It breaks its question off at this width, and hearLogin() takes the
+        // first line break for the end of the answer.
+        environment.insert("CLI_WIDTH", "10000");
+    }
+    process->setProcessEnvironment(environment);
 
-        runCommand(arguments, environment, pipe, [login, failed, done](const Result &result) {
-            if (result.ok) {
-                done(true, {}, false);
-                return;
-            }
-            QString error = result.error;
-            for (const QString &secret : {login.password, login.clientSecret, login.code})
-                if (!secret.isEmpty() && error.contains(secret))
-                    error.clear();
-            if (error.isEmpty())
-                error = failed;
-
-            const bool wantsCode = error.startsWith("Code is required");
-            if (wantsCode && !login.code.isEmpty()) {
-                // Not two-step login, whose code it had: the one mailed to
-                // confirm a new device, which `bw` takes only from a terminal.
-                done(false, tr("Bitwarden wants to confirm this new device, which bw can't do here. Use an API key."),
-                     false);
-                return;
-            }
-            // Bitwarden and Vaultwarden each have their own words for a wrong code.
-            static const QRegularExpression aboutCode("two-?step|totp|no provider selected",
-                                                      QRegularExpression::CaseInsensitiveOption);
-            const bool needsCode = wantsCode || error.contains(aboutCode);
-            done(false, wantsCode ? tr("Enter the code for two-step login.") : error, needsCode);
-        });
-        if (pipe >= 0)
-            close(pipe);
+    attempt->process = process;
+    attempt->limit.setSingleShot(true);
+    connect(&attempt->limit, &QTimer::timeout, this, [this, weak = std::weak_ptr<Attempt>(attempt)] {
+        if (const auto attempt = weak.lock())
+            finishLogin(attempt, false,
+                        attempt->state == Attempt::Asking ? tr("No code was entered in time.") : tookTooLong());
     });
+    connect(process, &QProcess::readyReadStandardError, this, [this, attempt] { hearLogin(attempt); });
+    connect(process, &QProcess::errorOccurred, this, [this, attempt, process](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart)
+            return;
+        process->deleteLater();
+        finishLogin(attempt, false, missingProgram());
+    });
+    connect(process, &QProcess::finished, this,
+            [this, attempt, process](int code, QProcess::ExitStatus status) {
+                process->deleteLater();
+                const bool ok = status == QProcess::NormalExit && code == 0;
+                // After a question, or while it repeats the answer, there is
+                // no error text, only the question and maybe the code.
+                attempt->heard += process->readAllStandardError();
+                QString error = attempt->state == Attempt::Listening ? lastLine(attempt->heard) : QString();
+                for (const QString &prompt : {twoStepPrompt, newDevicePrompt, methodPrompt})
+                    if (error.contains(prompt))
+                        error.clear();
+                finishLogin(attempt, ok, error);
+            });
+    attempt->limit.start(m_commandMs);
+    process->start();
+    if (pipe >= 0)
+        close(pipe);
+}
+
+void BwProcess::hearLogin(const std::shared_ptr<Attempt> &attempt) {
+    if (m_login != attempt)
+        return;
+    attempt->heard += attempt->process->readAllStandardError();
+    if (attempt->state == Attempt::Answered) {
+        // It draws the question again with each character of the answer, all on
+        // one line. What follows that line is new.
+        const qsizetype end = attempt->heard.indexOf('\n');
+        if (end < 0)
+            return;
+        attempt->heard.remove(0, end + 1);
+        attempt->state = Attempt::Listening;
+    }
+    if (attempt->state != Attempt::Listening)
+        return;
+
+    const QStringList lines = plain(attempt->heard).split('\n');
+    for (const QString &line : lines) {
+        if (line.startsWith(methodPrompt)) {
+            finishLogin(attempt, false,
+                        tr("This account has several two-step login methods. Choose the method to use."));
+            return;
+        }
+    }
+    const bool twoStep = lines.constLast().startsWith(twoStepPrompt);
+    if (twoStep || lines.constLast().startsWith(newDevicePrompt)) {
+        attempt->state = Attempt::Asking;
+        attempt->limit.start(m_codeMs);
+        attempt->askCode(twoStep ? Code::TwoStep : Code::NewDevice);
+    }
+}
+
+void BwProcess::sendCode(const QString &code) {
+    if (!m_login || m_login->state != Attempt::Asking)
+        return;
+    // `bw` would take a control character for a key press.
+    const QString text = code.trimmed();
+    if (text.isEmpty() || !isOneLine(text) || !std::all_of(text.begin(), text.end(), [](QChar c) { return c.isPrint(); }))
+        return;
+    m_login->state = Attempt::Answered;
+    m_login->heard.clear();
+    m_login->codes << text;
+    m_login->limit.start(m_commandMs);
+    m_login->process->write(text.toUtf8() + '\n');
+}
+
+void BwProcess::finishLogin(const std::shared_ptr<Attempt> &attempt, bool ok, const QString &error) {
+    if (m_login != attempt)
+        return;
+    // Kept: the caller's reference may be m_login itself.
+    const auto login = std::exchange(m_login, {});
+    login->limit.stop();
+    end(login->process);
+
+    QString text = ok ? QString() : error;
+    const QStringList secrets = QStringList{login->login.password, login->login.clientSecret} + login->codes;
+    for (const QString &secret : secrets)
+        if (!secret.isEmpty() && text.contains(secret))
+            text.clear();
+    if (!ok && text.isEmpty())
+        text = tr("bw could not log in.");
+    login->done(ok, text);
 }
