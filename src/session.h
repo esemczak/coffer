@@ -36,6 +36,13 @@ public:
     // Whether being logged out was asked for here, and not found at a start.
     bool logOutAsked() const { return m_logOutAsked; }
     QString stage() const; // the state's name, for QML
+    // Whose vault was opened, by what `bw` says after each unlock: its user and
+    // its server, in a form only to compare. Empty while that isn't known, and
+    // if it can't be learnt; accountTold() comes with the answer.
+    QByteArray account() const { return m_account; }
+    bool askingAccount() const { return m_askingAccount; }
+    // What a reply to GET /status says of that. Empty if anything is missing.
+    static QByteArray accountIn(const ApiReply &status);
     // What went wrong, in plain words fit to show; or empty.
     QString message() const { return m_message; }
     // The last sync failed, so the vault may be out of date.
@@ -79,6 +86,7 @@ signals:
     // Whatever came from the vault must go now.
     void aboutToLock();
     void guardedChanged();
+    void accountTold(); // or not: see account()
     // The first sync after an unlock worked: read everything again.
     void synced();
     // `email` is empty after a login with an API key.
@@ -132,5 +140,7 @@ private:
     std::function<void()> m_quitDone;
     std::function<void(const QString &)> m_passwordUse;
     bool m_logOutAsked = false;
+    QByteArray m_account;
+    bool m_askingAccount = false;
     bool m_quitting = false;
 };

@@ -155,6 +155,7 @@ Browser::Browser(VaultApi *api, Session *session, Settings *settings, QObject *p
     });
     session->setPasswordUse([this](const QString &password) { m_sealed.makeKeys(password); });
     connect(&m_sealed, &SealedDraft::made, this, &Browser::bringBack);
+    connect(session, &Session::accountTold, this, &Browser::bringBack);
     connect(session, &Session::aboutToLock, this, &Browser::lock);
     connect(session, &Session::stateChanged, this, &Browser::followSession);
     // Session syncs by itself once, right after this.
@@ -201,7 +202,7 @@ void Browser::keepDraft() {
     if (!m_editor.dirty() && doubt.isNull())
         return;
     QByteArray plain = QJsonDocument(QJsonObject{{"form", form}, {"doubt", doubt}}).toJson(QJsonDocument::Compact);
-    m_draftLost = !m_sealed.seal(plain);
+    m_draftLost = !m_sealed.seal(plain, m_session->account());
 }
 
 void Browser::followSession() {
@@ -219,17 +220,43 @@ void Browser::followSession() {
     emit changed();
 }
 
+// Whether an unlock has settled what becomes of a draft: the keys were made or
+// not, and `bw` said whose vault this is or didn't.
+bool Browser::canTell() const {
+    return m_session->state() == Session::Unlocked && m_sealed.ready() && !m_session->askingAccount();
+}
+
+// What stands in the way of a draft since then; empty if nothing does.
+QString Browser::draftProblem() const {
+    if (!canTell() || (m_sealed.canSeal() && !m_session->account().isEmpty() && (!m_sealed.waiting() || m_sealed.canOpen())))
+        return {};
+    if (m_sealed.waiting())
+        return tr("Your unsaved changes are still kept, but can't be brought back now. Lock and unlock to try again.");
+    return m_vault.changes()->editingEnabled()
+               ? tr("Unsaved changes would be lost at a lock now. Lock and unlock before you edit anything.") : QString();
+}
+
 // Once the vault was read, or could not be, and the next lock could keep it
 // again.
 void Browser::bringBack() {
-    if (!m_sealed.waiting() || !m_sealed.ready() || m_session->state() != Session::Unlocked || !(m_loaded || m_failed))
+    if (!canTell() || !(m_loaded || m_failed))
         return;
-    if (!m_sealed.canOpen()) { // a key could not be made, for lack of memory perhaps
-        m_failure = tr("Your unsaved changes are still kept, but can't be brought back now. Lock and unlock to try again.");
+    // The password alone says nothing: another account can have the same.
+    if (m_sealed.waiting() && !m_session->account().isEmpty() && !m_sealed.belongsTo(m_session->account())) {
+        m_sealed.drop();
+        m_questions.dismiss();
+        m_failure = tr("The unsaved changes were made in another account or server, so they are lost.");
         refuse(m_failure);
         return;
     }
-    std::optional<QByteArray> plain = m_sealed.open();
+    if (const QString why = draftProblem(); !why.isEmpty()) {
+        if (!std::exchange(m_problemSaid, true))
+            refuse(why);
+        return;
+    }
+    if (!m_sealed.waiting())
+        return;
+    std::optional<QByteArray> plain = m_sealed.open(m_session->account());
     const QJsonObject kept = QJsonDocument::fromJson(plain.value_or(QByteArray())).object();
     if (plain)
         SealedDraft::wipe(*plain);
@@ -255,7 +282,7 @@ void Browser::bringBack() {
 // For that moment nothing else is begun: the form would come over it, and take
 // the keys that were meant for it.
 bool Browser::waitsForDraft() {
-    if (!m_sealed.waiting() || (m_sealed.ready() && !m_sealed.canOpen()))
+    if (!m_sealed.waiting() || !draftProblem().isEmpty())
         return false;
     say(tr("Your unsaved changes are coming back. Wait a moment."));
     return true;
@@ -285,7 +312,7 @@ void Browser::forget() {
 
 void Browser::clear() {
     ++m_epoch;
-    m_loaded = m_loading = m_failed = false;
+    m_loaded = m_loading = m_failed = m_problemSaid = false;
     m_firstSync = m_syncing = m_closing = false;
     m_keys.reset();
     m_flow.forget(); // before what would answer it
@@ -356,6 +383,8 @@ QString Browser::problem() const {
         return m_failure;
     if (m_failed)
         return tr("The vault could not be read. Press gs to try again.");
+    if (const QString why = draftProblem(); !why.isEmpty())
+        return why;
     return m_vault.offline() ? tr("Syncing failed, so this may be out of date. Press gs to try again.") : QString();
 }
 

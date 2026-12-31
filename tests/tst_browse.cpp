@@ -92,7 +92,7 @@ private slots:
             paths << call.path;
         const QByteArrayList reading{"/list/object/items", "/list/object/items?archived", "/list/object/items?trash",
                                      "/list/object/items?trash&archived", "/list/object/folders"};
-        QCOMPARE(paths, QByteArrayList{"/unlock"} + reading + QByteArrayList{"/sync"} + reading);
+        QCOMPARE(paths, (QByteArrayList{"/unlock"} + reading + QByteArrayList{"/status", "/sync"} + reading));
         QCOMPARE(browser()->items()->rowCount(), 10);
         QCOMPARE(browser()->itemRow(), 0);
         QCOMPARE(browser()->pane(), int(Items));

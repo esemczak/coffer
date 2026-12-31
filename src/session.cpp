@@ -1,5 +1,7 @@
 #include "session.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 
 #include <utility>
@@ -34,6 +36,10 @@ QString Session::stage() const {
 void Session::setState(State state) {
     const bool different = m_state != state;
     m_state = state;
+    if (state != Unlocked) {
+        m_account.clear();
+        m_askingAccount = false;
+    }
     emit changed();
     if (different)
         emit stateChanged();
@@ -234,6 +240,18 @@ void Session::unlock(const QString &password) {
     stillWanted();
 }
 
+// {"object": "template", "template": {"serverUrl", "lastSync", "userEmail",
+// "userId", "status"}}. The server is null if it was never set or is
+// bitwarden.com, so that is an answer, unlike none. A status other than this one is of a login that changed
+// since: only the account that was just unlocked is open.
+QByteArray Session::accountIn(const ApiReply &status) {
+    const QJsonValue about = status.data["template"], user = about["userId"], server = about["serverUrl"];
+    if (status.kind != ApiReply::Ok || about["status"] != "unlocked" || user.toString().isEmpty()
+        || (!server.isNull() && server.toString().isEmpty()))
+        return {};
+    return QJsonDocument(QJsonArray{user, server}).toJson(QJsonDocument::Compact);
+}
+
 void Session::unlocked(const ApiReply &reply) {
     if (reply.kind == ApiReply::Ok) {
         m_offline = false;
@@ -245,11 +263,23 @@ void Session::unlocked(const ApiReply &reply) {
             if (!m_offline)
                 emit synced();
         });
-        const auto stillOpen = current([this, synchronised] {
+        const auto told = current([this](const ApiReply &status) {
+            m_account = accountIn(status);
+            m_askingAccount = false;
+            emit accountTold();
+        });
+        const auto askAccount = current([this, told] {
+            // Not what it said at its start: the login can change while the
+            // vault is locked, by another process with the same data folder.
+            m_engine->api()->call("GET", "/status", std::nullopt, told);
+        });
+        const auto synchronise = current([this, synchronised] {
             m_engine->api()->call("POST", "/sync", std::nullopt, synchronised);
         });
+        m_askingAccount = true;
         setState(Unlocked);
-        stillOpen();
+        askAccount();
+        synchronise();
         return;
     }
     if (reply.kind == ApiReply::Unknown) {

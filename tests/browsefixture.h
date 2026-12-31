@@ -133,6 +133,7 @@ protected:
         m_signals = std::make_unique<LockSignals>(LockSignals::Sources());
         for (const char *path : {"POST /unlock", "POST /sync", "POST /lock"})
             api().reply(path, {ApiReply::Ok, {}, {}});
+        api().reply("GET /status", statusReply());
         for (const char *id : {"alpha", "guarded"})
             api().reply(QByteArray("GET /object/totp/") + id,
                         {ApiReply::Ok, QJsonObject{{"object", "string"}, {"data", Fake::code}}, {}});

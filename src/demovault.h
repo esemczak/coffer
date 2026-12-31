@@ -18,6 +18,13 @@ public:
     void call(const QByteArray &method, const QByteArray &path, const std::optional<QJsonObject> &body,
               Done done) override;
     void lock() { m_open = false; }
+    // Whose vault this is from now on. The server is null for bitwarden.com.
+    void setAccount(const QString &user, const QJsonValue &server) {
+        m_user = user;
+        m_serverUrl = server;
+    }
+    // For tests: what GET /status answers in place of that.
+    void setStatus(std::optional<ApiReply> reply) { m_status = std::move(reply); }
 
     // For tests, what another device does: these fields of the item change, or
     // with none it is deleted for good. Seen after the next sync.
@@ -47,5 +54,8 @@ private:
     QTimer m_timer;
     QQueue<Request> m_waiting;
     Contents m_server, m_here;
+    QString m_user = "00c0ffe0-0000-0000-0000-00000000a001";
+    QJsonValue m_serverUrl;
+    std::optional<ApiReply> m_status;
     bool m_open = false, m_losing = false, m_dropping = false;
 };

@@ -142,8 +142,11 @@ private slots:
         QCOMPARE(m_engine->vault.bodies.last(), (QJsonObject{{"password", password}}));
         m_engine->vault.release();
         QCOMPARE(m_session->state(), Session::Unlocked);
-        QCOMPARE(m_engine->log, (QStringList{"check", "start", "POST /unlock", "GET /first", "POST /sync"}));
+        QCOMPARE(m_engine->log, (QStringList{"check", "start", "POST /unlock", "GET /first", "GET /status", "POST /sync"}));
         m_engine->vault.release();
+        QVERIFY(m_session->askingAccount() && m_session->account().isEmpty());
+        m_engine->vault.release();
+        QVERIFY(!m_session->askingAccount() && !m_session->account().isEmpty());
         QCOMPARE(synced.count(), 0);
         QVERIFY(!m_session->offline());
         m_engine->vault.release();
@@ -151,6 +154,66 @@ private slots:
         QCOMPARE(m_session->offline(), !works);
         QCOMPARE(synced.count(), works ? 1 : 0);
         QCOMPARE(m_session->message(), QString());
+    }
+
+    void accountIsReadFromTheStatus() {
+        const QByteArray mine = Session::accountIn(statusReply());
+        QVERIFY(!mine.isEmpty());
+        QCOMPARE(Session::accountIn(statusReply()), mine);
+        const QByteArray other = Session::accountIn(statusReply("user-2")),
+                         elsewhere = Session::accountIn(statusReply("user-1", "https://a.example"));
+        QVERIFY(!other.isEmpty() && !elsewhere.isEmpty());
+        QVERIFY(other != mine && elsewhere != mine && other != elsewhere);
+
+        const auto changed = [](const std::function<void(QJsonObject &)> &change) {
+            ApiReply reply = statusReply("user-1", "https://a.example");
+            QJsonObject data = reply.data.toObject(), about = data["template"].toObject();
+            change(about);
+            data["template"] = about;
+            reply.data = data;
+            return Session::accountIn(reply);
+        };
+        QCOMPARE(changed([](QJsonObject &about) { about["lastSync"] = "2026-06-01T10:00:00.000Z"; about["userEmail"] = "x"; }),
+                 elsewhere); // neither tells whose it is
+        for (const char *field : {"userId", "serverUrl", "status"})
+            QVERIFY2(changed([&](QJsonObject &about) { about.remove(field); }).isEmpty(), field);
+        for (const QJsonValue &wrong : QList<QJsonValue>{QJsonValue::Null, "", 7, QJsonObject()})
+            QVERIFY(changed([&](QJsonObject &about) { about["userId"] = wrong; }).isEmpty());
+        for (const QJsonValue &wrong : QList<QJsonValue>{"", 7, QJsonObject()})
+            QVERIFY(changed([&](QJsonObject &about) { about["serverUrl"] = wrong; }).isEmpty());
+        // Then it is not the account that was just unlocked.
+        for (const char *status : {"locked", "unauthenticated", "new"})
+            QVERIFY2(changed([&](QJsonObject &about) { about["status"] = status; }).isEmpty(), status);
+        for (const ApiReply::Kind kind : {ApiReply::Unknown, ApiReply::Refused, ApiReply::Locked}) {
+            ApiReply reply = statusReply();
+            reply.kind = kind;
+            QVERIFY(Session::accountIn(reply).isEmpty());
+        }
+        QVERIFY(Session::accountIn({ApiReply::Ok, {}, {}}).isEmpty());
+        QVERIFY(Session::accountIn({ApiReply::Ok, statusReply().data["template"], {}}).isEmpty());
+    }
+
+    // Known until the lock is told of, and read anew at each unlock.
+    void accountGoesWithTheLock() {
+        QByteArray atTheLock;
+        connect(m_session.get(), &Session::aboutToLock, this, [&] { atTheLock = m_session->account(); });
+        m_session->begin();
+        m_session->unlock(password);
+        const QByteArray mine = m_session->account();
+        QCOMPARE(mine, Session::accountIn(statusReply()));
+        m_session->lock();
+        QCOMPARE(atTheLock, mine);
+        QVERIFY(m_session->account().isEmpty());
+        QSignalSpy told(m_session.get(), &Session::accountTold);
+        m_engine->vault.replies["GET /status"] = {ApiReply::Unknown, {}, {}};
+        m_session->unlock(password);
+        QCOMPARE(told.size(), 1);
+        QVERIFY(m_session->account().isEmpty() && !m_session->askingAccount());
+        QCOMPARE(m_session->state(), Session::Unlocked);
+        m_session->lock();
+        m_engine->vault.replies["GET /status"] = statusReply("user-2");
+        m_session->unlock(password);
+        QCOMPARE(m_session->account(), Session::accountIn(statusReply("user-2")));
     }
 
     void lockedByAListenerIsNotSynced() {
@@ -501,8 +564,10 @@ private slots:
         m_session->begin();
         m_engine->vault.hold = true;
         m_session->unlock(password);
-        if (syncing)
-            m_engine->vault.release();
+        if (syncing) {
+            m_engine->vault.release(); // the unlock
+            m_engine->vault.release(); // the account
+        }
         m_session->lock();
         QCOMPARE(m_session->state(), Session::Locked);
         QCOMPARE(m_engine->log.last(), QString("POST /lock"));

@@ -59,6 +59,7 @@ public:
     bool loaded() const { return m_loaded > m_cleared; }
 
     VaultChanges *changes() { return m_changes.get(); }
+    const VaultChanges *changes() const { return m_changes.get(); }
     // The last sync failed. Then nothing can be changed. Known from the syncs
     // made here; Session makes one of its own.
     bool offline() const { return m_offline; }

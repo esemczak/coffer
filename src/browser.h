@@ -208,6 +208,8 @@ private:
     void keepDraft();
     void bringBack();
     void followSession();
+    bool canTell() const;
+    QString draftProblem() const;
     bool waitsForDraft();
     bool formIsKept();
 
@@ -280,6 +282,7 @@ private:
 
     int m_epoch = 0; // raised by clear()
     bool m_draftLost = false; // at the last lock, or as nobody was logged in any more
+    bool m_problemSaid = false; // draftProblem(), since the unlock
     Session::State m_sessionWas = Session::Starting;
     bool m_unlocking = false;
     bool m_loaded = false, m_loading = false, m_failed = false;

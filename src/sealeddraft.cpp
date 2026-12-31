@@ -95,15 +95,16 @@ void SealedDraft::makeKeys(const QString &password) {
     const auto given = std::make_shared<Password>();
     given->text = password.toUtf8();
     if (const QByteArray salt = randomBytes(saltSize); !salt.isEmpty())
-        m_key = make(salt, given);
+        m_key = make(salt, m_work, given);
     if (waiting())
-        m_opening = make(m_sealed.first(qMin(m_sealed.size(), qsizetype(saltSize))), given);
+        m_opening = make(m_sealed.first(qMin(m_sealed.size(), qsizetype(saltSize))), m_openingWork, given);
 }
 
-std::shared_ptr<SealedDraft::Key> SealedDraft::make(const QByteArray &salt, const std::shared_ptr<Password> &password) {
+std::shared_ptr<SealedDraft::Key> SealedDraft::make(const QByteArray &salt, quint64 work,
+                                                    const std::shared_ptr<Password> &password) {
     const auto key = std::make_shared<Key>();
     key->salt = salt;
-    m_pool.start([this, key, password, work = m_work] {
+    m_pool.start([this, key, password, work] {
         if (!key->wanted)
             return;
         key->state = derive(password->text, key->salt, work, key->bytes) ? Key::Made : Key::Failed;
@@ -129,11 +130,11 @@ bool SealedDraft::ready() const {
 
 // What is kept
 
-bool SealedDraft::seal(QByteArray &plain) {
+bool SealedDraft::seal(QByteArray &plain, const QByteArray &owner) {
     drop();
     const auto encrypted = [&]() -> QByteArray {
         const QByteArray nonce = randomBytes(nonceSize);
-        if (!m_key || m_key->state != Key::Made || nonce.isEmpty() || plain.isEmpty() || plain.size() > INT_MAX / 2)
+        if (!canSeal() || owner.isEmpty() || nonce.isEmpty() || plain.isEmpty() || plain.size() > INT_MAX / 2)
             return {};
         const Cipher cipher(EVP_CIPHER_fetch(nullptr, "AES-256-GCM", nullptr));
         const CipherContext context(EVP_CIPHER_CTX_new());
@@ -141,6 +142,8 @@ bool SealedDraft::seal(QByteArray &plain) {
         int size = 0, rest = 0;
         const bool done = cipher && context
             && EVP_EncryptInit_ex2(context.get(), cipher.get(), m_key->bytes, bytesOf(nonce), nullptr) == 1
+            // Without an output it is additional data: bound to the text, and not kept in it.
+            && EVP_EncryptUpdate(context.get(), nullptr, &size, bytesOf(owner), int(owner.size())) == 1
             && EVP_EncryptUpdate(context.get(), bytesOf(text), &size, bytesOf(std::as_const(plain)), int(plain.size())) == 1
             && size == text.size() // a stream cipher, so nothing is left for the end
             && EVP_EncryptFinal_ex(context.get(), bytesOf(text) + size, &rest) == 1 && rest == 0
@@ -149,19 +152,25 @@ bool SealedDraft::seal(QByteArray &plain) {
     };
     m_sealed = encrypted();
     wipe(plain);
+    m_owner = waiting() ? owner : QByteArray();
     return waiting();
 }
 
-bool SealedDraft::canOpen() const {
-    return waiting() && m_key && m_key->state == Key::Made && m_opening && m_opening->state == Key::Made;
+bool SealedDraft::canSeal() const {
+    return m_key && m_key->state == Key::Made;
 }
 
-std::optional<QByteArray> SealedDraft::open() {
+bool SealedDraft::canOpen() const {
+    return waiting() && canSeal() && m_opening && m_opening->state == Key::Made;
+}
+
+std::optional<QByteArray> SealedDraft::open(const QByteArray &owner) {
     if (!canOpen())
         return std::nullopt;
     const QByteArray sealed = std::exchange(m_sealed, {});
     const auto key = std::exchange(m_opening, {});
-    if (sealed.size() <= headSize || sealed.size() > INT_MAX)
+    m_owner.clear();
+    if (owner.isEmpty() || sealed.size() <= headSize || sealed.size() > INT_MAX)
         return std::nullopt;
     const Cipher cipher(EVP_CIPHER_fetch(nullptr, "AES-256-GCM", nullptr));
     const CipherContext context(EVP_CIPHER_CTX_new());
@@ -170,6 +179,7 @@ std::optional<QByteArray> SealedDraft::open() {
     int size = 0, rest = 0;
     const bool done = cipher && context
         && EVP_DecryptInit_ex2(context.get(), cipher.get(), key->bytes, from + saltSize, nullptr) == 1
+        && EVP_DecryptUpdate(context.get(), nullptr, &size, bytesOf(owner), int(owner.size())) == 1
         && EVP_DecryptUpdate(context.get(), bytesOf(plain), &size, from + headSize, int(plain.size())) == 1
         && size == plain.size()
         && EVP_CIPHER_CTX_ctrl(context.get(), EVP_CTRL_AEAD_SET_TAG, tagSize, tag.data()) == 1
@@ -183,4 +193,5 @@ std::optional<QByteArray> SealedDraft::open() {
 
 void SealedDraft::drop() {
     m_sealed.clear();
+    m_owner.clear();
 }
