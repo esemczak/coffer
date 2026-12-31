@@ -2,7 +2,7 @@
 
 A Bitwarden client for [Omarchy](https://omarchy.org), driven from the keyboard with nvim's keys. It shows folders and item types, finds, copies and edits, fits any window width, and follows the Omarchy theme.
 
-Coffer leaves the encryption of your vault, and all contact with Bitwarden, to Bitwarden's own command-line tool, `bw`. It runs `bw` in the background and talks to it over a private connection that no other program can use. No network port is opened. The one thing Coffer encrypts itself is an unsaved form while the vault is locked, and that only in memory.
+Coffer leaves the encryption of your vault, and all contact with Bitwarden, to Bitwarden's own command-line tool, `bw`. It runs `bw` in the background and talks to it over a private connection that no other program can use. No network port is opened. The one thing Coffer encrypts itself is an unsaved form, to keep it through a lock, and that only in memory.
 
 It works with bitwarden.com, bitwarden.eu and servers of your own.
 
@@ -118,8 +118,8 @@ The settings (`g,`) are: editing, the minutes until it locks (15 at first), effe
 ## How secrets are handled
 
 - The master password goes to `bw` through a pipe or the private connection, never on a command line, and is never stored. An API key is given to `bw` in the environment of that one login.
-- The vault locks after 15 minutes in which nobody used the computer, when the screen locks, before sleep, and on quit. Closing the window quits.
-- Unsaved changes in the form are kept through a lock, encrypted in memory, until you unlock. Quitting loses them.
+- The vault locks after 15 minutes in which nobody used the computer, when the screen locks, before sleep, and on quit. Closing the window quits, and asks first if there are unsaved changes.
+- Unsaved changes in the form are kept through a lock, or if `bw` stops by itself, encrypted and only in memory. They come back when you unlock. If they can't be kept or brought back, Coffer says so.
 - Secrets are dots until you show them, and always 12, so their length stays private. Items with master password re-prompt ask first.
 - A copied secret is marked so that Omarchy's clipboard history leaves it out, and is cleared after 30 seconds, on lock and on quit.
 - Secrets are never written to logs, temporary files or error messages. Core dumps are off for Coffer and `bw`.
@@ -133,6 +133,7 @@ The settings (`g,`) are: editing, the minutes until it locks (15 at first), effe
 - Items shared by an organisation can be viewed and copied, not changed. The contents of SSH keys can't be edited, and archived items can't be changed.
 - Archived items need Bitwarden's premium. Without it, or once it has ended, `bw` doesn't list them, so Coffer can't show them, not even in the trash. They are still in your vault: look in Bitwarden's web vault.
 - Without a connection you can read and copy, but not save.
+- Quitting or logging out loses unsaved changes: they are never written to disk.
 - Coffer clears secrets as soon as it can, but Qt can't promise that every copy of one is wiped from memory.
 - Accounts that need Duo or a passkey to log in must use the API key.
 - One account at a time. No Sends, no import or export, no filling in of forms in the browser.
