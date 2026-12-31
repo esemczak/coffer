@@ -15,7 +15,7 @@ public:
         None, Pending, Down, Up, Top, Bottom, HalfDown, HalfUp, PaneLeft, PaneRight, Open, Search, SearchAll, NextHit,
         PrevHit, Copy, CopyPassword, CopyUser, CopyCode, CopyNotes, Reveal, Drawer, New, Edit, Rename, Move, Favourite,
         Delete, Undo, Restore, DeleteForever, OpenUrl, OpenUrlAndCopy, EnterText, SelectText, SelectLines, NewInside,
-        Sync, Lock, ToggleTerminal, ToggleEffects, Help, Cancel
+        Sync, Lock, Settings, ToggleTerminal, ToggleEffects, Help, Cancel
     };
     struct Result {
         Action action;

@@ -11,6 +11,10 @@ Item {
     property string back
     property string backName
     signal backClicked()
+    // Something to do here with the mouse, or empty.
+    property string action
+    property string actionName // of the button, for tests
+    signal actionClicked()
     readonly property real start: 14 + (back === "" ? 0 : button.implicitWidth + 10)
 
     height: 34
@@ -53,12 +57,20 @@ Item {
     }
     Mono {
         id: aside
-        anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
+        anchors { right: parent.right; rightMargin: 14 + (deed.visible ? deed.width + 12 : 0); verticalCenter: parent.verticalCenter }
         width: Math.min(implicitWidth, head.width * 0.55)
         text: head.note
         color: theme.dim
         elide: Text.ElideRight
         font.pixelSize: 11
+    }
+    TextButton {
+        id: deed
+        objectName: head.actionName
+        anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
+        visible: head.action !== ""
+        text: head.action
+        onClicked: head.actionClicked()
     }
     Rectangle {
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }

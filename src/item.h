@@ -42,6 +42,7 @@ public:
     bool trashed() const { return m_trashed; }
     bool shared() const { return m_shared; }
 
+    static bool canMake(int type) { return type == 0 || (type >= Login && type <= Identity); } // 0 for any
     bool canEdit() const;     // its contents
     bool canOrganise() const; // folder, favourite and trash
 

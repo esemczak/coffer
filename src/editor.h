@@ -50,8 +50,12 @@ public:
     // Saves the draft and says once whether that worked, with a sentence to
     // show, which may be empty. The draft can go at any time before that, as
     // when the vault is locked: hold it with a QPointer. It may be rebased, but
-    // must not be touched once this was told that it is saved.
+    // must not be touched once this was told that it is saved. If it is dirty
+    // even so, not all of it was, and the form says so and stays.
     using Saver = std::function<void(Draft *, std::function<void(bool saved, QString message)>)>;
+    // Lets somebody choose a folder: the row's label, the folder's id now, and
+    // what gets the new one, which may be empty for none.
+    using FolderPicker = std::function<void(const QString &, const QString &, std::function<void(const QString &)>)>;
     // Every folder's id and whole name, in order.
     using Folders = std::function<QList<std::pair<QString, QString>>()>;
 
@@ -61,12 +65,14 @@ public:
     void setSaver(Saver saver) { m_saver = std::move(saver); }
     void setFolders(Folders folders) { m_folders = std::move(folders); }
 
+    void setFolderPicker(FolderPicker picker) { m_folderPicker = std::move(picker); }
+
     // Why this item can't be edited here, or empty.
     static QString whyNot(const Item &item);
 
     // Neither does anything while a form is open. `field` is the Item::Field to
     // start on, or empty.
-    void edit(const Item &item, const QString &field);
+    void edit(std::shared_ptr<Draft> draft, const QString &field);
     // Asks for the type if it is 0.
     void create(int type, const QString &folderId);
     // Runs `then` once the form is closed: now if nothing is unsaved, or after
@@ -134,7 +140,7 @@ private:
         QVariant link;       // what it was linked to, before it became another kind
     };
 
-    void open(std::unique_ptr<Draft> draft, const QString &path);
+    void open(std::shared_ptr<Draft> draft, const QString &path);
     void close();
     void closeAndGoOn(); // with what waited for that
     void update();
@@ -170,11 +176,12 @@ private:
 
     Saver m_saver;
     Folders m_folders;
+    FolderPicker m_folderPicker;
     ChoiceBox m_choices;
     Generator m_generator;
     RowModel m_model;
 
-    std::unique_ptr<Draft> m_draft;
+    std::shared_ptr<Draft> m_draft; // the only one who keeps it
     int m_type = 0;
     bool m_reprompt = false;
     QList<std::pair<QString, QString>> m_folderNames;
@@ -194,6 +201,7 @@ private:
     QString m_pending;
 
     bool m_saving = false;
+    bool m_closing = false; // once that save is done
     bool m_leaving = false; // the question before leaving is there
     QList<Then> m_after;    // for when the form is closed
     QString m_problem;

@@ -1,0 +1,229 @@
+#include "editflow.h"
+
+#include <QDateTime>
+#include <QLocale>
+#include <utility>
+
+#include "choicebox.h"
+#include "conflict.h"
+#include "editor.h"
+#include "itemactions.h"
+#include "vault.h"
+
+EditFlow::EditFlow(Vault *vault, ChoiceBox *questions, Conflict *conflict, QObject *parent)
+    : QObject(parent), m_vault(vault), m_questions(questions), m_conflict(conflict) {}
+
+void EditFlow::forget() {
+    ++m_reads;
+    ++m_saves;
+    m_reading.reset();
+    m_doubt.reset();
+    m_draft = nullptr;
+    m_done = {};
+    m_asking = false;
+    m_conflict->forget();
+}
+
+// Into the form
+
+void EditFlow::open(const QString &id, const QString &field) {
+    if (m_reading && m_reading->id == id) {
+        *m_reading = {id, field};
+        emit said(tr("Reading the item…"), false);
+        return;
+    }
+    m_reading = {id, field};
+    emit said(tr("Reading the item…"), false);
+    m_vault->changes()->startEdit(id, [self = QPointer<EditFlow>(this), read = ++m_reads](std::unique_ptr<Draft> draft,
+                                                                                         const QString &message) {
+        if (!self || self->m_reads != read)
+            return;
+        const Reading was = *std::exchange(self->m_reading, std::nullopt);
+        emit self->changed();
+        if (!self || !was.wanted)
+            return;
+        if (draft)
+            emit self->ready(std::move(draft), was.field);
+        else
+            emit self->said(message, true);
+    });
+}
+
+void EditFlow::giveUp() {
+    if (m_reading)
+        m_reading->wanted = false;
+    emit changed();
+}
+
+// Back into the vault
+
+void EditFlow::save(Draft *draft, Done done) {
+    m_draft = draft;
+    m_done = std::move(done);
+    m_wasNew = draft->isNew();
+    m_merges = 0;
+    m_rebased = false;
+    if (m_doubt && m_doubt->draft == draft && draft->isNew()) {
+        // It may be there already: looks, and sends nothing.
+        m_vault->changes()->recheck(draft, m_doubt->attempt, report(true));
+        return;
+    }
+    m_doubt.reset();
+    send();
+}
+
+void EditFlow::send() {
+    if (m_draft)
+        m_vault->changes()->save(m_draft, report(false));
+}
+
+VaultChanges::Report EditFlow::report(bool again) {
+    return [self = QPointer<EditFlow>(this), save = ++m_saves, again](const VaultChanges::Outcome &outcome) {
+        if (self && self->m_saves == save && self->m_draft)
+            self->settle(outcome, again);
+    };
+}
+
+// `again` if this only looked for what an earlier save did.
+void EditFlow::settle(const VaultChanges::Outcome &outcome, bool again) {
+    switch (outcome.result) {
+    case VaultChanges::Saved: {
+        const QPointer<EditFlow> self(this);
+        m_doubt.reset();
+        emit saved(outcome.id, m_wasNew);
+        if (self)
+            finish(true, {});
+        break;
+    }
+    case VaultChanges::Conflict:
+        merge(outcome.comparison, outcome.message);
+        break;
+    case VaultChanges::Refused:
+        finish(false, outcome.message);
+        break;
+    case VaultChanges::Unknown:
+        if (!m_draft->isNew()) {
+            finish(false, outcome.message);
+            break;
+        }
+        m_doubt = Doubt{m_draft, outcome.known};
+        if (outcome.looked && (again || !outcome.candidates.isEmpty()))
+            askWhich(outcome.candidates);
+        else
+            finish(false, outcome.message + ' ' + tr("Saving again first looks whether it is there."));
+        break;
+    }
+}
+
+void EditFlow::merge(const std::optional<Draft::Comparison> &comparison, const QString &message) {
+    const QString kept = tr("Your changes are kept here, unsaved.");
+    if (!comparison) {
+        finish(false, message);
+        return;
+    }
+    // Shared, archived or in the trash since: no answer could be saved.
+    if (const QString why = Editor::whyNot(Item(comparison->theirs())); !why.isEmpty()) {
+        finish(false, tr("This item was changed elsewhere since you opened it.") + ' ' + why + ' ' + kept);
+        return;
+    }
+    if (comparison->differences().isEmpty()) {
+        if (++m_merges > 3)
+            finish(false, tr("This item keeps changing elsewhere, so nothing was saved. Try again in a moment."));
+        else
+            rebase(*comparison, {});
+        return;
+    }
+    QList<Draft::Difference> differences = comparison->differences();
+    for (Draft::Difference &one : differences) {
+        if (one.path != "folderId")
+            continue;
+        for (QString *side : {&one.mine, &one.theirs})
+            *side = side->isEmpty() ? tr("No folder") : m_vault->hasFolder(*side) ? m_vault->folderName(*side)
+                                                                                  : tr("A folder that is not here");
+    }
+    m_asking = true;
+    m_conflict->ask(differences,
+                    [this, comparison](const QStringList &keepMine) {
+                        m_asking = false;
+                        m_merges = 0;
+                        rebase(*comparison, keepMine);
+                    },
+                    [this, kept] { finish(false, tr("Nothing was saved.") + ' ' + kept); });
+    emit changed();
+}
+
+void EditFlow::rebase(const Draft::Comparison &comparison, const QStringList &keepMine) {
+    if (!m_draft)
+        return;
+    if (!m_draft->rebase(comparison, keepMine)) {
+        finish(false, tr("Nothing was saved, as the form was changed meanwhile. Save again."));
+        return;
+    }
+    m_rebased = true;
+    m_doubt.reset(); // it is an edit of that item now
+    if (const QString why = Editor::whyNot(Item(m_draft->toJson())); !why.isEmpty())
+        finish(false, why + ' ' + tr("Your changes are kept here, unsaved."));
+    else
+        send();
+}
+
+// A new item whose save had no answer.
+void EditFlow::askWhich(const QStringList &candidates) {
+    QStringList options;
+    for (const QString &id : candidates) {
+        const Item *const item = m_vault->item(id);
+        QStringList about{item->name(), item->subtitle(), m_vault->folderName(item->folderId())};
+        const QDateTime made = QDateTime::fromString(item->json().value("creationDate").toString(), Qt::ISODateWithMs);
+        if (made.isValid())
+            about << QLocale().toString(made.toLocalTime(), QLocale::ShortFormat);
+        about.removeAll(QString());
+        options << tr("It is this one: %1").arg(ItemActions::oneLine(about.join(", ")));
+    }
+    const int none = int(options.size());
+    options << (candidates.isEmpty() ? tr("Save it again, though that may make a second item")
+                                     : tr("It is none of these: save it again, though that may make a second item"))
+            << tr("Go back to the form");
+    m_asking = true;
+    m_questions->ask({tr("Was it saved?"),
+                      candidates.isEmpty()
+                          ? tr("No answer came when this new item was saved. It is not in the vault now, but may still turn up.")
+                          : tr("No answer came when this new item was saved, and something with its name has turned up since."),
+                      options, none + 1,
+                      [this, candidates, none](int answer) {
+                          m_asking = false;
+                          if (answer < none) {
+                              isThisOne(candidates[answer]);
+                          } else if (answer == none) {
+                              m_doubt.reset();
+                              send();
+                          } else {
+                              finish(false, tr("It is not known whether this item was saved. It is kept here."));
+                          }
+                      },
+                      [this] { finish(false, tr("It is not known whether this item was saved. It is kept here.")); }});
+    emit changed();
+}
+
+void EditFlow::isThisOne(const QString &id) {
+    const Item *const item = m_vault->item(id);
+    if (!m_draft)
+        return;
+    if (!item)
+        finish(false, tr("The item is no longer here."));
+    else
+        merge(m_draft->compare(item->json()),
+              tr("That item can't be compared with this one, so nothing was saved.") + ' '
+                  + tr("Your changes are kept here, unsaved."));
+}
+
+void EditFlow::finish(bool saved, const QString &message) {
+    ++m_saves;
+    m_asking = false;
+    m_draft = nullptr;
+    const QPointer<EditFlow> self(this);
+    const bool changed = std::exchange(m_rebased, false);
+    if (const Done done = std::exchange(m_done, {}))
+        done(saved, message);
+    if (self && changed)
+        emit rebased();
+}

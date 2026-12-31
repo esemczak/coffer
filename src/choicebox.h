@@ -39,6 +39,7 @@ public:
 
 signals:
     void changed();
+    void scrolled(int halfPages); // a long text
 
 private:
     void moveTo(int row);

@@ -36,6 +36,9 @@ Item {
         back: pane.foldersAway ? "≡" : ""
         backName: qsTr("Folders")
         onBackClicked: pane.browser.goTo(0)
+        action: pane.browser.canMake ? qsTr("new") : ""
+        actionName: "newItem"
+        onActionClicked: pane.browser.newItem()
     }
     SearchLine {
         id: search

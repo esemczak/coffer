@@ -27,7 +27,7 @@ Overlay {
     Mono {
         width: parent.width
         visible: !ask.over
-        text: qsTr("This item asks for your master password before its secrets are shown or copied.")
+        text: qsTr("This item asks for your master password before its secrets are shown or copied, and before it is changed or deleted.")
         wrapMode: Text.Wrap
     }
     LineField {

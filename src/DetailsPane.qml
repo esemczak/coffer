@@ -77,6 +77,9 @@ Item {
         back: pane.alone ? "‹" : ""
         backName: qsTr("Back to the items")
         onBackClicked: pane.browser.goTo(1)
+        action: pane.browser.canEdit ? qsTr("edit") : ""
+        actionName: "editItem"
+        onActionClicked: pane.browser.editItem()
     }
     Flickable {
         id: list

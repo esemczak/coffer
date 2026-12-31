@@ -1,11 +1,11 @@
 #include "browser.h"
 
 #include <QQmlEngine>
-#include <QSignalBlocker>
 
 #include <algorithm>
 #include <utility>
 
+#include "vaultchanges.h"
 #include "vimfield.h"
 
 namespace {
@@ -53,11 +53,34 @@ QString rowKey(const Filter &filter) {
     return filter.type && filter.place == Filter::All ? typeKey(filter) : placeKey(filter);
 }
 
+// Those that change the vault.
+bool isEditing(ListKeys::Action action) {
+    switch (action) {
+    case ListKeys::New:
+    case ListKeys::NewInside:
+    case ListKeys::Edit:
+    case ListKeys::Rename:
+    case ListKeys::Move:
+    case ListKeys::Favourite:
+    case ListKeys::Delete:
+    case ListKeys::Undo:
+    case ListKeys::Restore:
+    case ListKeys::DeleteForever:
+        return true;
+    default:
+        return false;
+    }
+}
+
 } // namespace
 
 Browser::Browser(VaultApi *api, Session *session, Settings *settings, QObject *parent)
     : QObject(parent), m_session(session), m_settings(settings), m_vault(api), m_terminal(&m_vault),
-      m_actions(api, session, &m_vault, &m_terminal), m_editor(api) {
+      m_actions(api, session, &m_vault, &m_terminal), m_editor(api),
+      m_picker([this](const QString &search) { return m_vault.folders(search); },
+               [this](const QString &name, auto done) { m_organiser.createFolder(name, done); }),
+      m_settingsBox(settings, &m_questions), m_flow(&m_vault, &m_questions, &m_conflict),
+      m_organiser(&m_vault, &m_terminal, &m_questions, &m_picker, &m_names) {
     qmlRegisterType<VimField>("Coffer", 1, 0, "VimField");
     connect(&m_vault, &Vault::changed, this, &Browser::refresh);
     connect(item(), &OpenItem::changed, this, &Browser::updateFields);
@@ -72,13 +95,51 @@ Browser::Browser(VaultApi *api, Session *session, Settings *settings, QObject *p
         if (towards)
             moveBy(towards);
     });
-    m_editor.setFolders([this] { return folderNames(); });
+    m_editor.setFolders([this] { return m_vault.folders(); });
+    m_editor.setSaver([this](Draft *draft, EditFlow::Done done) { m_flow.save(draft, std::move(done)); });
+    m_editor.setFolderPicker([this](const QString &heading, const QString &current, auto chosen) {
+        m_picker.ask({heading, current, std::move(chosen)});
+    });
     connect(&m_editor, &Editor::changed, this, &Browser::changed);
     connect(&m_editor, &Editor::openChanged, this, &Browser::showForm);
     connect(&m_editor, &Editor::copying, &m_actions, &ItemActions::copyFromForm);
     connect(&m_editor, &Editor::said, this, [this](const QString &message, bool refused) {
         refused ? refuse(message) : say(message);
     });
+    const auto tell = [this](const QString &message, bool refused) { refused ? refuse(message) : say(message); };
+    connect(&m_questions, &ChoiceBox::changed, this, &Browser::changed);
+    connect(&m_conflict, &Conflict::changed, this, &Browser::changed);
+    connect(&m_names, &NameBox::changed, this, &Browser::changed);
+    connect(&m_picker, &FolderPicker::changed, this, &Browser::changed);
+    connect(&m_picker, &FolderPicker::ended, this, &Browser::refuse);
+    connect(&m_settingsBox, &SettingsBox::changed, this, &Browser::changed);
+    connect(&m_settingsBox, &SettingsBox::effectsTurned, &m_terminal, &TerminalLog::effectsTurned);
+    connect(settings, &Settings::changed, this, &Browser::changed);
+    connect(&m_flow, &EditFlow::changed, this, &Browser::changed);
+    connect(&m_flow, &EditFlow::said, this, tell);
+    connect(&m_flow, &EditFlow::ready, this, &Browser::openForm);
+    connect(&m_flow, &EditFlow::rebased, &m_editor, &Editor::rebased);
+    connect(&m_flow, &EditFlow::saved, this, &Browser::showSaved);
+    connect(&m_organiser, &Organiser::changed, this, [this] {
+        emit changed();
+        closeWhenDone();
+    });
+    connect(&m_organiser, &Organiser::said, this, tell);
+    connect(&m_organiser, &Organiser::failed, this, [this](const QString &message) {
+        m_failure = message;
+        m_closing = false; // so that somebody sees it
+    });
+    connect(&m_organiser, &Organiser::worked, this, [this] { m_failure.clear(); });
+    connect(&m_organiser, &Organiser::itemBack, this, [this](const QString &id) {
+        if (items()->rowOf(id) >= 0 && !panelOpen() && !m_editor.busy())
+            showItem(id);
+    });
+    connect(&m_organiser, &Organiser::folderMade, this, &Browser::showFolder);
+    connect(&m_organiser, &Organiser::folderRenamed, this, [this](const QString &id) {
+        if (m_placeKey == "folder:" + id)
+            showFolder(id);
+    });
+    connect(&m_organiser, &Organiser::folderGone, this, &Browser::leaveFolder);
     connect(clipboard(), &Clipboard::secondsLeftChanged, this, [this] {
         if (clipboard()->secondsLeft() == 0)
             m_terminal.clipboardCleared();
@@ -100,8 +161,8 @@ Browser::Browser(VaultApi *api, Session *session, Settings *settings, QObject *p
         if (!m_firstSync || m_session->state() != Session::Unlocked)
             return;
         m_firstSync = m_syncing = false;
-        m_offline = m_session->offline();
-        m_terminal.syncEnded(!m_offline);
+        m_vault.setOffline(m_session->offline());
+        m_terminal.syncEnded(!m_session->offline());
         emit changed();
     });
     connect(session, &Session::synced, this, &Browser::load);
@@ -110,12 +171,16 @@ Browser::Browser(VaultApi *api, Session *session, Settings *settings, QObject *p
 void Browser::forget() {
     ++m_epoch;
     m_loaded = m_loading = m_failed = false;
-    m_firstSync = m_syncing = m_offline = false;
+    m_firstSync = m_syncing = m_closing = false;
     m_keys.reset();
+    m_flow.forget(); // before what would answer it
+    m_organiser.forget();
+    m_questions.dismiss();
+    closePanels();
     m_editor.forget();
     m_actions.forget();
     m_helping = m_searching = m_wholeVault = m_refused = false;
-    for (QString *text : {&m_search, &m_folderSearch, &m_fieldKey, &m_pending, &m_message})
+    for (QString *text : {&m_search, &m_folderSearch, &m_fieldKey, &m_pending, &m_message, &m_failure, &m_folderAfter})
         text->clear();
     m_placeKey = "all";
     m_pane = ListKeys::Items;
@@ -156,11 +221,11 @@ void Browser::sync() {
         if (m_epoch != epoch)
             return;
         m_syncing = false;
-        m_offline = !ok;
         m_terminal.syncEnded(ok);
         if (ok) {
             m_loaded = true;
             m_failed = false;
+            m_failure.clear(); // what is here now is so
             say(tr("Synced."));
         } else {
             load(); // what bw has here, and to tell which of the two failed
@@ -171,9 +236,11 @@ void Browser::sync() {
 }
 
 QString Browser::problem() const {
+    if (!m_failure.isEmpty())
+        return m_failure;
     if (m_failed)
         return tr("The vault could not be read. Press gs to try again.");
-    return m_offline ? tr("Syncing failed, so this may be out of date. Press gs to try again.") : QString();
+    return m_vault.offline() ? tr("Syncing failed, so this may be out of date. Press gs to try again.") : QString();
 }
 
 // The vault's contents or what is shown of them changed: finds the cursors'
@@ -198,6 +265,7 @@ void Browser::refresh() {
     }
     if (m_saidEmpty && items()->rowCount() > 0)
         say({});
+    m_picker.refresh();
     emit changed();
 }
 
@@ -224,7 +292,8 @@ void Browser::setFoldersBeside(bool beside) {
 // What is shown
 
 bool Browser::idle() const {
-    return !m_searching && !m_helping && !asking() && textKey().isEmpty() && m_pending.isEmpty() && !m_editor.busy();
+    return !m_searching && !m_helping && !asking() && textKey().isEmpty() && m_pending.isEmpty() && !m_editor.busy()
+           && !panelOpen();
 }
 
 QString Browser::openPlace() const {
@@ -254,12 +323,37 @@ QString Browser::itemsNote() const {
         return tr("Nothing found.");
     const Filter filter = m_vault.filter();
     if (filter == Filter() && m_vault.count({Filter::Trash}) + m_vault.count({Filter::Archive}) == 0)
-        return tr("The vault is empty.");
+        return tr("The vault is empty.") + howToAdd();
     if (filter.type == 0 && filter.place == Filter::Folder)
-        return tr("This folder is empty.");
+        return tr("This folder is empty.") + howToAdd();
     if (filter.type == 0 && filter.place == Filter::Trash)
         return tr("The trash is empty.");
-    return tr("No items here.");
+    const bool addable = filter.place == Filter::All || filter.place == Filter::Folder || filter.place == Filter::NoFolder;
+    return tr("No items here.") + (addable ? howToAdd() : QString());
+}
+
+// For an empty list, with the keys that work from where the keyboard is.
+QString Browser::howToAdd() const {
+    if (!m_settings->editingEnabled())
+        return ' ' + tr("To add an item, turn editing on in the settings: press g, for them.");
+    if (m_vault.offline() || !Item::canMake(m_vault.filter().type))
+        return {};
+    return ' ' + (m_pane == ListKeys::Sidebar ? tr("Press l and then o to add an item.") : tr("Press o to add an item."));
+}
+
+QString Browser::doing() const {
+    if (m_flow.reading())
+        return tr("Reading the item…");
+    return m_organiser.running() || (m_editor.saving() && !m_flow.asking()) ? tr("Saving…") : QString();
+}
+
+bool Browser::canEdit() {
+    return item()->item() && m_vault.changes()->refusal(VaultChanges::Edit, item()->id()).isEmpty();
+}
+
+bool Browser::canMake() {
+    const int type = m_vault.filter().type;
+    return m_vault.changes()->refusal().isEmpty() && Item::canMake(type);
 }
 
 void Browser::say(const QString &message) {
@@ -294,7 +388,7 @@ void Browser::press(int key, int modifiers, const QString &text, bool repeated, 
         return;
     m_touched = true;
     emit keyPressed();
-    if (m_session->state() != Session::Unlocked || asking() || m_helping || m_editor.busy())
+    if (m_session->state() != Session::Unlocked || asking() || m_helping || m_editor.busy() || panelOpen())
         return;
     const bool inTrash = m_vault.filter().place == Filter::Trash;
     const auto [action, count] = m_keys.press(ListKeys::Pane(m_pane), inTrash, key, held, text);
@@ -304,6 +398,13 @@ void Browser::press(int key, int modifiers, const QString &text, bool repeated, 
         return;
     }
     m_pending.clear();
+    if (action != ListKeys::None && action != ListKeys::Edit && m_flow.reading()) {
+        m_flow.giveUp(); // or a form would come over what is done now
+        if (action == ListKeys::Cancel) {
+            say(tr("The item was not opened."));
+            return;
+        }
+    }
     if (action != ListKeys::None) {
         say({});
         act(action, count, rows);
@@ -320,6 +421,10 @@ void Browser::interrupt() {
 void Browser::act(ListKeys::Action action, int count, int rows) {
     const bool inSidebar = m_pane == ListKeys::Sidebar;
     const int half = qMax(1, rows / 2) * count;
+    if (isEditing(action) && !m_settings->editingEnabled()) {
+        refuse(tr("Editing is off. Press g, for the settings, where you can turn it on."));
+        return;
+    }
     if (m_pane == ListKeys::Items && items()->rowCount() == 0) {
         switch (action) {
         case ListKeys::Down:
@@ -415,26 +520,28 @@ void Browser::act(ListKeys::Action action, int count, int rows) {
     case ListKeys::SelectLines:
         enterText("V");
         break;
-    case ListKeys::Restore:
-    case ListKeys::DeleteForever:
-        if (inSidebar)
-            refuse(tr("This works on items. Press l to go to them."));
-        else
-            refuse(tr("Editing is not available yet."));
-        break;
     case ListKeys::New:
-        inSidebar ? refuse(tr("Editing is not available yet.")) : startNew();
-        break;
-    case ListKeys::Edit:
-        inSidebar ? refuse(tr("This works on items. Press l to go to them.")) : startEditing();
+        inSidebar ? changeFolder(action) : startNew();
         break;
     case ListKeys::NewInside:
     case ListKeys::Rename:
+        changeFolder(action);
+        break;
+    case ListKeys::Delete:
+        inSidebar ? changeFolder(action) : changeItem(action);
+        break;
+    case ListKeys::Edit:
     case ListKeys::Move:
     case ListKeys::Favourite:
-    case ListKeys::Delete:
+    case ListKeys::Restore:
+    case ListKeys::DeleteForever:
+        inSidebar ? refuse(tr("This works on items. Press l to go to them.")) : changeItem(action);
+        break;
     case ListKeys::Undo:
-        refuse(tr("Editing is not available yet."));
+        m_organiser.undoTrash();
+        break;
+    case ListKeys::Settings:
+        openSettings();
         break;
     case ListKeys::Sync:
         sync();
@@ -534,6 +641,7 @@ void Browser::nextHit(int count) {
 
 // Esc with no command begun.
 void Browser::cancel() {
+    m_failure.clear(); // it was seen
     if (m_pane == ListKeys::Details) {
         setPane(ListKeys::Items);
     } else if (m_pane == ListKeys::Items && !m_search.isEmpty()) {
@@ -622,6 +730,8 @@ void Browser::setPane(int pane) {
 
 void Browser::clicked() {
     m_touched = true;
+    if (m_flow.reading())
+        m_flow.giveUp();
     interrupt();
 }
 
@@ -799,14 +909,6 @@ QString Browser::fieldHere() const {
 // The form
 
 void Browser::startEditing() {
-    if (!m_settings->editingEnabled()) {
-        refuse(tr("Editing is off."));
-        return;
-    }
-    if (!item()->item()) {
-        refuse(tr("There is nothing to edit."));
-        return;
-    }
     const auto refused = [this] {
         const QString why = item()->item() ? Editor::whyNot(*item()->item()) : tr("The item is no longer here.");
         if (!why.isEmpty())
@@ -817,17 +919,30 @@ void Browser::startEditing() {
         return;
     m_actions.afterPassword([this, refused, field = fieldHere()] {
         if (!refused()) // a sync may have changed it during the question
-            m_editor.edit(*item()->item(), field);
+            m_flow.open(item()->id(), field);
     });
 }
 
 void Browser::startNew() {
-    if (!m_settings->editingEnabled()) {
-        refuse(tr("Editing is off."));
+    if (const QString why = m_vault.changes()->refusal(); !why.isEmpty()) {
+        refuse(why);
         return;
     }
     const Filter filter = m_vault.filter();
     m_editor.create(filter.type, filter.place == Filter::Folder ? filter.folderId : QString());
+}
+
+void Browser::editItem() {
+    goTo(ListKeys::Details);
+    if (!m_editor.isOpen() && m_pane == ListKeys::Details)
+        act(ListKeys::Edit, 1, 0);
+}
+
+void Browser::newItem() {
+    if (waitsForForm([this] { newItem(); }))
+        return;
+    goTo(ListKeys::Items);
+    act(ListKeys::New, 1, 0);
 }
 
 // It opened, in the details pane, or closed.
@@ -842,6 +957,23 @@ void Browser::showForm() {
     emit changed();
 }
 
+// The item was read again, and may be edited.
+void Browser::openForm(std::shared_ptr<Draft> draft, const QString &field) {
+    const QString id = Item(draft->toJson()).id();
+    if (panelOpen() || m_helping || asking() || m_editor.busy())
+        return; // somebody went on to something else
+    if (!mayTouch(id)) // it asks for the password since
+        refuse(tr("The item was changed. Try again."));
+    else
+        m_editor.edit(std::move(draft), field);
+}
+
+void Browser::showSaved(const QString &id, bool isNew) {
+    m_terminal.itemSaved(id);
+    if (isNew)
+        showItem(id);
+}
+
 // Whether what is asked for has to wait for the form to close. It then runs
 // by itself, or never if the person stays.
 bool Browser::waitsForForm(std::function<void()> then) {
@@ -852,29 +984,158 @@ bool Browser::waitsForForm(std::function<void()> then) {
 }
 
 bool Browser::mayClose() {
-    if (!m_editor.dirty() && !m_editor.saving())
-        return true;
-    m_editor.leave([this] { emit closable(); });
-    return false;
+    m_questions.dismiss();
+    closePanels();
+    if (m_editor.dirty() || m_editor.saving()) {
+        m_editor.leave([this] { emit closable(); });
+        return false;
+    }
+    if (m_organiser.running()) {
+        m_closing = true;
+        say(tr("Saving… The window closes once that is done."));
+        return false;
+    }
+    return true;
 }
 
-// From the sidebar, which has them in order and says how deep each is. While a
-// folder search hides some, all are brought back for a moment that nobody sees.
-QList<std::pair<QString, QString>> Browser::folderNames() {
-    const QSignalBlocker vault(&m_vault), sidebar(places());
-    m_vault.setFolderSearch({});
-    QList<std::pair<QString, QString>> all;
-    QStringList parents;
-    const auto roles = places()->roleNames();
-    for (int row = 0; row < places()->rowCount(); ++row) {
-        const QModelIndex at = places()->index(row);
-        const auto filter = at.data(roles.key("filter")).value<Filter>();
-        if (filter.place != Filter::Folder)
-            continue;
-        parents.resize(at.data(roles.key("depth")).toInt());
-        parents << at.data(roles.key("name")).toString();
-        all.emplace_back(filter.folderId, parents.join('/'));
+// Later, as this may be in the middle of the vault's own work.
+void Browser::closeWhenDone() {
+    if (!m_closing || m_organiser.running())
+        return;
+    m_closing = false;
+    QMetaObject::invokeMethod(this, [this, epoch = m_epoch] {
+        if (m_epoch == epoch && !m_questions.isOpen())
+            emit closable();
+    }, Qt::QueuedConnection);
+}
+
+// Items and folders as a whole
+
+void Browser::changeItem(ListKeys::Action action) {
+    if (!item()->item()) {
+        items()->rowCount() == 0 ? refuseEmpty() : refuse(tr("No item is selected."));
+        return;
     }
-    m_vault.setFolderSearch(m_folderSearch);
-    return all;
+    const QString id = item()->id();
+    switch (action) {
+    case ListKeys::Edit:
+        startEditing();
+        break;
+    case ListKeys::Move:
+        m_organiser.move(id);
+        break;
+    case ListKeys::Favourite:
+        m_organiser.toggleFavourite(id);
+        break;
+    case ListKeys::Restore:
+        m_organiser.restore(id);
+        break;
+    default: {
+        const bool lasting = action == ListKeys::DeleteForever;
+        const auto refusal = [this, id, lasting] {
+            return m_vault.changes()->refusal(lasting ? VaultChanges::DeleteForever : VaultChanges::Organise, id);
+        };
+        const auto go = [this, id, lasting] {
+            if (lasting)
+                m_organiser.deleteForever(id, [this, id] { return mayTouch(id); });
+            else
+                m_organiser.trash(id);
+        };
+        if (refusal().isEmpty())
+            m_actions.afterPassword(go);
+        else
+            go(); // says why not, without asking for a password first
+    }
+    }
+}
+
+bool Browser::mayTouch(const QString &id) {
+    const Item *const now = m_vault.item(id);
+    return !now || !now->reprompt() || (item()->id() == id && !item()->needsPassword());
+}
+
+void Browser::changeFolder(ListKeys::Action action) {
+    const Filter here = m_placeRow < 0 ? Filter() : filterOf(m_placeRow);
+    const bool onFolder = here.place == Filter::Folder;
+    if (!onFolder && action != ListKeys::New) {
+        refuse(tr("This works on folders."));
+        return;
+    }
+    const QString name = m_vault.folderName(here.folderId);
+    switch (action) {
+    case ListKeys::New:
+        m_organiser.newFolder(name.section('/', 0, -2));
+        break;
+    case ListKeys::NewInside:
+        m_organiser.newFolder(name);
+        break;
+    case ListKeys::Rename:
+        m_organiser.renameFolder(here.folderId);
+        break;
+    default: {
+        const QStringList keys = places()->keys();
+        m_folderAfter.clear();
+        for (const int row : {m_placeRow + 1, m_placeRow - 1})
+            if (m_folderAfter.isEmpty() && keys.value(row).startsWith("folder:"))
+                m_folderAfter = keys[row];
+        m_organiser.deleteFolder(here.folderId);
+    }
+    }
+}
+
+// The folder the cursor was on is no more, and Vault shows all items.
+void Browser::leaveFolder() {
+    const int row = places()->rowOf(std::exchange(m_folderAfter, {}));
+    if (row >= 0 && m_pane == ListKeys::Sidebar && !m_searching && m_vault.filter().place == Filter::All
+        && m_vault.filter().type == 0)
+        moveTo(row);
+}
+
+// Selects the item in the list, in its folder if it isn't in what is open.
+void Browser::showItem(const QString &id) {
+    const Item *const now = m_vault.item(id);
+    if (!now)
+        return;
+    if (items()->rowOf(id) < 0) {
+        m_search.clear();
+        m_wholeVault = false;
+        m_vault.setSearch({});
+    }
+    if (items()->rowOf(id) < 0) {
+        const Filter filter{now->folderId().isEmpty() ? Filter::NoFolder : Filter::Folder, now->folderId()};
+        showPlace(placeKey(filter), filter);
+    }
+    m_itemRow = items()->rowOf(id);
+    m_actions.open(id);
+    emit changed();
+    emit moved(ListKeys::Items);
+}
+
+// Puts the folder list's cursor on it.
+void Browser::showFolder(const QString &id) {
+    const QString key = "folder:" + id;
+    if (places()->rowOf(key) < 0 && !m_folderSearch.isEmpty()) {
+        m_folderSearch.clear();
+        m_vault.setFolderSearch({});
+    }
+    if (places()->rowOf(key) >= 0)
+        showPlace(key, {Filter::Folder, id});
+    emit changed();
+    emit moved(ListKeys::Sidebar);
+}
+
+void Browser::openSettings() {
+    interrupt();
+    m_settingsBox.show();
+}
+
+bool Browser::panelOpen() const {
+    return m_questions.isOpen() || m_conflict.isOpen() || m_names.isOpen() || m_picker.isOpen() || m_settingsBox.isOpen();
+}
+
+// All but the questions, which somebody waits for an answer to.
+void Browser::closePanels() {
+    m_names.close();
+    m_picker.close();
+    m_settingsBox.close();
 }

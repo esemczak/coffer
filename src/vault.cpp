@@ -409,6 +409,26 @@ QList<Item::Field> Vault::fields(const QString &id) const {
     return found ? found->fields(m_folderNames.value(found->folderId())) : QList<Item::Field>();
 }
 
+QList<std::pair<QString, QString>> Vault::folders(const QString &search) const {
+    const QStringList words = foldedWords(search);
+    QList<std::pair<QString, QString>> all;
+    for (const Place &folder : m_folders) {
+        const QString id = folder.row.values[2].value<Filter>().folderId;
+        if (hasAll(folder.folded, words))
+            all.emplace_back(id, m_folderNames.value(id));
+    }
+    return all;
+}
+
+QStringList Vault::foldersInside(const QString &id) const {
+    QStringList inside;
+    const QString around = folderName(id) + '/';
+    for (const auto &[other, name] : folders())
+        if (other != id && name.startsWith(around))
+            inside << name;
+    return inside;
+}
+
 int Vault::count(Filter filter) const {
     return int(std::count_if(m_entries.begin(), m_entries.end(),
                              [&](const Entry &entry) { return matches(entry.item, filter); }));

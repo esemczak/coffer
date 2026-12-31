@@ -65,10 +65,9 @@ QString Editor::whyNot(const Item &item) {
 
 // Opening and leaving
 
-void Editor::edit(const Item &item, const QString &field) {
-    if (isOpen() || !item.canEdit())
+void Editor::edit(std::shared_ptr<Draft> draft, const QString &field) {
+    if (isOpen())
         return;
-    std::unique_ptr<Draft> draft(Draft::edit(item));
     const QString path = draft->pathOf(field);
     open(std::move(draft), path);
 }
@@ -84,12 +83,12 @@ void Editor::create(int type, const QString &folderId) {
         return;
     }
     if (Draft *const draft = Draft::create(type, folderId))
-        open(std::unique_ptr<Draft>(draft), {});
+        open(std::shared_ptr<Draft>(draft), {});
     else
         refuse(tr("Items of this type can't be made here."));
 }
 
-void Editor::open(std::unique_ptr<Draft> draft, const QString &path) {
+void Editor::open(std::shared_ptr<Draft> draft, const QString &path) {
     ++m_form;
     const Item item(draft->toJson());
     m_type = item.type();
@@ -120,7 +119,7 @@ void Editor::close() {
     m_folderNames.clear();
     m_custom.clear();
     m_added.clear();
-    m_revealed = m_entered = m_saving = false;
+    m_revealed = m_entered = m_saving = m_closing = false;
     m_leaving = false;
     m_after.clear();
     for (QString *text : {&m_current, &m_pending, &m_problem})
@@ -207,13 +206,23 @@ void Editor::save(bool closing) {
     m_generator.close();
     m_choices.dismiss();
     m_saving = true;
+    m_closing = closing;
     emit changed();
+    // It may be merged with the server's version on the way.
+    const auto values = [](const Editor &form) {
+        QVariantList all;
+        for (const Row &row : form.m_rows)
+            all << row.key << form.m_draft->value(row.key);
+        for (const QString &list : {sites, customs})
+            all << form.m_draft->value(list);
+        return all;
+    };
     const auto revision = [](const Draft &draft) { return draft.toJson().value("revisionDate").toString(); };
-    m_saver(m_draft.get(), [self = QPointer<Editor>(this), form = m_form, revision,
-                            before = revision(*m_draft)](bool worked, const QString &message) {
+    m_saver(m_draft.get(), [self = QPointer<Editor>(this), form = m_form, revision, before = revision(*m_draft), values,
+                            sent = values(*this)](bool worked, const QString &message) {
         if (!self || self->m_form != form || !self->m_saving)
             return;
-        const bool merged = !worked && revision(*self->m_draft) != before;
+        const bool merged = worked ? values(*self) != sent : revision(*self->m_draft) != before;
         self->saved(worked, message);
         if (merged)
             self->rebased();
@@ -242,14 +251,21 @@ void Editor::leaveOutEmptySites() {
 }
 
 void Editor::saved(bool worked, const QString &message) {
-    if (worked) {
+    const bool whole = worked && !dirty(), closing = std::exchange(m_closing, false) || !m_after.isEmpty();
+    const QString done = message.isEmpty() ? tr("Saved.") : message;
+    if (whole && closing) {
         closeAndGoOn();
-        say(message.isEmpty() ? tr("Saved.") : message);
+        say(done);
         return;
     }
     m_after.clear();
     m_saving = false;
-    m_problem = message.isEmpty() ? tr("The item was not saved.") : message;
+    if (worked)
+        m_problem = whole ? QString() : tr("Saved, but the server did not take all of it. What it left out is still here, unsaved.");
+    else
+        m_problem = message.isEmpty() ? tr("The item was not saved.") : message;
+    if (whole)
+        say(done);
     endCommand();
     update();
     emit changed();
@@ -533,6 +549,15 @@ void Editor::activate() {
         set(row.key, row.key == "favorite" ? QVariant(!on) : QVariant(on ? "false" : "true"));
         update();
         emit changed();
+    } else if (row.key == "folderId" && m_folderPicker) {
+        m_folderPicker(row.label, m_draft->value(row.key).toString(), [self = QPointer<Editor>(this), form = m_form](const QString &id) {
+            if (!self || self->m_form != form || self->m_saving)
+                return;
+            self->m_folderNames = self->m_folders(); // it may be a new one
+            self->set("folderId", id);
+            self->update();
+            emit self->changed();
+        });
     } else if (row.kind == "choice") {
         const auto all = options(row.key);
         QStringList names;

@@ -44,6 +44,15 @@ private:
             m_answer = std::move(done);
         });
     }
+    // As if the vault had it now.
+    void takeIn() {
+        QJsonObject now = m_sent;
+        now["id"] = now["id"].toString("made");
+        now["revisionDate"] = "2026-06-01T10:00:00.000Z";
+        auto *draft = const_cast<Draft *>(editor()->draft());
+        const auto compared = draft->compare(now);
+        QVERIFY(compared && draft->rebase(*compared, {}) && !draft->dirty());
+    }
     void edit(const QString &id) {
         select(id);
         type("i");
@@ -110,7 +119,7 @@ private slots:
             for (const char *keys : {"i", "o"}) {
                 type("gg");
                 type(keys);
-                QCOMPARE(message(), QString("Editing is off."));
+                QVERIFY(message().contains("Editing is off"));
                 QVERIFY(browser()->refused());
                 QVERIFY(!editor()->busy());
             }
@@ -254,9 +263,12 @@ private slots:
 
         command(":q");
         type("gg");
-        press(Qt::Key_Return); // Save, which can't be yet
+        api().reply("PUT /object/item/alpha", {ApiReply::Refused, {}, {}});
+        press(Qt::Key_Return);
+        settle();
         QVERIFY(editor()->isOpen());
-        QCOMPARE(text("formProblem"), QString("Saving is not available yet."));
+        QVERIFY(text("formProblem").contains("refused"));
+        api().calls.clear();
         QCOMPARE(draft("name"), QString("lpha"));
 
         takeSaves();
@@ -264,6 +276,7 @@ private slots:
         answerChoice(0);
         QCOMPARE(m_saves, 1);
         QVERIFY(editor()->saving());
+        takeIn();
         m_answer(true, {});
         settle();
         QVERIFY(!editor()->isOpen());
@@ -432,6 +445,7 @@ private slots:
         takeSaves();
         command(":wq");
         QCOMPARE(m_sent["name"].toString(), QString("Visa"));
+        takeIn();
         m_answer(true, "Saved.");
         settle();
         QVERIFY(!editor()->isOpen());
@@ -489,9 +503,11 @@ private slots:
         command(":w");
         QCOMPARE(m_saves, 2);
         const auto late = m_answer;
+        takeIn();
         m_answer(true, {});
         settle();
-        QVERIFY(!editor()->isOpen());
+        QVERIFY(editor()->isOpen() && !editor()->dirty() && !editor()->saving());
+        QVERIFY(typesHere());
         late(true, "Twice."); // comes to nothing
         QCOMPARE(message(), QString("Saved."));
     }
@@ -598,13 +614,18 @@ private slots:
         QCOMPARE(editor()->current(), QString("folderId"));
         press(Qt::Key_Return);
         settle();
-        QCOMPARE(editor()->choices()->options(), (QStringList{"No folder", "Home", "Work", "Work/Servers"}));
-        QCOMPARE(editor()->choices()->row(), 2);
-        type("gg");
+        QVERIFY(shown("picker"));
+        QCOMPARE(browser()->picker()->rows()->keys(), (QStringList{"none", "f-home", "f-work", "f-servers"}));
+        QCOMPARE(browser()->picker()->row(), 2);
+        press(Qt::Key_Up);
+        press(Qt::Key_Up);
         press(Qt::Key_Return);
+        settle();
         QCOMPARE(draft("folderId"), QString());
         QCOMPARE(drawn("folderId"), QString("No folder"));
         QVERIFY(editor()->dirty());
+        type("j"); // the form has the keyboard again
+        QCOMPARE(editor()->current(), QString("favorite"));
     }
 
     void aFolderSearchHidesNoFolder() {
@@ -617,7 +638,7 @@ private slots:
         reach("folderId");
         QCOMPARE(drawn("folderId"), QString("Work/Servers"));
         press(Qt::Key_Return);
-        QCOMPARE(editor()->choices()->options().size(), 4);
+        QCOMPARE(browser()->picker()->rows()->rowCount(), 4);
         QCOMPARE(browser()->places()->keys(), before);
         press(Qt::Key_Escape);
     }

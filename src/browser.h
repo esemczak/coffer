@@ -2,11 +2,18 @@
 
 #include <QObject>
 
+#include "choicebox.h"
+#include "conflict.h"
+#include "editflow.h"
 #include "editor.h"
+#include "folderpicker.h"
 #include "itemactions.h"
 #include "listkeys.h"
+#include "namebox.h"
+#include "organiser.h"
 #include "session.h"
 #include "settings.h"
+#include "settingsbox.h"
 #include "terminallog.h"
 #include "vault.h"
 
@@ -23,6 +30,13 @@ class Browser : public QObject {
     Q_PROPERTY(Clipboard *clipboard READ clipboard CONSTANT)
     Q_PROPERTY(TerminalLog *terminal READ terminal CONSTANT)
     Q_PROPERTY(Editor *editor READ editor CONSTANT) // the form, in place of the details while it is open
+    // The panels over the panes, each with the keyboard while it is open. In
+    // this order, if there are several.
+    Q_PROPERTY(ChoiceBox *questions READ questions CONSTANT)
+    Q_PROPERTY(Conflict *conflict READ conflict CONSTANT)
+    Q_PROPERTY(NameBox *names READ names CONSTANT)
+    Q_PROPERTY(FolderPicker *picker READ picker CONSTANT)
+    Q_PROPERTY(SettingsBox *settingsBox READ settingsBox CONSTANT)
     // The window is neither hidden nor minimised. Set by QML.
     Q_PROPERTY(bool inSight READ inSight WRITE setInSight NOTIFY changed)
     // The folders have a place of their own and never cover the items. Set by QML.
@@ -60,6 +74,9 @@ class Browser : public QObject {
     Q_PROPERTY(bool refused READ refused NOTIFY changed) // it did nothing
     Q_PROPERTY(QString problem READ problem NOTIFY changed) // that lasts
     Q_PROPERTY(bool syncing READ syncing NOTIFY changed)
+    Q_PROPERTY(QString doing READ doing NOTIFY changed) // what is being done to the vault, or empty
+    Q_PROPERTY(bool canEdit READ canEdit NOTIFY changed) // the open item, now
+    Q_PROPERTY(bool canMake READ canMake NOTIFY changed) // a new one, here
     Q_PROPERTY(QString secretCopied READ secretCopied NOTIFY changed) // the name of the last one
     Q_PROPERTY(bool askOver READ askOver NOTIFY changed) // the panel only says why it asks no more
     Q_PROPERTY(bool checking READ checking NOTIFY changed) // the master password
@@ -94,6 +111,9 @@ public:
     Q_INVOKABLE void openSite(int row);
     Q_INVOKABLE void toggleSecrets() { m_actions.toggleSecrets(); }
     Q_INVOKABLE void help(bool shown);
+    Q_INVOKABLE void editItem(); // as i does
+    Q_INVOKABLE void newItem();  // as o does
+    Q_INVOKABLE void openSettings();
     // Whether the window may close now. If not, closable() may follow.
     Q_INVOKABLE bool mayClose();
 
@@ -116,6 +136,11 @@ public:
     Clipboard *clipboard() { return m_actions.clipboard(); }
     TerminalLog *terminal() { return &m_terminal; }
     Editor *editor() { return &m_editor; }
+    ChoiceBox *questions() { return &m_questions; }
+    Conflict *conflict() { return &m_conflict; }
+    NameBox *names() { return &m_names; }
+    FolderPicker *picker() { return &m_picker; }
+    SettingsBox *settingsBox() { return &m_settingsBox; }
     bool inSight() { return item()->inSight(); }
     void setInSight(bool inSight) { item()->setInSight(inSight); }
     bool foldersBeside() const { return m_foldersBeside; }
@@ -144,6 +169,9 @@ public:
     bool refused() const { return m_refused; }
     QString problem() const;
     bool syncing() const { return m_syncing; }
+    QString doing() const;
+    bool canEdit();
+    bool canMake();
     QString secretCopied() const { return m_actions.secretCopied(); }
     bool askOver() const { return m_actions.askOver(); }
     bool checking() const { return m_actions.checking(); }
@@ -195,7 +223,20 @@ private:
     void startNew();
     void showForm();
     bool waitsForForm(std::function<void()> then);
-    QList<std::pair<QString, QString>> folderNames();
+    void openForm(std::shared_ptr<Draft> draft, const QString &field);
+    void showSaved(const QString &id, bool isNew);
+
+    // Items and folders as a whole
+    void changeItem(ListKeys::Action action);
+    void changeFolder(ListKeys::Action action);
+    bool mayTouch(const QString &id); // the master password was given, if it asks for one
+    void showItem(const QString &id);
+    void showFolder(const QString &id);
+    void leaveFolder();
+    bool panelOpen() const;
+    void closePanels();
+    void closeWhenDone();
+    QString howToAdd() const;
 
     void say(const QString &message);
     void refuse(const QString &message);
@@ -207,12 +248,20 @@ private:
     TerminalLog m_terminal;
     ItemActions m_actions;
     Editor m_editor;
+    ChoiceBox m_questions;
+    Conflict m_conflict;
+    NameBox m_names;
+    FolderPicker m_picker;
+    SettingsBox m_settingsBox;
+    EditFlow m_flow;
+    Organiser m_organiser;
     ListKeys m_keys;
 
     int m_epoch = 0; // raised by forget()
     bool m_unlocking = false;
     bool m_loaded = false, m_loading = false, m_failed = false;
-    bool m_firstSync = false, m_syncing = false, m_offline = false;
+    bool m_firstSync = false, m_syncing = false;
+    bool m_closing = false; // the window, once nothing runs
 
     int m_pane = ListKeys::Items;
     bool m_foldersBeside = false;
@@ -227,5 +276,7 @@ private:
 
     QString m_pending, m_message;
     bool m_refused = false;
+    QString m_failure; // of something that ran for a while; stays until Esc
+    QString m_folderAfter; // where the cursor goes if the folder it is on is deleted
     bool m_saidEmpty = false; // the message is about an empty list
 };

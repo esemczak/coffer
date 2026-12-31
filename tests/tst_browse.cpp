@@ -470,14 +470,14 @@ private slots:
     void emptyPlacesSaySo() {
         serve({});
         openVault();
-        QCOMPARE(text("itemsNote"), QString("The vault is empty."));
+        QVERIFY(text("itemsNote").startsWith("The vault is empty. "));
         QVERIFY(shown("detailsNote"));
         type("lyyypgxgr\r"); // nothing to do any of it to
         QCOMPARE(browser()->pane(), int(Items));
         QCOMPARE(clip(), QString("before"));
         browser()->goTo(Folders);
         browser()->clickPlace(browser()->places()->rowOf("folder:f-home"));
-        QCOMPARE(text("itemsNote"), QString("This folder is empty."));
+        QVERIFY(text("itemsNote").startsWith("This folder is empty. "));
         browser()->clickPlace(browser()->places()->rowOf("trash"));
         QCOMPARE(text("itemsNote"), QString("The trash is empty."));
         browser()->clickPlace(browser()->places()->rowOf("favourites"));
@@ -559,7 +559,7 @@ private slots:
         m_window->resize(width, 700);
         api().hold = true;
         m_backend->session()->unlock(Fake::masterPassword);
-        for (int i = 0; i < 50 && !(filled ? browser()->items()->rowCount() : browser()->itemsNote() == "The vault is empty."); ++i) {
+        for (int i = 0; i < 50 && !(filled ? browser()->items()->rowCount() : browser()->itemsNote().startsWith("The vault is empty.")); ++i) {
             QTest::qWait(1);
             api().releaseOne();
         }
@@ -1137,40 +1137,6 @@ private slots:
         repeat(Qt::Key_Slash, "/");
         QCOMPARE(browser()->pane(), int(Items));
         QVERIFY(!browser()->searching());
-    }
-
-    void someEditingIsNotThereYet() {
-        serve(Fake::items(), Fake::folders(), {Fake::login("gone", "Gone", {}, {{"deletedDate", "2026-01-01"}})});
-        openVault();
-        const auto say = [&](const QString &keys, const QString &expected) {
-            type("G"); // empties the message, and in the folders goes to the trash
-            QCOMPARE(message(), QString());
-            type(keys);
-            QVERIFY2(message() == expected, qPrintable(keys + ": " + message()));
-            QVERIFY(browser()->refused());
-        };
-        const QString notYet = "Editing is not available yet.";
-        for (const int pane : {Items, Details, Folders}) {
-            browser()->goTo(pane);
-            for (const char *keys : {"m", "s", "dd", "u"})
-                say(keys, notYet);
-        }
-        for (const char *keys : {"o", "O", "cw"})
-            say(keys, notYet);
-        say("i", "This works on items. Press l to go to them.");
-        browser()->clickPlace(browser()->places()->rowOf("trash"));
-        for (const int pane : {Items, Details}) {
-            browser()->goTo(pane);
-            say("r", notYet);
-            say("D", notYet);
-        }
-        browser()->goTo(Folders);
-        for (const char *keys : {"r", "D"})
-            say(keys, "This works on items. Press l to go to them.");
-        say("dd", notYet);
-        settle();
-        QCOMPARE(writes(), QStringList());
-        QCOMPARE(browser()->items()->keys(), QStringList{"gone"});
     }
 
     void helpListsTheKeys() {

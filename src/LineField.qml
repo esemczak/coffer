@@ -7,9 +7,14 @@ FocusScope {
     property string label
     property bool secret: false
     property alias text: input.text
+    property alias readOnly: input.readOnly
+    property var intercept: null // gets each key first, and says whether it took it
     signal accepted()
     signal typed() // any key, before it does anything
 
+    function selectFrom(position) {
+        input.select(position, input.length)
+    }
     function clear() {
         input.clear()
     }
@@ -60,6 +65,10 @@ FocusScope {
             }
             pressed = true
             field.typed()
+            if (field.intercept && field.intercept(event)) {
+                event.accepted = true
+                return
+            }
             event.accepted = false
         }
         onAccepted: field.accepted()

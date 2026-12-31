@@ -58,6 +58,7 @@ constexpr Command commands[] = {
     {u"r", ListKeys::Restore, Everywhere, true},
     {u"D", ListKeys::DeleteForever, Everywhere, true},
     {u"gs", ListKeys::Sync},
+    {u"g,", ListKeys::Settings},
     {ctrlL, ListKeys::Lock},
     {u"t", ListKeys::ToggleTerminal},
     {u"T", ListKeys::ToggleEffects},

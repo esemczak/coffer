@@ -43,6 +43,14 @@ public:
     void rowCopied(const QString &rowKey); // the name of an item, or of a row of the sidebar
     void clipboardCleared();
 
+    // Only once it has happened. The names are looked up as they are now.
+    void itemSaved(const QString &itemId);
+    void itemTrashed(const QString &itemId);
+    void itemRestored(const QString &itemId);
+    void itemMoved(const QString &itemId); // to the folder it is in now
+    void folderMade(const QString &folderId);
+    void folderRenamed(const QString &folderId);
+
     // For locking and quitting.
     void clear();
 
@@ -65,6 +73,7 @@ private:
     void joke();
     void tellReached(); // now, a place and an item that are still due
     QString itemName(const QString &id) const;
+    void tellOf(const QString &line, const QString &name); // if there is one
 
     const Vault *const m_vault;
     QList<Line> m_lines;

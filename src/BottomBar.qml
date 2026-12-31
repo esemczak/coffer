@@ -46,7 +46,8 @@ Rectangle {
         anchors {
             left: parent.left; leftMargin: 14 + (mode.visible ? mode.implicitWidth + 14 : 0)
             right: parent.right
-            rightMargin: 14 + (aside.visible ? aside.implicitWidth + 12 : syncing.visible ? syncing.implicitWidth + 12 : 0)
+            rightMargin: 14 + (aside.visible ? aside.implicitWidth + 12 : doing.visible ? doing.implicitWidth + 12
+                               : syncing.visible ? syncing.implicitWidth + 12 : 0)
             verticalCenter: parent.verticalCenter
         }
         height: childrenRect.height
@@ -98,7 +99,7 @@ Rectangle {
         id: aside
         objectName: "countdown"
         anchors { right: parent.right; rightMargin: 14; top: middle.top }
-        visible: bar.seconds > 0 && !bar.countsElsewhere
+        visible: bar.seconds > 0 && !bar.countsElsewhere && !doing.visible
         text: {
             const name = bar.browser.secretCopied
             const most = bar.narrow ? 12 : 30
@@ -108,10 +109,19 @@ Rectangle {
         font { pixelSize: 11; bold: true }
     }
     Mono {
+        id: doing
+        objectName: "doing"
+        anchors { right: parent.right; rightMargin: 14; top: middle.top }
+        visible: text !== "" && text !== bar.said
+        text: bar.browser.doing
+        color: theme.ink
+        font.pixelSize: 11
+    }
+    Mono {
         id: syncing
         objectName: "syncing"
         anchors { right: parent.right; rightMargin: 14; top: middle.top }
-        visible: bar.browser.syncing && bar.seconds === 0 && !bar.narrow && bar.said === ""
+        visible: bar.browser.syncing && bar.seconds === 0 && !bar.narrow && bar.said === "" && !doing.visible
         text: qsTr("Syncing…")
         color: theme.dim
         font.pixelSize: 11

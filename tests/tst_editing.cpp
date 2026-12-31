@@ -1,0 +1,638 @@
+#include "editfixture.h"
+
+// Editing items in the real window: into the form, back into the vault, and
+// what happens when somebody else was faster or no answer came.
+class EditingTests : public EditFixture {
+    Q_OBJECT
+
+private:
+    // GitHub's username and password changed here, and there too.
+    void makeConflict() {
+        edit(github);
+        put("login.username", "mine-user");
+        put("login.password", "mine-pass");
+        type("j"); // or it would still show
+        server()->changeElsewhere(github, signedIn("their-user", "their-pass"));
+        command(":w");
+        QVERIFY2(shown("conflict"), qPrintable(text("formProblem")));
+    }
+    // A new login that arrives, though the answer is lost.
+    void makeDoubt() {
+        select(vpn);
+        type("o");
+        answer("Login");
+        put("name", "Brand new");
+        put("login.username", "somebody");
+        server()->loseNextAnswer();
+        command(":w");
+    }
+    QString side(int row, const QString &which) {
+        return part("difference" + QString::number(row), which)->property("text").toString();
+    }
+
+private slots:
+    void initTestCase() { QQuickStyle::setStyle("Material"); }
+    void init() { startEditing(); }
+    void cleanup() { stopEditing(); }
+
+    // Into the form
+
+    void editingSyncsFirst() {
+        openDemo();
+        m_demo->setDelay(25);
+        server()->changeElsewhere(github, {{"name", "GitHub, as it is elsewhere"}});
+        select(github);
+        type("i");
+        QCOMPARE(message(), QString("Reading the item…"));
+        QVERIFY(!editor()->isOpen());
+        type("i"); // once is enough
+        QCOMPARE(message(), QString("Reading the item…"));
+        done();
+        QVERIFY(editor()->isOpen());
+        QCOMPARE(draft("name"), QString("GitHub, as it is elsewhere"));
+    }
+
+    void escGivesUpReading() {
+        openDemo();
+        m_demo->setDelay(25);
+        select(github);
+        type("i");
+        press(Qt::Key_Escape);
+        QVERIFY(message() != "Reading the item…");
+        QCOMPARE(browser()->pane(), int(ListKeys::Items));
+        type("i"); // and changed the mind again
+        QCOMPARE(message(), QString("Reading the item…"));
+        done();
+        QVERIFY(editor()->isOpen());
+        command(":q");
+        type("i");
+        type("j"); // moving on gives it up too: no form comes over what is done now
+        done();
+        QVERIFY(!editor()->isOpen());
+        type("i");
+        type("yy");
+        done();
+        QVERIFY(!editor()->isOpen());
+        type("i");
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, middle(item("place:folder:" + home)));
+        done();
+        QVERIFY(!editor()->isOpen());
+        QCOMPARE(browser()->openPlace(), "folder:" + home);
+    }
+
+    void itemGoneWhileReading() {
+        openDemo();
+        server()->changeElsewhere(github, {});
+        select(github);
+        type("i");
+        done();
+        QVERIFY(!editor()->isOpen());
+        QVERIFY(browser()->refused() && message().contains("no longer"));
+    }
+
+    void offlineBlocksEditing() {
+        serve(Fake::items());
+        openVault();
+        api().reply("POST /sync", {ApiReply::Unknown, {}, {}});
+        type("gs");
+        settle();
+        for (const char *keys : {"i", "o", "s", "m", "dd"}) {
+            select("alpha");
+            type(keys);
+            settle();
+            QVERIFY(!editor()->busy() && browser()->idle());
+            QVERIFY2(message().contains("offline"), qPrintable(QString(keys) + ": " + message()));
+            QVERIFY(browser()->refused());
+        }
+        QVERIFY(!shown("editItem") && !shown("newItem"));
+        browser()->clickPlace(browser()->places()->rowOf("folder:f-work"));
+        for (const char *keys : {"o", "O", "cw", "dd"}) {
+            type(keys);
+            QVERIFY(browser()->idle());
+            QVERIFY2(message().contains("offline"), qPrintable(QString(keys) + ": " + message()));
+        }
+        QCOMPARE(writes(), QStringList());
+    }
+
+    void readOnlyUntilEnabled() {
+        m_settings->setEditingEnabled(false);
+        openDemo();
+        const auto refuses = [&](const char *keys) {
+            type(keys);
+            done();
+            QVERIFY2(message().contains("Editing is off") && message().contains("g,"),
+                     qPrintable(QString(keys) + ": " + message()));
+            QVERIFY(browser()->refused() && browser()->idle());
+        };
+        const auto items = namesOnServer("items"), folders = namesOnServer("folders");
+        for (const int pane : {ListKeys::Items, ListKeys::Details}) {
+            select(github);
+            browser()->goTo(pane);
+            for (const char *keys : {"i", "o", "m", "s", "dd", "u"})
+                refuses(keys);
+        }
+        QVERIFY(!shown("editItem") && !shown("newItem"));
+        folder(work);
+        for (const char *keys : {"o", "O", "cw", "dd"})
+            refuses(keys);
+        place("trash");
+        browser()->goTo(ListKeys::Items);
+        for (const char *keys : {"r", "D"})
+            refuses(keys);
+        QCOMPARE(namesOnServer("items"), items);
+        QCOMPARE(namesOnServer("folders"), folders);
+    }
+
+    void repromptAsksBeforeEditing() {
+        openDemo();
+        select(guarded);
+        type("i");
+        done();
+        QVERIFY(browser()->asking() && !editor()->isOpen());
+        type("invented");
+        press(Qt::Key_Return);
+        done();
+        QVERIFY(editor()->isOpen());
+        QCOMPARE(draft("name"), QString("Cloud console"));
+    }
+
+    void editAndNewByMouse() {
+        openDemo();
+        for (const int width : widths) {
+            m_window->resize(width, 600);
+            select(github);
+            QTest::qWait(20);
+            click("newItem");
+            done();
+            answer("Card");
+            QVERIFY(editor()->isOpen() && editor()->draft()->isNew());
+            command(":q");
+            browser()->goTo(ListKeys::Details);
+            QTest::qWait(20);
+            checkInside(QString("buttons at %1").arg(width));
+            click("editItem");
+            done();
+            QVERIFY2(editor()->isOpen(), qPrintable(QString::number(width)));
+            QCOMPARE(draft("name"), QString("GitHub"));
+            command(":q");
+        }
+        // Not where it can't work.
+        m_window->resize(1420, 800);
+        for (const QString &id : {sshKey, shared}) {
+            select(id);
+            QTest::qWait(5);
+            QVERIFY(!shown("editItem") && shown("newItem"));
+        }
+        place("trash");
+        browser()->goTo(ListKeys::Items);
+        QTest::qWait(5);
+        QVERIFY(!shown("editItem"));
+    }
+
+    // Back into the vault
+
+    void savingKeepsTheFormOpen() {
+        openDemo();
+        edit(github);
+        put("login.username", "someone-else");
+        type("j");
+        const QString row = editor()->current();
+        press(Qt::Key_S, Qt::ControlModifier);
+        done();
+        QCOMPARE(loginOnServer(github, "username"), QString("someone-else"));
+        QVERIFY(editor()->isOpen() && !editor()->dirty() && !editor()->saving());
+        QCOMPARE(editor()->current(), row);
+        QCOMPARE(message(), QString("Saved."));
+        QCOMPARE(text("formProblem"), QString());
+        // And on from there, without a conflict with itself.
+        put("name", "GitHub II");
+        command(":w");
+        QVERIFY(editor()->isOpen() && !editor()->dirty());
+        QCOMPARE(onServer(github)["name"].toString(), QString("GitHub II"));
+        put("name", "GitHub III");
+        command(":wq");
+        QVERIFY(!editor()->isOpen());
+        QCOMPARE(onServer(github)["name"].toString(), QString("GitHub III"));
+        QCOMPARE(browser()->item()->id(), github);
+
+        edit(github);
+        put("name", "GitHub IV");
+        command(":q");
+        answer("Save");
+        QVERIFY(!editor()->isOpen());
+        QCOMPARE(onServer(github)["name"].toString(), QString("GitHub IV"));
+        QVERIFY(log().contains("GITHUB IV"));
+    }
+
+    void savingShowsAndCannotBeDoubled() {
+        openDemo();
+        edit(github);
+        put("name", "Slow");
+        m_demo->setDelay(40);
+        type(":w");
+        press(Qt::Key_Return);
+        QTest::qWait(5);
+        QCOMPARE(text("doing"), QString("Saving…"));
+        QCOMPARE(text("formState"), QString("Saving…"));
+        QVERIFY(!log().contains("SLOW")); // not before it is so
+        press(Qt::Key_S, Qt::ControlModifier);
+        done();
+        QVERIFY(log().contains("SLOW"));
+        QVERIFY(!shown("doing"));
+    }
+
+    void newItemIsSelected() {
+        openDemo();
+        folder(home);
+        browser()->goTo(ListKeys::Items);
+        type("o");
+        answer("Secure note");
+        put("name", "Aaa of the house");
+        command(":w");
+        QVERIFY2(editor()->isOpen(), "it stays, as an edit");
+        QVERIFY(!editor()->draft()->isNew());
+        QCOMPARE(browser()->openPlace(), "folder:" + home);
+        const QString made = browser()->item()->id();
+        QCOMPARE(onServer(made)["name"].toString(), QString("Aaa of the house"));
+        QCOMPARE(onServer(made)["folderId"].toString(), home);
+        put("name", "Bbb of the house");
+        command(":wq");
+        QCOMPARE(namesOnServer("items").filter("of the house"), QStringList{"Bbb of the house"});
+        QCOMPARE(browser()->item()->id(), made);
+        QCOMPARE(browser()->pane(), int(ListKeys::Items));
+
+        // Made elsewhere than what is open: the list goes there.
+        browser()->startSearch(ListKeys::Items, false);
+        type("bbb");
+        press(Qt::Key_Return);
+        type("o");
+        answer("Secure note");
+        put("name", "Elsewhere");
+        reach("folderId");
+        type("ll");
+        const QString folder = draft("folderId");
+        QVERIFY(folder != home);
+        command(":wq");
+        QCOMPARE(browser()->openPlace(), folder.isEmpty() ? QString("none") : "folder:" + folder);
+        const Item *open = browser()->vault()->item(browser()->item()->id());
+        QCOMPARE(open ? open->name() : QString(), QString("Elsewhere"));
+    }
+
+    // Changed elsewhere
+
+    void conflictRowByRow() {
+        openDemo();
+        makeConflict();
+        QCOMPARE(side(0, "mine"), QString("mine-user"));
+        QCOMPARE(side(0, "theirs"), QString("their-user"));
+        QCOMPARE(side(1, "mine"), dots);
+        QCOMPARE(side(1, "theirs"), dots);
+        QVERIFY(!anywhere("mine-pass") && !anywhere("their-pass"));
+        type("gr");
+        QCOMPARE(side(1, "theirs"), QString("their-pass"));
+        QVERIFY(!inAccessibleText("their-pass") && !inAccessibleText("mine-pass"));
+        type("gr");
+        QVERIFY(!anywhere("their-pass"));
+
+        type("ggh"); // mine
+        type("jj"); // Save choices, but one has no side yet
+        press(Qt::Key_Return);
+        done();
+        QVERIFY(shown("conflict") && !text("conflictMessage").isEmpty());
+        QCOMPARE(loginOnServer(github, "username"), QString("their-user"));
+        type("ggjl"); // theirs
+        type("j");
+        press(Qt::Key_Return);
+        done();
+        QVERIFY(!shown("conflict"));
+        QVERIFY(editor()->isOpen() && !editor()->dirty());
+        QCOMPARE(loginOnServer(github, "username"), QString("mine-user"));
+        QCOMPARE(loginOnServer(github, "password"), QString("their-pass"));
+        QVERIFY(!log().contains("their-", Qt::CaseInsensitive) && !log().contains("mine-", Qt::CaseInsensitive));
+    }
+
+    void conflictKeepMineOrTakeTheirs() {
+        openDemo();
+        makeConflict();
+        click("keepMine");
+        done();
+        QCOMPARE(loginOnServer(github, "username"), QString("mine-user"));
+        QCOMPARE(loginOnServer(github, "password"), QString("mine-pass"));
+        put("login.username", "again");
+        put("notes", "only here");
+        server()->changeElsewhere(github, signedIn("theirs-again", "mine-pass"));
+        command(":w");
+        click("takeTheirs");
+        done();
+        QCOMPARE(draft("login.username"), QString("theirs-again"));
+        QCOMPARE(loginOnServer(github, "username"), QString("theirs-again"));
+        QVERIFY(onServer(github)["notes"].toString().startsWith("only here")); // nobody disagreed
+    }
+
+    void conflictEscSavesNothing() {
+        openDemo();
+        makeConflict();
+        press(Qt::Key_Escape);
+        done();
+        QVERIFY(!shown("conflict") && editor()->isOpen() && editor()->dirty() && !editor()->saving());
+        QCOMPARE(draft("login.username"), QString("mine-user"));
+        QVERIFY(text("formProblem").contains("Nothing was saved"));
+        QCOMPARE(loginOnServer(github, "username"), QString("their-user"));
+        command(":wq"); // asks once more, and closes only when saved
+        QVERIFY(shown("conflict"));
+        click("keepMine");
+        done();
+        QVERIFY(!editor()->isOpen());
+        QCOMPARE(loginOnServer(github, "username"), QString("mine-user"));
+    }
+
+    void secondConflictAsksAgain() {
+        openDemo();
+        makeConflict();
+        server()->changeElsewhere(github, signedIn("third-user", "third-pass"));
+        click("keepMine");
+        done();
+        QVERIFY(shown("conflict"));
+        QCOMPARE(side(0, "theirs"), QString("third-user"));
+        QCOMPARE(loginOnServer(github, "username"), QString("third-user"));
+        press(Qt::Key_Escape);
+        QCOMPARE(draft("login.username"), QString("mine-user"));
+    }
+
+    void noDifferencesNoQuestion() {
+        openDemo();
+        edit(github);
+        put("name", "Mine");
+        server()->changeElsewhere(github, {{"notes", "theirs"}});
+        command(":w");
+        QVERIFY(!shown("conflict"));
+        QVERIFY(!editor()->dirty());
+        QCOMPARE(onServer(github)["name"].toString(), QString("Mine"));
+        QCOMPARE(onServer(github)["notes"].toString(), QString("theirs"));
+        QCOMPARE(draft("notes"), QString("theirs"));
+    }
+
+    void wholeListSaysWhatIsLost() {
+        openDemo();
+        const auto field = [](const char *name, const char *value, int type) {
+            return QJsonObject{{"name", name}, {"value", value}, {"type", type}};
+        };
+        server()->changeElsewhere(github, {{"fields", QJsonArray{field("Pin", "old-pin", 1), field("Team", "One", 0)}}});
+        edit(github);
+        put("fields.0.value", "my-pin");
+        reach("add:fields");
+        press(Qt::Key_Return);
+        QTest::qWait(1);
+        type("iOnly mine");
+        press(Qt::Key_Escape);
+        server()->changeElsewhere(github, {{"fields", QJsonArray{field("Pin", "their-pin", 1), field("Only theirs", "Two", 0)}}});
+        command(":w");
+        QVERIFY(shown("conflict"));
+        const QString ifMine = side(0, "lostKeepingMine"), ifTheirs = side(0, "lostKeepingTheirs");
+        QVERIFY2(ifMine.contains("Only theirs") && ifMine.contains("Two"), qPrintable(ifMine));
+        QVERIFY2(ifTheirs.contains("Only mine") && !ifTheirs.contains("Only theirs"), qPrintable(ifTheirs));
+        for (const char *secret : {"my-pin", "their-pin", "old-pin"})
+            QVERIFY(!anywhere(secret));
+        type("gr");
+        QVERIFY(anywhere("their-pin") && !inAccessibleText("their-pin"));
+        for (const int width : widths) {
+            m_window->resize(width, 460);
+            QTest::qWait(20);
+            QVERIFY(item("conflictBox")->width() <= width && item("conflictBox")->height() <= 460);
+        }
+        press(Qt::Key_Escape);
+        done();
+        QCOMPARE(onServer(github)["fields"].toArray().at(1)["name"].toString(), QString("Only theirs"));
+    }
+
+    void whatCannotBeSavedIsKept() {
+        openDemo();
+        edit(github);
+        put("name", "Mine");
+        server()->changeElsewhere(github, {{"type", 2}});
+        command(":w");
+        QVERIFY(!shown("conflict") && editor()->isOpen() && editor()->dirty());
+        QVERIFY2(text("formProblem").contains("nothing was saved"), qPrintable(text("formProblem")));
+        command(":q!");
+
+        edit(vpn);
+        put("name", "Mine");
+        server()->changeElsewhere(vpn, {{"organizationId", "o"}});
+        command(":w");
+        QVERIFY(!shown("conflict") && editor()->isOpen() && editor()->dirty());
+        QVERIFY2(text("formProblem").contains("organisation"), qPrintable(text("formProblem")));
+        QCOMPARE(onServer(vpn)["name"].toString(), QString("VPN"));
+        QCOMPARE(draft("name"), QString("Mine"));
+        command(":q!");
+
+        edit(looseEnd);
+        put("name", "Mine");
+        server()->changeElsewhere(looseEnd, {});
+        command(":wq");
+        QVERIFY(editor()->isOpen() && editor()->dirty());
+        QVERIFY(text("formProblem").contains("no longer"));
+        QCOMPARE(draft("name"), QString("Mine"));
+    }
+
+    // No answer
+
+    void lostAnswerOfAnEdit() {
+        openDemo();
+        edit(github);
+        put("name", "Arrived");
+        server()->loseNextAnswer();
+        command(":w");
+        QVERIFY(!editor()->dirty());
+        QCOMPARE(message(), QString("Saved."));
+        QCOMPARE(onServer(github)["name"].toString(), QString("Arrived"));
+    }
+
+    void lostAnswerThatIsIt() {
+        openDemo();
+        const auto before = namesOnServer("items").size();
+        makeDoubt();
+        QVERIFY(shown("questionPanel"));
+        QCOMPARE(namesOnServer("items").size(), before + 1);
+        QVERIFY(editor()->dirty() && editor()->draft()->isNew());
+        press(Qt::Key_Return); // where the cursor starts is harmless
+        done();
+        QVERIFY(!shown("questionPanel") && editor()->isOpen() && editor()->dirty());
+        QCOMPARE(namesOnServer("items").size(), before + 1);
+        QVERIFY(!text("formProblem").isEmpty());
+
+        command(":w"); // looks and asks first, and sends nothing
+        QVERIFY(shown("questionPanel"));
+        QCOMPARE(namesOnServer("items").size(), before + 1);
+        answer("somebody");
+        QVERIFY(editor()->isOpen() && !editor()->dirty() && !editor()->draft()->isNew());
+        QCOMPARE(namesOnServer("items").size(), before + 1);
+        put("name", "Brand newer");
+        command(":wq");
+        QCOMPARE(namesOnServer("items").filter("Brand new"), QStringList{"Brand newer"});
+        const Item *open = browser()->vault()->item(browser()->item()->id());
+        QCOMPARE(open ? open->name() : QString(), QString("Brand newer"));
+    }
+
+    void lostAnswerThatIsAnother() {
+        openDemo();
+        makeDoubt();
+        answer("second");
+        QVERIFY(!shown("questionPanel") && !editor()->dirty());
+        QCOMPARE(namesOnServer("items").filter("Brand new").size(), 2);
+        command(":w");
+        QCOMPARE(namesOnServer("items").filter("Brand new").size(), 2);
+    }
+
+    // Offline since: another :w must not make a second item.
+    void lostAnswerAndOffline() {
+        serve(Fake::items());
+        openVault();
+        select("alpha");
+        type("o");
+        settle();
+        answer("Login");
+        put("name", "Lost");
+        api().reply("POST /object/item", {ApiReply::Unknown, {}, {}});
+        api().reply("POST /sync", {ApiReply::Unknown, {}, {}});
+        api().reply("POST /sync", {ApiReply::Unknown, {}, {}});
+        api().reply("POST /sync", {ApiReply::Ok, {}, {}});
+        for (int i = 0; i < 3; ++i) {
+            QVERIFY(!shown("questionPanel"));
+            command(":w");
+            settle();
+            QVERIFY(editor()->isOpen() && editor()->dirty());
+            QCOMPARE(writes(), QStringList{"POST /object/item"});
+        }
+        QVERIFY(shown("questionPanel")); // looked, and found none
+        press(Qt::Key_Escape);
+        settle();
+        QCOMPARE(writes(), QStringList{"POST /object/item"});
+        QVERIFY(editor()->dirty());
+    }
+
+    // Locking
+
+    void lockingClosesEverything() {
+        openDemo();
+        makeConflict();
+        type("gr");
+        QVERIFY(anywhere("their-pass"));
+        m_backend->lock();
+        QVERIFY(!shown("conflict") && !editor()->busy());
+        QTest::qWait(20);
+        for (const char *text : {"their-pass", "mine-pass", "their-user", "mine-user", "GitHub"})
+            QVERIFY2(!anywhere(text), text);
+        unlockDemo();
+        QVERIFY(!editor()->busy() && !shown("conflict"));
+        QCOMPARE(loginOnServer(github, "username"), QString("their-user"));
+
+        makeDoubt();
+        QVERIFY(shown("questionPanel"));
+        m_backend->lock();
+        QTest::qWait(20);
+        QVERIFY(!shown("questionPanel"));
+        QVERIFY(!anywhere("Brand new") && !anywhere("somebody"));
+        unlockDemo();
+
+        m_demo->setDelay(20);
+        edit(vpn);
+        put("name", "Never told");
+        type(":w");
+        press(Qt::Key_Return);
+        m_backend->lock();
+        QTest::qWait(80);
+        QVERIFY(!anywhere("Never told") && !anywhere("Saved."));
+        unlockDemo();
+        select(github);
+        type("i");
+        m_backend->lock();
+        QTest::qWait(80);
+        QVERIFY(!editor()->isOpen());
+    }
+
+    // Settings
+
+    void settingsByKey() {
+        m_settings->setEditingEnabled(false);
+        openDemo();
+        for (const int pane : {0, 1, 2}) {
+            browser()->goTo(pane);
+            type("g,");
+            QVERIFY(shown("settingsPanel"));
+            type("dd"); // nothing for the panes behind
+            press(Qt::Key_Escape);
+            QVERIFY(!shown("settingsPanel"));
+            QCOMPARE(browser()->pane(), pane);
+        }
+        type("g,");
+        press(Qt::Key_Space);
+        QVERIFY(shown("questionPanel") && !m_settings->editingEnabled());
+        QVERIFY(anywhere("Bitwarden's own tool forgets a login's 'Auto-fill on page load' choice whenever that login is "
+                         "edited, moved or made a favourite. Coffer can't see or keep it."));
+        press(Qt::Key_Return); // the harmless one
+        QVERIFY(!m_settings->editingEnabled() && shown("settingsPanel"));
+        press(Qt::Key_Return);
+        answer("Turn editing on");
+        QVERIFY(m_settings->editingEnabled() && shown("settingsPanel"));
+        press(Qt::Key_Space); // off again at once
+        QVERIFY(!m_settings->editingEnabled() && !shown("questionPanel"));
+        type("jl");
+        QCOMPARE(m_settings->idleMinutes(), 20);
+        type("2h");
+        QCOMPARE(m_settings->idleMinutes(), 10);
+        type("99h");
+        QCOMPARE(m_settings->idleMinutes(), 1);
+        type("99l");
+        QCOMPARE(m_settings->idleMinutes(), 1440);
+        const bool effects = m_settings->effects(), terminal = m_settings->terminal();
+        type("j");
+        press(Qt::Key_Space);
+        QVERIFY(m_settings->effects() != effects);
+        press(Qt::Key_Space);
+        type("j");
+        press(Qt::Key_Return);
+        QVERIFY(m_settings->terminal() != terminal);
+        m_backend->lock();
+        QVERIFY(!shown("settingsPanel"));
+        unlockDemo();
+        QVERIFY(!shown("settingsPanel"));
+    }
+
+    void settingsByMouse() {
+        openDemo();
+        for (const int width : widths) {
+            m_window->resize(width, 460);
+            m_settings->setEditingEnabled(false);
+            browser()->goTo(ListKeys::Sidebar);
+            QTest::qWait(20);
+            click("openSettings");
+            QTest::qWait(20);
+            QVERIFY(shown("settingsPanel"));
+            checkInside(QString("settings at %1").arg(width));
+            click("setting:editing");
+            QTest::qWait(20);
+            QVERIFY(shown("questionPanel"));
+            checkInside(QString("editing question at %1").arg(width));
+            QVERIFY(item("questionPanelBox")->height() <= 460);
+            QTRY_VERIFY(exists("choice1"));
+            click("choice1");
+            QVERIFY(m_settings->editingEnabled());
+            m_settings->setIdleMinutes(15);
+            click("idleMore");
+            QCOMPARE(m_settings->idleMinutes(), 20);
+            click("idleLess");
+            click("idleLess");
+            QCOMPARE(m_settings->idleMinutes(), 10);
+            const bool terminal = m_settings->terminal();
+            click("setting:terminal");
+            QVERIFY(m_settings->terminal() != terminal);
+            click("settingsClose");
+            QVERIFY(!shown("settingsPanel"));
+        }
+    }
+};
+
+static const bool offscreen = qputenv("QT_QPA_PLATFORM", "offscreen");
+
+QTEST_MAIN(EditingTests)
+#include "tst_editing.moc"

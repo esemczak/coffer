@@ -39,7 +39,7 @@ inline QJsonObject with(QJsonObject json, const QJsonObject &more) {
     return json;
 }
 inline QJsonObject thing(int type, const QString &id, const QString &name, const QJsonObject &more = {}) {
-    return with({{"object", "item"}, {"id", id}, {"type", type}, {"name", name}}, more);
+    return with({{"object", "item"}, {"id", id}, {"type", type}, {"name", name}, {"revisionDate", "2026-05-01T10:00:00.000Z"}}, more);
 }
 inline QJsonObject login(const QString &id, const QString &name, const QJsonObject &login, const QJsonObject &more = {}) {
     return with(thing(1, id, name, more), {{"login", login}});
@@ -157,8 +157,8 @@ protected:
         api().reply("GET /list/object/folders", Fake::listOf(folders));
     }
 
-    void openWindow() {
-        m_backend = std::make_unique<Backend>(m_engine.get(), m_signals.get(), m_settings.get());
+    void openWindow(Engine *engine = nullptr) {
+        m_backend = std::make_unique<Backend>(engine ? engine : m_engine.get(), m_signals.get(), m_settings.get());
         browser()->setOpener([this](const QUrl &url) {
             m_opened << url;
             return true;

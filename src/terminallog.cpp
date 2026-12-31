@@ -144,6 +144,42 @@ void TerminalLog::clipboardCleared() {
     say(tr("payload destroyed. we were never here"), Bright);
 }
 
+void TerminalLog::tellOf(const QString &line, const QString &name) {
+    tellReached();
+    if (!name.isEmpty())
+        say(line.arg(name), Bright);
+}
+
+void TerminalLog::itemSaved(const QString &itemId) {
+    tellOf(tr("patched: %1"), itemName(itemId));
+}
+
+void TerminalLog::itemTrashed(const QString &itemId) {
+    tellOf(tr("out of the airlock: %1"), itemName(itemId));
+}
+
+void TerminalLog::itemRestored(const QString &itemId) {
+    tellOf(tr("back from the dead: %1"), itemName(itemId));
+}
+
+void TerminalLog::itemMoved(const QString &itemId) {
+    const Item *const item = m_vault->item(itemId);
+    if (!item)
+        return;
+    const QString folder = item->folderId();
+    const QString place = tidy(folder.isEmpty() ? m_vault->name({Filter::NoFolder}) : m_vault->folderName(folder));
+    tellReached();
+    say(tr("%1 beamed to sector %2").arg(itemName(itemId), place), Bright);
+}
+
+void TerminalLog::folderMade(const QString &folderId) {
+    tellOf(tr("new sector charted: %1"), tidy(m_vault->folderName(folderId)));
+}
+
+void TerminalLog::folderRenamed(const QString &folderId) {
+    tellOf(tr("sector now goes by: %1"), tidy(m_vault->folderName(folderId)));
+}
+
 void TerminalLog::joke() {
     const QStringList jokes{
         tr("warming up the tubes ........... OK"),

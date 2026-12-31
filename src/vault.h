@@ -80,6 +80,12 @@ public:
     const Item *item(const QString &id) const;
     // The item's fields, its folder's name among them.
     QList<Item::Field> fields(const QString &id) const;
+    // Every folder's id and whole name, in the sidebar's order whatever its
+    // search, or those with every word of `search` in it.
+    QList<std::pair<QString, QString>> folders(const QString &search = {}) const;
+    bool hasFolder(const QString &id) const { return m_folderNames.contains(id); }
+    QString folderName(const QString &id) const { return m_folderNames.value(id); } // the whole one
+    QStringList foldersInside(const QString &id) const; // their whole names, all the way down
     // What the sidebar calls this place or type, whatever the search.
     QString name(const Filter &filter) const;
     // Whether this row of the sidebar is one the folder search found, and not

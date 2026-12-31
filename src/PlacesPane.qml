@@ -48,7 +48,7 @@ Item {
     ListView {
         id: list
         objectName: "placesList"
-        anchors { top: search.bottom; topMargin: 6; bottom: parent.bottom; left: parent.left; right: parent.right }
+        anchors { top: search.bottom; topMargin: 6; bottom: foot.top; left: parent.left; right: parent.right }
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         currentIndex: -1
@@ -113,6 +113,22 @@ Item {
         }
     }
     ScrollMark { of: list }
+    Item {
+        id: foot
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        height: 26
+        Rectangle {
+            width: parent.width
+            height: 1
+            color: theme.line
+        }
+        TextButton {
+            objectName: "openSettings"
+            anchors { left: parent.left; leftMargin: 18; verticalCenter: parent.verticalCenter }
+            text: qsTr("settings")
+            onClicked: pane.browser.openSettings()
+        }
+    }
     Mono {
         objectName: "placesNote"
         anchors { top: list.top; topMargin: 12; left: parent.left; right: parent.right; margins: 18 }

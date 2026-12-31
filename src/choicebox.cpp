@@ -12,6 +12,11 @@ void ChoiceBox::press(int key, int modifiers, const QString &text, bool repeated
     if (!isOpen())
         return;
     const auto held = Qt::KeyboardModifiers(modifiers) & ~(Qt::KeypadModifier | Qt::ShiftModifier);
+    const bool down = key == Qt::Key_PageDown || (key == Qt::Key_D && held == Qt::ControlModifier);
+    if (down || key == Qt::Key_PageUp || (key == Qt::Key_U && held == Qt::ControlModifier)) {
+        emit scrolled(down ? 1 : -1);
+        return;
+    }
     if (held)
         return;
     if (key == Qt::Key_Down || key == Qt::Key_Tab || text == "j")

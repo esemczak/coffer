@@ -20,6 +20,16 @@ Item {
             return browser.askOver ? ask : ask.input
         if (browser.helping)
             return help
+        if (browser.questions.open)
+            return questions
+        if (browser.conflict.open)
+            return conflict
+        if (browser.names.open)
+            return names.input
+        if (browser.picker.open)
+            return picker.input
+        if (browser.settingsBox.open)
+            return settings
         if (browser.editor.generator.open)
             return generator
         if (browser.editor.choices.open)
@@ -200,6 +210,32 @@ Item {
     GeneratorPanel {
         id: generator
         objectName: "generatorPanel"
+        anchors.fill: parent
+    }
+    SettingsView {
+        id: settings
+        objectName: "settingsPanel"
+        anchors.fill: parent
+    }
+    PickerPanel {
+        id: picker
+        objectName: "picker"
+        anchors.fill: parent
+    }
+    NamePanel {
+        id: names
+        objectName: "namePanel"
+        anchors.fill: parent
+    }
+    ConflictDialog {
+        id: conflict
+        objectName: "conflict"
+        anchors.fill: parent
+    }
+    ChoicePanel {
+        id: questions
+        objectName: "questionPanel"
+        choices: vault.browser.questions
         anchors.fill: parent
     }
     HelpOverlay {
