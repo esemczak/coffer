@@ -169,7 +169,12 @@ private:
     void moveTo(int row);
     void nextHit(int count);
     void cancel();
-    void openPlaceRow(bool stay);
+    void showPlace(const QString &cursor, const Filter &filter);
+    Filter filterOf(int row); // of the sidebar
+    void enterPlace();
+    void leaveInFolders(bool stay);
+    void cursorToOpenPlace();
+    QString foundPlace() const;
     void selectItem(int row);
     void setPane(int pane);
     void updateFields();

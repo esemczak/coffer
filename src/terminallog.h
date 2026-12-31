@@ -2,6 +2,7 @@
 
 #include <QAbstractListModel>
 #include <QTimer>
+#include <optional>
 
 #include "vault.h"
 
@@ -32,6 +33,7 @@ public:
     void reached(const QString &itemId);
     void setMoment(int ms) { m_reaching.setInterval(ms); } // for tests
     void placeOpened(); // the one the vault shows now
+    void placeReached(); // that too, but only told a moment later, if it stays so
     void searched(int hits); // never for what
     void secretsTurned(bool shown);
     void siteOpened(const QString &itemId);
@@ -61,7 +63,7 @@ private:
 
     void say(const QString &text, Kind kind = Plain);
     void joke();
-    void tellReached(); // now, if it is still due
+    void tellReached(); // now, a place and an item that are still due
     QString itemName(const QString &id) const;
 
     const Vault *const m_vault;
@@ -70,4 +72,6 @@ private:
     QTimer m_reaching;
     QString m_reached; // the last item told of, or about to be
     bool m_due = false;
+    std::optional<Filter> m_place; // the last told of
+    bool m_placeDue = false;
 };

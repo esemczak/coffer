@@ -85,6 +85,7 @@ private slots:
             QVERIFY(!clipIsSecret());
             type("j");
         }
+        type("gg"); // back to all of them
         // Never an added line break.
         selectField("alpha", "notes");
         type("\rjyy");
