@@ -1,19 +1,16 @@
 #pragma once
 
 #include <QObject>
-#include <QPointer>
-#include <functional>
 
-#include "clipboard.h"
+#include "itemactions.h"
 #include "listkeys.h"
-#include "openitem.h"
 #include "session.h"
 #include "settings.h"
 #include "vault.h"
-#include "vimfield.h"
 
 // The main window's three panes: what they show, what has the keyboard, and
-// what the keys and the mouse do. QML draws this and moves the keyboard where
+// what the keys and the mouse do; what is done with the open item is up to
+// ItemActions. QML draws this and moves the keyboard where
 // it says. Everything from the vault that a pane shows is held here, so
 // forget() takes it out of the window too.
 class Browser : public QObject {
@@ -60,14 +57,12 @@ class Browser : public QObject {
     Q_PROPERTY(QString askMessage READ askMessage NOTIFY changed)
 
 public:
-    using Opener = std::function<bool(const QUrl &)>;
-
     // All three must outlive this.
     Browser(VaultApi *api, Session *session, Settings *settings, QObject *parent = nullptr);
 
     // What opens a website. Without one nothing does, so no test can start a
     // browser by mistake.
-    void setOpener(Opener opener) { m_opener = std::move(opener); }
+    void setOpener(ItemActions::Opener opener) { m_actions.setOpener(std::move(opener)); }
 
     // Forgets all that came from the vault, and clears a secret from the
     // clipboard: for locking and quitting.
@@ -87,7 +82,7 @@ public:
     Q_INVOKABLE void reachField(int row); // the pane scrolled there by itself
     Q_INVOKABLE void copyRow(int row);
     Q_INVOKABLE void openSite(int row);
-    Q_INVOKABLE void toggleSecrets();
+    Q_INVOKABLE void toggleSecrets() { m_actions.toggleSecrets(); }
     Q_INVOKABLE void help(bool shown);
 
     // The search lines. startSearch() is also told when one took the keyboard
@@ -97,20 +92,20 @@ public:
     Q_INVOKABLE void endSearch();
 
     // From the text field QML makes for `textKey`.
-    Q_INVOKABLE void attach(VimField *text);
+    Q_INVOKABLE void attach(VimField *text) { m_actions.attach(text); }
 
-    Q_INVOKABLE void answer(const QString &password);
-    Q_INVOKABLE void cancelAsking();
+    Q_INVOKABLE void answer(const QString &password) { m_actions.answer(password); }
+    Q_INVOKABLE void cancelAsking() { m_actions.cancelAsking(); }
 
     Vault *vault() { return &m_vault; }
     RowModel *places() { return m_vault.sidebar(); }
     RowModel *items() { return m_vault.items(); }
-    OpenItem *item() { return &m_item; }
-    Clipboard *clipboard() { return &m_clipboard; }
+    OpenItem *item() { return m_actions.item(); }
+    Clipboard *clipboard() { return m_actions.clipboard(); }
     int pane() const { return m_pane; }
     bool searching() const { return m_searching; }
-    QString textKey() const { return m_textKey; }
-    bool asking() const { return bool(m_asked); }
+    QString textKey() const { return m_actions.textKey(); }
+    bool asking() const { return m_actions.asking(); }
     bool helping() const { return m_helping; }
     bool idle() const;
     int placeRow() const { return m_placeRow; }
@@ -129,9 +124,9 @@ public:
     bool refused() const { return m_refused; }
     QString problem() const;
     bool syncing() const { return m_syncing; }
-    QString secretCopied() const { return m_secretCopied; }
-    bool checking() const { return m_checking; }
-    QString askMessage() const { return m_askMessage; }
+    QString secretCopied() const { return m_actions.secretCopied(); }
+    bool checking() const { return m_actions.checking(); }
+    QString askMessage() const { return m_actions.askMessage(); }
 
 signals:
     void changed();
@@ -158,21 +153,10 @@ private:
     void openPlaceRow();
     void selectItem(int row);
     void setPane(int pane);
-    void closeText(int towards = 0);
-    void enterText(const QString &keys);
-    void showText(const QString &key, const QString &keys);
-    void updateText();
-
+    void updateFields();
+    QString fieldHere() const;
     void copyHere();
-    void copyField(const QString &key);
-    void copyKind(ListKeys::Action what);
-    void copyPart(const QString &text);
-    void deliver(const QString &name, const QString &text, bool secret, int pane, const QString &key);
-    QString passwordKey() const;
-
-    QUrl website();
-    void openWebsite(bool copyPassword);
-    void withPassword(std::function<void()> then);
+    void enterText(const QString &keys);
 
     void say(const QString &message);
     void refuse(const QString &message);
@@ -180,10 +164,8 @@ private:
     Session *const m_session;
     Settings *const m_settings;
     Vault m_vault;
-    OpenItem m_item;
-    Clipboard m_clipboard;
+    ItemActions m_actions;
     ListKeys m_keys;
-    Opener m_opener;
 
     int m_epoch = 0; // raised by forget()
     bool m_loaded = false, m_loading = false, m_failed = false;
@@ -196,15 +178,6 @@ private:
     QString m_search, m_folderSearch;
     bool m_wholeVault = false;
 
-    QString m_textKey, m_textKeys;
-    QPointer<VimField> m_text;
-
-    std::function<void()> m_asked; // what the master password is wanted for
-    int m_question = 0;
-    bool m_checking = false;
-    QString m_askMessage;
-
-    int m_copies = 0; // so an answer that comes late never undoes a newer copy
-    QString m_pending, m_message, m_secretCopied;
+    QString m_pending, m_message;
     bool m_refused = false;
 };

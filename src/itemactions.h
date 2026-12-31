@@ -1,0 +1,96 @@
+#pragma once
+
+#include <QObject>
+#include <QPointer>
+#include <functional>
+
+#include "clipboard.h"
+#include "listkeys.h"
+#include "openitem.h"
+#include "session.h"
+#include "vault.h"
+#include "vimfield.h"
+
+// What can be done with the open item: showing its secrets, the text of one
+// field, copying, its website, and the master password asked for first where
+// the item wants it. Which item and which field is the Browser's to say.
+class ItemActions : public QObject {
+    Q_OBJECT
+
+public:
+    using Opener = std::function<bool(const QUrl &)>;
+
+    // All three must outlive this.
+    ItemActions(VaultApi *api, Session *session, const Vault *vault, QObject *parent = nullptr);
+
+    void setOpener(Opener opener) { m_opener = std::move(opener); }
+
+    OpenItem *item() { return &m_item; }
+    Clipboard *clipboard() { return &m_clipboard; }
+
+    // The one way another item is opened, or the same one read again after the
+    // vault changed. Empty for none.
+    void open(const QString &id);
+    void forget();
+
+    void toggleSecrets();
+
+    // The text of a field. A one-time code comes later, and is only entered if
+    // `still` is true then.
+    void enterText(const QString &key, const QString &keys, std::function<bool()> still);
+    void attach(VimField *text);
+    void closeText(int towards = 0);
+    QString textKey() const { return m_textKey; }
+
+    void copyName(const QString &name, int pane, const QString &key); // of what is on a list
+    void copyField(const QString &key);
+    void copyKind(ListKeys::Action what);
+    QString secretCopied() const { return m_secretCopied; }
+
+    // From `here`, a field's key, or empty if the keyboard is on none.
+    void openWebsite(const QString &here, bool copyPassword);
+
+    bool asking() const { return bool(m_asked); }
+    bool checking() const { return m_checking; }
+    QString askMessage() const { return m_askMessage; }
+    void answer(const QString &password);
+    void cancelAsking();
+
+    // Good for one line of text, whatever a name in the vault holds.
+    static QString oneLine(const QString &text);
+
+signals:
+    void changed();
+    void said(const QString &message, bool refused);
+    void copied(int pane, const QString &key);
+    void takingKeyboard(); // a text or the question is about to
+    void textLeft(int towards);
+
+private:
+    void updateText();
+    void showText(const QString &key, const QString &keys);
+    void copyPart(const QString &text);
+    void deliver(const QString &name, const QString &text, bool secret, int pane, const QString &key);
+    QString passwordKey() const;
+    QUrl website(const QString &here);
+    void withPassword(std::function<void()> then);
+
+    void say(const QString &message) { emit said(message, false); }
+    void refuse(const QString &message) { emit said(message, true); }
+
+    Session *const m_session;
+    OpenItem m_item;
+    Clipboard m_clipboard;
+    Opener m_opener;
+
+    QString m_textKey, m_textKeys;
+    QPointer<VimField> m_text;
+
+    std::function<void()> m_asked; // what the master password is wanted for
+    int m_question = 0;
+    bool m_checking = false;
+    QString m_askMessage;
+
+    int m_copies = 0; // so an answer that comes late never undoes a newer copy
+    QString m_secretCopied;
+};
