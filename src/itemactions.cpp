@@ -92,10 +92,16 @@ void ItemActions::updateText() {
             return;
         }
         const QString text = textOf(*field);
-        // A code is gone for a moment when the next is due. The last one stays
-        // for that long, but not while nobody is there to see it change.
-        if (text != m_text->text() && !(code && m_item.code().isEmpty() && m_item.inSight()))
+        if (text != m_text->text()) {
+            // Until the next code is here there is none to read, and then the
+            // cursor goes back to where it was.
+            const bool gone = code && m_item.code().isEmpty();
+            if (gone)
+                m_codeCursor = m_text->cursorStart();
             m_text->open(text, OpenItem::hasLines(*field), true);
+            if (code && !gone)
+                m_text->pointAt(std::exchange(m_codeCursor, 0), false);
+        }
     }
     emit changed();
 }
@@ -191,6 +197,7 @@ void ItemActions::dropText() {
     m_text = nullptr;
     m_textKey.clear();
     m_textKeys.clear();
+    m_codeCursor = 0;
 }
 
 // Copying
@@ -267,7 +274,8 @@ void ItemActions::copyPart(const QString &text) {
     const auto field = m_item.field(m_textKey);
     if (!field || (OpenItem::isSecret(*field) && m_item.needsPassword()))
         return;
-    if (OpenItem::isCode(*field) && m_item.code().isEmpty()) { // this one is over
+    if (OpenItem::isCode(*field) && m_item.code().isEmpty()) { // only "…" is there
+        VimText::clearRegister();
         refuse(tr("Asking bw for the code…"));
         return;
     }

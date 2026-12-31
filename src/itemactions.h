@@ -108,6 +108,7 @@ private:
     QString m_textKey, m_textKeys;
     Item::Field m_textField; // as it was when its text was opened, without the value
     QPointer<VimField> m_text;
+    int m_codeCursor = 0; // in a one-time code, for the next one
 
     std::optional<Question> m_asked;
     int m_question = 0; // raised when one is asked or ends, so a late answer finds none

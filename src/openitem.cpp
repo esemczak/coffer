@@ -88,6 +88,15 @@ void OpenItem::setInSight(bool inSight) {
     if (m_inSight == inSight)
         return;
     m_inSight = inSight;
+    if (inSight)
+        m_codeFailed = false; // so it is asked for again
+    update();
+}
+
+void OpenItem::lookAgain() {
+    if (!m_codeFailed || !m_inSight)
+        return;
+    m_codeFailed = false;
     update();
 }
 

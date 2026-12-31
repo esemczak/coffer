@@ -96,6 +96,8 @@ Widths are the window's, in logical pixels.
 
 It must work down to 360 wide. Selection, scroll position and an unsaved edit survive any resize. The sidebar holds All items, Favourites, folders, No folder, types and Trash, with counts. Editing happens in the details pane.
 
+The keyboard starts in the item list. Where all three panes show and there are no items, it starts in the folder list, and moves to the items if the first sync brings some before any key or click.
+
 ## Keys
 
 ### Lists and panes
@@ -123,6 +125,10 @@ It must work down to 360 wide. Selection, scroll position and an unsaved edit su
 | `gs` / `Ctrl+L` | Sync / lock |
 | `t` / `T` | Show or hide the terminal strip / turn effects on or off |
 | `?` | All keys |
+
+**Opening a folder or type:** `Enter` goes on to its items. Where all three panes show and it has none, the keyboard stays in the folder list. A click there leaves the keyboard in the folder list too, so `j` and `k` go on from the clicked row; where the folder list covers the items, a click goes on to them. So does narrowing the window until it covers them, unless the person went to the folder list or moved in it by key.
+
+**An empty item list:** keys that move or open say in the bottom bar that nothing is here and that `h` goes to the folders. Until the vault has been read, they say that instead, or why it could not be.
 
 **Search:** results filter while typing. `Enter` and `Esc` both leave the field, keep the results and put the keyboard in the item list. `Esc` in the list then clears the search. Search covers name, username, URLs and notes, never passwords or hidden fields, nor the notes of an item with master password re-prompt.
 

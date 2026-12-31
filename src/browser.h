@@ -23,6 +23,8 @@ class Browser : public QObject {
     Q_PROPERTY(TerminalLog *terminal READ terminal CONSTANT)
     // The window is neither hidden nor minimised. Set by QML.
     Q_PROPERTY(bool inSight READ inSight WRITE setInSight NOTIFY changed)
+    // The folders have a place of their own and never cover the items. Set by QML.
+    Q_PROPERTY(bool foldersBeside READ foldersBeside WRITE setFoldersBeside NOTIFY changed)
 
     // Where the keyboard is. An overlay goes before a search or a text, and
     // these before the pane.
@@ -78,7 +80,8 @@ public:
     // Drops a command begun: something else came in between.
     Q_INVOKABLE void interrupt();
 
-    // The mouse.
+    // The mouse. clicked() is told of every click, wherever it was.
+    Q_INVOKABLE void clicked();
     Q_INVOKABLE void goTo(int pane);
     Q_INVOKABLE void clickPlace(int row);
     Q_INVOKABLE void clickItem(int row);
@@ -110,6 +113,10 @@ public:
     TerminalLog *terminal() { return &m_terminal; }
     bool inSight() { return item()->inSight(); }
     void setInSight(bool inSight) { item()->setInSight(inSight); }
+    bool foldersBeside() const { return m_foldersBeside; }
+    void setFoldersBeside(bool beside);
+    // The window has the keyboard again.
+    Q_INVOKABLE void cameBack() { item()->lookAgain(); }
     int pane() const { return m_pane; }
     bool searching() const { return m_searching; }
     QString textKey() const { return m_actions.textKey(); }
@@ -155,13 +162,14 @@ private:
     void load();
     void sync();
     void refresh();
+    void choosePane();
 
     void act(ListKeys::Action action, int count, int rows);
     void moveBy(int rows);
     void moveTo(int row);
     void nextHit(int count);
     void cancel();
-    void openPlaceRow();
+    void openPlaceRow(bool stay);
     void selectItem(int row);
     void setPane(int pane);
     void updateFields();
@@ -172,6 +180,7 @@ private:
 
     void say(const QString &message);
     void refuse(const QString &message);
+    void refuseEmpty();
 
     Session *const m_session;
     Settings *const m_settings;
@@ -186,6 +195,9 @@ private:
     bool m_firstSync = false, m_syncing = false, m_offline = false;
 
     int m_pane = ListKeys::Items;
+    bool m_foldersBeside = false;
+    bool m_touched = false; // a key or a click came since the unlock
+    bool m_leftInFolders = false; // the keyboard is there, but nobody went or moved there by key
     bool m_searching = false, m_helping = false;
     QString m_placeKey = "all", m_fieldKey;
     int m_placeRow = -1, m_itemRow = -1, m_fieldRow = -1;
@@ -194,4 +206,5 @@ private:
 
     QString m_pending, m_message;
     bool m_refused = false;
+    bool m_saidEmpty = false; // the message is about an empty list
 };

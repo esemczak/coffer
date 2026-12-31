@@ -84,15 +84,10 @@ Item {
         function onKeyPressed() { vault.finishAssembling() }
     }
 
-    // Any click ends a command half typed.
-    PointHandler {
-        acceptedButtons: Qt.AllButtons
-        onActiveChanged: {
-            if (!active)
-                return
-            vault.browser.interrupt()
-            vault.finishAssembling()
-        }
+    Binding {
+        target: vault.browser
+        property: "foldersBeside"
+        value: vault.wide
     }
 
     Item {
@@ -198,5 +193,20 @@ Item {
         id: ask
         objectName: "askPanel"
         anchors.fill: parent
+    }
+
+    // Any click ends a command half typed. On top, as an empty list keeps a
+    // click from what is behind it; this one lets them all through.
+    Item {
+        anchors.fill: parent
+        PointHandler {
+            acceptedButtons: Qt.AllButtons
+            onActiveChanged: {
+                if (!active)
+                    return
+                vault.browser.clicked()
+                vault.finishAssembling()
+            }
+        }
     }
 }
