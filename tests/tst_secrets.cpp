@@ -203,6 +203,7 @@ private slots:
     }
 
     void partOfASecretIsASecret() {
+        m_settings->setTerminal(false); // so the bar has the countdown
         openVault();
         browser()->clipboard()->setDelay(150);
         selectField("alpha", "login.password");

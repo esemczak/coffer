@@ -7,22 +7,25 @@ Canvas {
 
     property color ink
     property bool running: false
+    property bool live: true // or it is held still, and forgets a push
     property real cruise: 0.02 // radians a frame, while running
 
+    property int frame: 33 // milliseconds
     property real angle: 0.4
     property real push: 0
-    readonly property bool turning: visible && (running || push > 0)
+    readonly property bool turning: visible && live && (running || push > 0)
 
     function poke(strength) {
         push = Math.max(push, strength || 0.09)
     }
 
+    onLiveChanged: if (!live) push = 0
     onInkChanged: requestPaint()
     onWidthChanged: requestPaint()
     onHeightChanged: requestPaint()
 
     Timer {
-        interval: 33
+        interval: globe.frame
         repeat: true
         running: globe.turning
         onTriggered: {

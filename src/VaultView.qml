@@ -31,16 +31,72 @@ Item {
             keyboardAt.forceActiveFocus()
     }
     onKeyboardAtChanged: focusPane()
-    onVisibleChanged: focusPane()
+    onVisibleChanged: {
+        focusPane()
+        awaiting = visible
+        if (visible)
+            assemble()
+        else
+            finishAssembling()
+    }
 
     function place(x, width) { // from the left, or from the right if mirrored
         return mirrored ? vault.width - x - width : x
     }
 
+    // After an unlock the rows come in one by one. That is only how they are
+    // drawn: every key works meanwhile, and ends it, and so does a click.
+    property int pace: 26 // milliseconds a step
+    property int step: assembled
+    property bool awaiting // the first rows since the unlock
+    readonly property int assembled: 1000
+    readonly property bool assembling: assembly.running
+    readonly property bool filled: browser.itemRow >= 0
+    readonly property bool watched: Window.active
+
+    function assemble() {
+        if (!awaiting || !filled)
+            return
+        awaiting = false
+        if (backend.settings.effects && watched) {
+            step = 0
+            assembly.start()
+        }
+    }
+    function finishAssembling() {
+        assembly.stop()
+        step = assembled
+    }
+    onFilledChanged: assemble()
+    onWatchedChanged: {
+        if (watched)
+            return
+        finishAssembling()
+        sliding.complete()
+    }
+    Timer {
+        id: assembly
+        interval: vault.pace
+        repeat: true
+        onTriggered: if (++vault.step > 48) vault.finishAssembling()
+    }
+    Connections {
+        target: vault.browser
+        function onKeyPressed() {
+            vault.awaiting = false
+            vault.finishAssembling()
+        }
+    }
+
     // Any click ends a command half typed.
     PointHandler {
         acceptedButtons: Qt.AllButtons
-        onActiveChanged: if (active) vault.browser.interrupt()
+        onActiveChanged: {
+            if (!active)
+                return
+            vault.browser.interrupt()
+            vault.finishAssembling()
+        }
     }
 
     Item {
@@ -56,6 +112,8 @@ Item {
             height: parent.height
             visible: !vault.narrow || vault.browser.pane === 1
             foldersAway: !vault.wide
+            step: vault.step
+            assembling: vault.assembling
         }
         Rectangle {
             anchors { right: items.right; top: items.top; bottom: items.bottom }
@@ -72,6 +130,7 @@ Item {
             height: parent.height
             visible: !vault.narrow || vault.browser.pane === 2
             alone: vault.narrow
+            step: vault.step
         }
 
         Rectangle {
@@ -96,8 +155,8 @@ Item {
             visible: slide < 1
             color: vault.wide ? theme.background : theme.deep
             Behavior on slide {
-                enabled: backend.settings.effects && !vault.wide && !vault.narrow
-                NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                enabled: backend.settings.effects && vault.watched && !vault.wide && !vault.narrow
+                NumberAnimation { id: sliding; duration: 140; easing.type: Easing.OutCubic }
             }
 
             PlacesPane {
@@ -105,6 +164,8 @@ Item {
                 objectName: "placesPane"
                 anchors.fill: parent
                 closable: !vault.wide
+                step: vault.step
+                assembling: vault.assembling
             }
             Rectangle {
                 anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
@@ -115,13 +176,13 @@ Item {
         }
     }
 
-    // The place of the terminal strip, for 580 and wider.
-    Item {
+    TerminalStrip {
         id: strip
-        objectName: "strip"
+        objectName: "terminal"
         anchors { left: parent.left; right: parent.right; bottom: bar.top }
-        height: 0
-        visible: !vault.narrow
+        fits: !vault.narrow
+        large: vault.wide && vault.height >= 600
+        onClicked: vault.focusPane()
     }
     BottomBar {
         id: bar
@@ -129,6 +190,7 @@ Item {
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
         text: details.text
         narrow: vault.narrow
+        countsElsewhere: strip.visible
     }
 
     HelpOverlay {

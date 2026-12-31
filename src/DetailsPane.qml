@@ -6,6 +6,7 @@ Item {
 
     readonly property var browser: backend.browser
     readonly property bool active: browser.pane === 2
+    property int step: 1000 // of the rows coming in one by one
     property bool alone // the list is out of sight, so there is a way back
     // The open text, or null.
     property Item text: null
@@ -91,6 +92,7 @@ Item {
                 delegate: FieldRow {
                     id: field
                     width: column.width
+                    opacity: pane.step > 8 + Math.min(index, 10) * 3 ? 1 : 0
                     onTextChanged: {
                         if (text)
                             pane.text = text

@@ -9,6 +9,7 @@
 #include "listkeys.h"
 #include "openitem.h"
 #include "session.h"
+#include "terminallog.h"
 #include "vault.h"
 #include "vimfield.h"
 
@@ -21,8 +22,8 @@ class ItemActions : public QObject {
 public:
     using Opener = std::function<bool(const QUrl &)>;
 
-    // All three must outlive this.
-    ItemActions(VaultApi *api, Session *session, const Vault *vault, QObject *parent = nullptr);
+    // All four must outlive this.
+    ItemActions(VaultApi *api, Session *session, const Vault *vault, TerminalLog *terminal, QObject *parent = nullptr);
 
     void setOpener(Opener opener) { m_opener = std::move(opener); }
 
@@ -83,7 +84,7 @@ private:
     void dropText();
     void copyNow(const QString &key);
     void copyPart(const QString &text);
-    void deliver(const QString &name, const QString &text, bool secret, int pane, const QString &key);
+    bool deliver(const QString &name, const QString &text, bool secret, int pane, const QString &key);
     QString passwordKey() const;
     QUrl website(const QString &here);
     bool start(const QUrl &url) const { return m_opener && m_opener(url); }
@@ -94,6 +95,7 @@ private:
 
     Session *const m_session;
     const Vault *const m_vault;
+    TerminalLog *const m_terminal; // is told of names only
     OpenItem m_item;
     Clipboard m_clipboard;
     Opener m_opener;

@@ -6,6 +6,7 @@
 #include "listkeys.h"
 #include "session.h"
 #include "settings.h"
+#include "terminallog.h"
 #include "vault.h"
 
 // The main window's three panes: what they show, what has the keyboard, and
@@ -19,6 +20,7 @@ class Browser : public QObject {
     Q_PROPERTY(RowModel *items READ items CONSTANT)
     Q_PROPERTY(OpenItem *item READ item CONSTANT)
     Q_PROPERTY(Clipboard *clipboard READ clipboard CONSTANT)
+    Q_PROPERTY(TerminalLog *terminal READ terminal CONSTANT)
 
     // Where the keyboard is. An overlay goes before a search or a text, and
     // these before the pane.
@@ -102,6 +104,7 @@ public:
     RowModel *items() { return m_vault.items(); }
     OpenItem *item() { return m_actions.item(); }
     Clipboard *clipboard() { return m_actions.clipboard(); }
+    TerminalLog *terminal() { return &m_terminal; }
     int pane() const { return m_pane; }
     bool searching() const { return m_searching; }
     QString textKey() const { return m_actions.textKey(); }
@@ -130,6 +133,8 @@ public:
 
 signals:
     void changed();
+    // A key went down in a pane, whatever it does.
+    void keyPressed();
     // The cursor of a pane moved: bring it into view.
     void moved(int pane);
     // Scroll the details by so many half pages.
@@ -156,6 +161,7 @@ private:
     void updateFields();
     QString fieldHere() const;
     void copyHere();
+    void leaveSearch();
     void enterText(const QString &keys);
 
     void say(const QString &message);
@@ -164,10 +170,12 @@ private:
     Session *const m_session;
     Settings *const m_settings;
     Vault m_vault;
+    TerminalLog m_terminal;
     ItemActions m_actions;
     ListKeys m_keys;
 
     int m_epoch = 0; // raised by forget()
+    bool m_unlocking = false;
     bool m_loaded = false, m_loading = false, m_failed = false;
     bool m_firstSync = false, m_syncing = false, m_offline = false;
 

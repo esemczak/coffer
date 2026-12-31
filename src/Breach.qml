@@ -39,7 +39,7 @@ Item {
     Timer {
         interval: breach.tick
         repeat: true
-        running: breach.running
+        running: breach.running && breach.Window.active
         onTriggered: {
             ++breach.ticks
             if (breach.cells === breach.count)

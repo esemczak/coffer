@@ -12,10 +12,13 @@ Rectangle {
     color: theme.accent
     opacity: 0
 
+    readonly property bool watched: Window.active
+    onWatchedChanged: if (!watched) fade.complete()
+
     Connections {
         target: backend.browser
         function onCopied(pane, key) {
-            if (backend.settings.effects && pane === flash.pane && key === flash.key)
+            if (backend.settings.effects && flash.watched && pane === flash.pane && key === flash.key)
                 fade.restart()
         }
     }

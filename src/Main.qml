@@ -23,7 +23,12 @@ ApplicationWindow {
     readonly property bool open: unlocked && gate.scene === "open"
 
     // Another window may get the rest of a command.
-    onActiveChanged: if (!active) backend.browser.interrupt()
+    onActiveChanged: {
+        if (active)
+            return
+        backend.browser.interrupt()
+        lockEffect.stop() // and nobody watches an effect
+    }
 
     // Out of sight at once; the rest takes a moment, and ends the app. The
     // clipboard goes first: a window without the keyboard may not clear it.
@@ -41,7 +46,7 @@ ApplicationWindow {
     Connections {
         target: backend
         function onLocked(calmly) {
-            if (calmly && backend.settings.effects)
+            if (calmly && backend.settings.effects && win.active)
                 lockEffect.start()
         }
     }

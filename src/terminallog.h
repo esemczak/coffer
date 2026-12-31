@@ -1,0 +1,70 @@
+#pragma once
+
+#include <QAbstractListModel>
+#include <QTimer>
+
+#include "vault.h"
+
+// The lines of the terminal along the bottom: jokes about what just happened.
+//
+// It can't be handed a secret. Events come by name, with an id, a field's key,
+// a number or a yes or no. The names of items, folders and fields it looks up
+// in the vault itself, so any other text given for an id finds nothing, and is
+// not repeated.
+class TerminalLog : public QAbstractListModel {
+    Q_OBJECT
+
+public:
+    enum Kind { Plain, Bright, Bad };
+    static constexpr int most = 200; // lines
+
+    // `vault` must outlive this.
+    explicit TerminalLog(const Vault *vault, QObject *parent = nullptr);
+
+    void unlocked();
+    void denied(); // a password was wrong
+    void vaultRead();
+    void syncStarted();
+    void syncEnded(bool worked);
+    void effectsTurned(bool on);
+
+    // The cursor came to an item. Told a moment later, if it stayed there.
+    void reached(const QString &itemId);
+    void placeOpened(); // the one the vault shows now
+    void searched(int hits); // never for what
+    void secretsTurned(bool shown);
+    void siteOpened(const QString &itemId);
+
+    // `seconds` until it is cleared from the clipboard, or 0 for never.
+    void fieldCopied(const QString &itemId, const QString &fieldKey, bool whole, int seconds);
+    void rowCopied(const QString &rowKey); // the name of an item, or of a row of the sidebar
+    void clipboardCleared();
+
+    // For locking and quitting.
+    void clear();
+
+    // Roles: text, kind, and number, which no other line has or had.
+    int rowCount(const QModelIndex &parent = {}) const override;
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+signals:
+    void happened(int kind);
+
+private:
+    struct Line {
+        QString text;
+        Kind kind;
+        int number;
+    };
+
+    void say(const QString &text, Kind kind = Plain);
+    void joke();
+    QString itemName(const QString &id) const;
+
+    const Vault *const m_vault;
+    QList<Line> m_lines;
+    int m_number = 0;
+    QTimer m_reaching;
+    QString m_reached; // the last item told of, or about to be
+};

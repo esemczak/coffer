@@ -18,7 +18,11 @@ VimField {
     Accessible.name: label
 
     onChanged: draw()
-    onActiveFocusChanged: draw()
+    onActiveFocusChanged: {
+        if (!activeFocus)
+            flash.stop()
+        draw()
+    }
     onFlashed: (start, end) => {
         if (!backend.settings.effects)
             return

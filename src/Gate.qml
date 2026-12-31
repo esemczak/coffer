@@ -17,6 +17,8 @@ FocusScope {
     readonly property bool opened: session.stage === "unlocked"
     readonly property color ink: scene === "denied" ? theme.alarm : theme.ink
 
+    readonly property bool watched: Window.active
+
     signal typed() // into the master password's field
 
     visible: scene !== "open"
@@ -45,6 +47,14 @@ FocusScope {
 
     Component.onCompleted: focusScene()
 
+    // Nobody is looking: no more show than there has to be.
+    onWatchedChanged: {
+        if (!watched && (scene === "granted" || scene === "denied"))
+            show(opened ? "open" : "prompt")
+        else if (!watched && opened)
+            show("open")
+    }
+
     Connections {
         target: gate.session
         function onStateChanged() {
@@ -53,10 +63,10 @@ FocusScope {
                 if (gate.effects)
                     gate.show("breach")
             } else if (stage === "unlocked") {
-                if (gate.scene !== "breach")
+                if (gate.scene !== "breach" || !gate.watched)
                     gate.show("open")
             } else if (stage === "locked" && gate.scene === "breach" && gate.session.message !== "") {
-                gate.show("denied")
+                gate.show(gate.watched ? "denied" : "prompt")
             } else {
                 gate.show("prompt")
             }

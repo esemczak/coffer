@@ -29,6 +29,7 @@ Overlay {
         ["yiw y$", qsTr("in a text: copy a word, the rest of the line, and so on")],
         ["", ""],
         ["gs", qsTr("sync")],
+        ["t", qsTr("terminal on or off, in windows with room for it")],
         ["T", qsTr("effects on or off")],
         ["Ctrl+L", qsTr("lock")],
         ["Q", qsTr("lock and quit")]

@@ -23,12 +23,15 @@
         <file alias="Mono.qml">Mono.qml</file>
         <file alias="Overlay.qml">Overlay.qml</file>
         <file alias="PaneHead.qml">PaneHead.qml</file>
+        <file alias="Pizza.qml">Pizza.qml</file>
         <file alias="PlacesPane.qml">PlacesPane.qml</file>
         <file alias="Rain.qml">Rain.qml</file>
         <file alias="Scanlines.qml">Scanlines.qml</file>
         <file alias="ScrollMark.qml">ScrollMark.qml</file>
         <file alias="SearchLine.qml">SearchLine.qml</file>
         <file alias="StatusView.qml">StatusView.qml</file>
+        <file alias="TerminalCountdown.qml">TerminalCountdown.qml</file>
+        <file alias="TerminalStrip.qml">TerminalStrip.qml</file>
         <file alias="UnlockView.qml">UnlockView.qml</file>
         <file alias="VaultView.qml">VaultView.qml</file>
         <file alias="VimTextField.qml">VimTextField.qml</file>

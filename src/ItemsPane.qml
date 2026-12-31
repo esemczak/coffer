@@ -8,6 +8,8 @@ Item {
     readonly property bool active: browser.pane === 1
     readonly property int rowHeight: 46
     property alias searchInput: search.input
+    property int step: 1000 // of the rows coming in one by one
+    property bool assembling
     property bool foldersAway // there is a button for them then
 
     Keys.onPressed: event => {
@@ -63,6 +65,7 @@ Item {
             required property bool shared
             required property bool archived
             readonly property bool on: index === pane.browser.itemRow
+            readonly property bool placed: pane.step > Math.min(index, 20) * 2
 
             function oneLine(text) {
                 return text.slice(0, 300).replace(/\s+/g, " ").trim()
@@ -71,8 +74,9 @@ Item {
             objectName: "item:" + key
             width: list.width
             height: pane.rowHeight
+            opacity: placed ? 1 : 0
             Accessible.role: Accessible.ListItem
-            Accessible.name: title.text + (under.text === "" ? "" : ", " + under.text)
+            Accessible.name: title.value + (under.text === "" ? "" : ", " + under.text)
             Accessible.selected: on
 
             CursorRow {
@@ -85,7 +89,7 @@ Item {
                 pane: 1
                 key: row.key
             }
-            Mono {
+            Decrypt {
                 id: title
                 objectName: "name"
                 anchors {
@@ -93,7 +97,8 @@ Item {
                     right: marks.left; rightMargin: 8
                     top: parent.top; topMargin: 6
                 }
-                text: row.oneLine(row.name) || qsTr("No name")
+                effects: pane.assembling && row.placed
+                value: row.oneLine(row.name) || qsTr("No name")
                 color: row.on ? theme.ink : theme.foreground
                 font.bold: row.on
                 elide: Text.ElideRight

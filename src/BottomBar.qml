@@ -7,6 +7,7 @@ Rectangle {
 
     property Item text: null // the open text, or null
     property bool narrow
+    property bool countsElsewhere // the terminal shows the countdown
     readonly property var browser: backend.browser
     readonly property int seconds: browser.clipboard.secondsLeft
     readonly property string said: text && text.message !== "" ? text.message : browser.message
@@ -92,7 +93,7 @@ Rectangle {
         id: aside
         objectName: "countdown"
         anchors { right: parent.right; rightMargin: 14; top: middle.top }
-        visible: bar.seconds > 0
+        visible: bar.seconds > 0 && !bar.countsElsewhere
         text: {
             const name = bar.browser.secretCopied
             const most = bar.narrow ? 12 : 30

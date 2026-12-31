@@ -9,6 +9,8 @@ Item {
     readonly property int rowHeight: 28
     property alias searchInput: search.input
     property bool closable
+    property int step: 1000 // of the rows coming in one by one
+    property bool assembling
 
     Keys.onPressed: event => {
         event.accepted = activeFocus // or it is one the search field had no use for
@@ -63,11 +65,14 @@ Item {
                                          || (pane.browser.openPlace === key
                                              && (key !== "all" || pane.browser.openType === ""))
 
+            readonly property bool placed: pane.step > Math.min(index, 40)
+
             objectName: "place:" + key
             width: list.width
             height: pane.rowHeight
+            opacity: placed ? 1 : 0
             Accessible.role: Accessible.ListItem
-            Accessible.name: label.text + ", " + count
+            Accessible.name: label.value + ", " + count
             Accessible.selected: open
 
             CursorRow {
@@ -80,7 +85,7 @@ Item {
                 pane: 0
                 key: row.key
             }
-            Mono {
+            Decrypt {
                 id: label
                 objectName: "name"
                 anchors {
@@ -89,7 +94,8 @@ Item {
                     right: number.left; rightMargin: 8
                     verticalCenter: parent.verticalCenter
                 }
-                text: row.name.slice(0, 300).replace(/\s+/g, " ")
+                effects: pane.assembling && row.placed
+                value: row.name.slice(0, 300).replace(/\s+/g, " ")
                 color: row.open ? theme.ink : theme.foreground
                 font.bold: row.open
                 elide: Text.ElideRight

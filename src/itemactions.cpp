@@ -4,8 +4,8 @@
 
 #include "weblink.h"
 
-ItemActions::ItemActions(VaultApi *api, Session *session, const Vault *vault, QObject *parent)
-    : QObject(parent), m_session(session), m_vault(vault), m_item(api, vault) {
+ItemActions::ItemActions(VaultApi *api, Session *session, const Vault *vault, TerminalLog *terminal, QObject *parent)
+    : QObject(parent), m_session(session), m_vault(vault), m_terminal(terminal), m_item(api, vault) {
     connect(&m_item, &OpenItem::changed, this, &ItemActions::updateText);
 }
 
@@ -93,10 +93,14 @@ void ItemActions::toggleSecrets() {
         refuse(tr("Nothing is hidden here."));
         return;
     }
+    const auto reveal = [this](bool shown) {
+        m_item.reveal(shown);
+        m_terminal->secretsTurned(shown);
+    };
     if (m_item.revealed())
-        m_item.reveal(false);
+        reveal(false);
     else
-        withPassword({}, [this] { m_item.reveal(true); });
+        withPassword({}, [reveal] { reveal(true); });
 }
 
 // The text of a field
@@ -180,7 +184,8 @@ QString ItemActions::passwordKey() const {
 }
 
 void ItemActions::copyName(const QString &name, int pane, const QString &key) {
-    deliver(tr("Name"), name, false, pane, key);
+    if (deliver(tr("Name"), name, false, pane, key))
+        m_terminal->rowCopied(key);
 }
 
 void ItemActions::copyKind(ListKeys::Action what) {
@@ -223,7 +228,8 @@ void ItemActions::copyNow(const QString &key) {
     if (!field)
         return;
     if (!OpenItem::isCode(*field)) {
-        deliver(field->label, field->value, OpenItem::isSecret(*field), ListKeys::Details, key);
+        if (deliver(field->label, field->value, OpenItem::isSecret(*field), ListKeys::Details, key))
+            m_terminal->fieldCopied(m_item.id(), key, true, m_clipboard.secondsLeft());
         return;
     }
     say(tr("Asking bw for the code…"));
@@ -233,8 +239,8 @@ void ItemActions::copyNow(const QString &key) {
             return;
         if (code.isEmpty())
             refuse(tr("bw gave no one-time code for this item."));
-        else
-            deliver(label, code, true, ListKeys::Details, key);
+        else if (deliver(label, code, true, ListKeys::Details, key))
+            m_terminal->fieldCopied(id, key, true, m_clipboard.secondsLeft());
     });
 }
 
@@ -247,15 +253,16 @@ void ItemActions::copyPart(const QString &text) {
         return;
     }
     const bool whole = m_text && text == m_text->text();
-    deliver(whole ? field->label : tr("Part of %1").arg(field->label), text, OpenItem::isSecret(*field),
-            ListKeys::Details, {}); // the text flashes by itself
+    if (deliver(whole ? field->label : tr("Part of %1").arg(field->label), text, OpenItem::isSecret(*field),
+                ListKeys::Details, {})) // the text flashes by itself
+        m_terminal->fieldCopied(m_item.id(), m_textKey, whole, m_clipboard.secondsLeft());
 }
 
-void ItemActions::deliver(const QString &name, const QString &text, bool secret, int pane, const QString &key) {
+bool ItemActions::deliver(const QString &name, const QString &text, bool secret, int pane, const QString &key) {
     ++m_copies;
     if (text.isEmpty()) {
         refuse(tr("There is nothing to copy."));
-        return;
+        return false;
     }
     if (secret) {
         m_secretCopied = oneLine(name);
@@ -266,6 +273,7 @@ void ItemActions::deliver(const QString &name, const QString &text, bool secret,
     say(tr("%1 copied").arg(oneLine(name)));
     if (!key.isEmpty())
         emit copied(pane, key);
+    return true;
 }
 
 // Websites
@@ -297,10 +305,12 @@ void ItemActions::openWebsite(const QString &here, bool copyPassword) {
     if (website(here).isEmpty())
         return;
     if (!copyPassword) {
-        if (start(website(here)))
+        if (start(website(here))) {
             say(tr("Opening the website."));
-        else
+            m_terminal->siteOpened(m_item.id());
+        } else {
             refuse(tr("The browser could not be started."));
+        }
         return;
     }
     withPassword(here, [this, here] {
@@ -311,12 +321,14 @@ void ItemActions::openWebsite(const QString &here, bool copyPassword) {
         const QString key = passwordKey();
         if (!key.isEmpty())
             copyNow(key);
-        if (!start(url))
+        if (!start(url)) {
             refuse(key.isEmpty() ? tr("The browser could not be started.")
                                  : tr("Password copied, but the browser could not be started."));
-        else
-            say(key.isEmpty() ? tr("This item has no password. Opening the website.")
-                              : tr("Password copied, opening the website"));
+            return;
+        }
+        m_terminal->siteOpened(m_item.id());
+        say(key.isEmpty() ? tr("This item has no password. Opening the website.")
+                          : tr("Password copied, opening the website"));
     });
 }
 
@@ -353,6 +365,8 @@ void ItemActions::answer(const QString &password) {
             self->cancelAsking();
             then();
         } else {
+            if (check == Session::Wrong)
+                self->m_terminal->denied();
             self->m_askMessage = check == Session::Wrong ? tr("Wrong master password.")
                                                          : tr("bw did not answer. Try again.");
         }

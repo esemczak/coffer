@@ -3,6 +3,7 @@
 #include <QQmlEngine>
 
 #include <algorithm>
+#include <utility>
 
 #include "vimfield.h"
 
@@ -27,7 +28,8 @@ bool onlyMoves(int key, Qt::KeyboardModifiers modifiers, const QString &text) {
 } // namespace
 
 Browser::Browser(VaultApi *api, Session *session, Settings *settings, QObject *parent)
-    : QObject(parent), m_session(session), m_settings(settings), m_vault(api), m_actions(api, session, &m_vault) {
+    : QObject(parent), m_session(session), m_settings(settings), m_vault(api), m_terminal(&m_vault),
+      m_actions(api, session, &m_vault, &m_terminal) {
     qmlRegisterType<VimField>("Coffer", 1, 0, "VimField");
     connect(&m_vault, &Vault::changed, this, &Browser::refresh);
     connect(item(), &OpenItem::changed, this, &Browser::updateFields);
@@ -42,12 +44,21 @@ Browser::Browser(VaultApi *api, Session *session, Settings *settings, QObject *p
         if (towards)
             moveBy(towards);
     });
+    connect(clipboard(), &Clipboard::secondsLeftChanged, this, [this] {
+        if (clipboard()->secondsLeft() == 0)
+            m_terminal.clipboardCleared();
+    });
     connect(session, &Session::aboutToLock, this, &Browser::forget);
     // Session syncs by itself once, right after this.
     connect(session, &Session::stateChanged, this, [this] {
+        const bool tried = std::exchange(m_unlocking, m_session->state() == Session::Unlocking);
+        if (tried && m_session->state() == Session::Locked && !m_session->message().isEmpty())
+            m_terminal.denied();
         if (m_session->state() != Session::Unlocked)
             return;
         m_firstSync = m_syncing = true;
+        m_terminal.unlocked();
+        m_terminal.syncStarted();
         load();
     });
     connect(session, &Session::changed, this, [this] {
@@ -55,6 +66,7 @@ Browser::Browser(VaultApi *api, Session *session, Settings *settings, QObject *p
             return;
         m_firstSync = m_syncing = false;
         m_offline = m_session->offline();
+        m_terminal.syncEnded(!m_offline);
         emit changed();
     });
     connect(session, &Session::synced, this, &Browser::load);
@@ -72,6 +84,7 @@ void Browser::forget() {
     m_placeKey = "all";
     m_pane = ListKeys::Items;
     m_vault.clear();
+    m_terminal.clear(); // last, for what the rest may have told it
     emit changed();
     emit forgotten();
 }
@@ -86,7 +99,8 @@ void Browser::load() {
             return;
         m_loading = false;
         m_failed = !ok;
-        m_loaded = m_loaded || ok;
+        if (ok && !std::exchange(m_loaded, true))
+            m_terminal.vaultRead();
         emit changed();
     });
 }
@@ -97,11 +111,13 @@ void Browser::sync() {
         return;
     }
     m_syncing = true;
+    m_terminal.syncStarted();
     m_vault.sync([this, epoch = m_epoch](bool ok) {
         if (m_epoch != epoch)
             return;
         m_syncing = false;
         m_offline = !ok;
+        m_terminal.syncEnded(ok);
         if (ok) {
             m_loaded = true;
             m_failed = false;
@@ -212,6 +228,8 @@ void Browser::refuse(const QString &message) {
 // Keys
 
 void Browser::press(int key, int modifiers, const QString &text, bool repeated, int rows) {
+    if (!repeated)
+        emit keyPressed();
     const auto held = Qt::KeyboardModifiers(modifiers);
     if (m_session->state() != Session::Unlocked || asking() || m_helping
         || (repeated && !onlyMoves(key, held & ~Qt::KeyboardModifiers(Qt::KeypadModifier), text)))
@@ -343,11 +361,13 @@ void Browser::act(ListKeys::Action action, int count, int rows) {
         m_session->lock();
         break;
     case ListKeys::ToggleTerminal:
-        refuse(tr("The terminal is not available yet."));
+        m_settings->setTerminal(!m_settings->terminal());
+        say(m_settings->terminal() ? tr("The terminal is on.") : tr("The terminal is off."));
         break;
     case ListKeys::ToggleEffects:
         m_settings->setEffects(!m_settings->effects());
         say(m_settings->effects() ? tr("Effects are on.") : tr("Effects are off."));
+        m_terminal.effectsTurned(m_settings->effects());
         break;
     case ListKeys::Help:
         help(true);
@@ -393,6 +413,8 @@ void Browser::selectItem(int row) {
         m_fieldKey.clear();
     m_itemRow = row;
     m_actions.open(id);
+    if (!m_searching) // or it only is the first that was found so far
+        m_terminal.reached(id);
     emit changed();
     emit moved(ListKeys::Items);
 }
@@ -453,6 +475,7 @@ void Browser::openPlaceRow() {
         refresh();
     else
         m_vault.setFilter(next);
+    m_terminal.placeOpened();
     setPane(ListKeys::Items);
     emit moved(ListKeys::Items);
 }
@@ -460,10 +483,12 @@ void Browser::openPlaceRow() {
 void Browser::setPane(int pane) {
     interrupt();
     m_actions.closeText();
-    m_searching = false;
+    leaveSearch();
     if (pane == ListKeys::Details && !item()->item())
         pane = ListKeys::Items;
     m_pane = pane;
+    if (pane == ListKeys::Details)
+        m_terminal.reached(item()->id());
     emit changed();
     emit moved(pane);
 }
@@ -580,8 +605,21 @@ void Browser::setSearch(int pane, const QString &text) {
 }
 
 void Browser::endSearch() {
-    m_searching = false;
+    leaveSearch();
     interrupt();
+}
+
+void Browser::leaveSearch() {
+    if (!std::exchange(m_searching, false))
+        return;
+    if (m_pane == ListKeys::Items && !m_search.isEmpty()) {
+        m_terminal.searched(items()->rowCount());
+    } else if (m_pane == ListKeys::Sidebar && !m_folderSearch.isEmpty()) {
+        const QStringList keys = places()->keys();
+        m_terminal.searched(int(std::count_if(keys.begin(), keys.end(), [this](const QString &key) {
+            return m_vault.foundFolder(key);
+        })));
+    }
 }
 
 // Copying what the cursor is on

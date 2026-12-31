@@ -1,6 +1,7 @@
 import QtQuick
 
-// Text that settles character by character whenever its value changes.
+// Text that settles character by character whenever its value changes, unless
+// nobody is looking.
 Mono {
     id: label
 
@@ -9,17 +10,19 @@ Mono {
     property int duration: 220
 
     property real began: 0
+    readonly property bool watched: Window.active
 
     readonly property string glyphs: "01<>/\\[]{}#$%&*+=?!ABCDEF89ΔΞΣΨλπ"
 
     elide: Text.ElideRight
     onValueChanged: start()
     onEffectsChanged: start()
+    onWatchedChanged: if (!watched) start()
     Component.onCompleted: start()
 
     function start() {
         began = Date.now()
-        if (effects && value !== "")
+        if (effects && watched && value !== "")
             tick.restart()
         else
             tick.stop()
