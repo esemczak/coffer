@@ -16,7 +16,9 @@ namespace {
 // check of the item and a 4xx from the server say for certain it was not made.
 // The rest of the message may be any text of the server's, or of something in
 // between, so one status that leaves it open outweighs all else in there.
-ApiReply::Kind failedWrite(const QString &message) {
+//
+// `reason` is left empty then: that text is no word of the server's on this.
+ApiReply::Kind failedWrite(const QString &message, QString *reason) {
     static const QRegularExpression statusCode("(?:status code |\"statusCode\"\\s*:\\s*)([0-9]{3})\\b");
     bool refused = message == "Not found.";
     for (auto it = statusCode.globalMatch(message); it.hasNext();) {
@@ -25,6 +27,7 @@ ApiReply::Kind failedWrite(const QString &message) {
             return ApiReply::Unknown;
         refused = true;
     }
+    *reason = message;
     // Bitwarden's servers and Vaultwarden word this differently.
     if (message.contains("is out of date"))
         return ApiReply::Conflict;
@@ -36,7 +39,7 @@ ApiReply unknown() {
 }
 
 ApiReply closed() {
-    return {ApiReply::Refused, {}, BwClient::tr("The connection to bw is closed.")};
+    return {ApiReply::Refused, {}, BwClient::tr("The connection to bw is closed."), {}, false};
 }
 
 ApiReply interpret(const HttpFrame::Reply &reply, bool write) {
@@ -51,8 +54,13 @@ ApiReply interpret(const HttpFrame::Reply &reply, bool write) {
         return {ApiReply::Locked, {}, message};
     if (!write)
         return {ApiReply::Refused, {}, message};
-    const auto kind = failedWrite(message);
-    return kind == ApiReply::Unknown ? unknown() : ApiReply{kind, {}, message};
+    QString reason;
+    const auto kind = failedWrite(message, &reason);
+    if (kind != ApiReply::Unknown)
+        return {kind, {}, message};
+    ApiReply open = unknown();
+    open.reason = reason;
+    return open;
 }
 
 } // namespace
@@ -98,7 +106,7 @@ void BwClient::call(const QByteArray &method, const QByteArray &path, const std:
                     Done done) {
     const QByteArray bytes = HttpFrame::request(method, path, body);
     if (bytes.isEmpty()) {
-        run({{std::move(done), {ApiReply::Refused, {}, tr("This request can't be sent.")}}});
+        run({{std::move(done), {ApiReply::Refused, {}, tr("This request can't be sent."), {}, false}}});
         return;
     }
     if (m_fd < 0) {

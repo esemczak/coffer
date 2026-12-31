@@ -46,7 +46,7 @@ signals:
 
 private:
     // What is known of a new item whose save had no answer: recheck()'s.
-    using Attempt = decltype(VaultChanges::Outcome::known);
+    using Attempt = VaultChanges::Attempt;
     struct Doubt {
         QPointer<Draft> draft;
         Attempt attempt;

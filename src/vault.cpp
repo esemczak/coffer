@@ -84,16 +84,17 @@ Vault::Vault(VaultApi *api, QObject *parent)
 Vault::~Vault() = default;
 
 void Vault::load(Done done) {
-    start(std::make_shared<Loading>(Loading{++m_started, 0, std::move(done), {}, 0}));
+    const auto loading = std::make_shared<Loading>(Loading{++m_started, 0, std::move(done), {}, 0});
+    whenSettled([this, loading] { request(loading); });
 }
 
 // Right after a save `bw` can still give what was there before.
-void Vault::start(const std::shared_ptr<Loading> &loading) {
+void Vault::whenSettled(std::function<void()> then) {
     const qint64 wait = m_sinceEdit.isValid() ? m_settleMs - m_sinceEdit.elapsed() : 0;
     if (wait > 0)
-        QTimer::singleShot(wait, this, [this, loading] { start(loading); });
+        QTimer::singleShot(wait, this, [this, then] { whenSettled(then); });
     else
-        request(loading);
+        then();
 }
 
 void Vault::request(const std::shared_ptr<Loading> &loading) {
@@ -122,7 +123,7 @@ void Vault::finish(const std::shared_ptr<Loading> &loading) {
     if (ok && loading->number > m_loaded) {
         // So it is if something was changed while it was read.
         if (loading->edits != m_edits) {
-            start(loading);
+            whenSettled([this, loading] { request(loading); });
             return;
         }
         m_loaded = loading->number;

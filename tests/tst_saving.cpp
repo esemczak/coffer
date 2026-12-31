@@ -244,20 +244,202 @@ private slots:
         QCOMPARE(d.calls(), QStringList{"POST /object/item"});
     }
 
-    // Typed after the save was sent.
-    void laterChangesStayInTheDraft() {
+    // Or what is typed could be lost, or put in twice.
+    void draftIsHeldDuringASave() {
+        const auto refuses = [](Draft *draft, const Draft::Comparison &comparison) {
+            const QJsonObject before = draft->toJson();
+            return !draft->set("name", "Acme") && !draft->addRow("login.uris") && !draft->removeRow("login.uris", 0)
+                   && !draft->rebase(comparison, {}) && draft->toJson() == before;
+        };
+        const auto takes = [](Draft *draft) {
+            return draft->set("notes", "later") && draft->addRow("fields") && draft->removeRow("fields", 0);
+        };
+        const QJsonObject site{{"login", QJsonObject{{"uris", QJsonArray{QJsonObject{{"uri", "u"}}}}}}};
+        const QJsonObject mine = login("a", "Mine", with(site, {{"revisionDate", second}}));
+        const QJsonObject theirs = login("a", "Theirs", with(site, {{"revisionDate", second}}));
+        struct Case { ApiReply reply, read; Changes::Result result; };
+        for (const Case &one : {Case{ok(mine), {}, Changes::Saved}, Case{conflict(), ok(theirs), Changes::Conflict},
+                                Case{refused("status code 400"), {}, Changes::Refused}, Case{unknown(), unknown(), Changes::Unknown}}) {
+            Desk d({login("a", "Acme", site)});
+            const auto draft = d.edit("a", "name", "Mine");
+            const auto comparison = draft->compare(theirs);
+            QVERIFY(comparison);
+            d.api.reply("PUT /object/item/a", one.reply);
+            d.api.reply("GET /object/item/a", one.read);
+            // Told of anything on the way, it is still held.
+            connect(d.vault.get(), &Vault::changed, this, [&] { QVERIFY(refuses(draft.get(), *comparison)); });
+            std::optional<Outcome> outcome;
+            d.changes()->save(draft.get(), [&](const Outcome &got) {
+                outcome = got;
+                QVERIFY(takes(draft.get()));
+            });
+            QVERIFY(refuses(draft.get(), *comparison));
+            QTRY_VERIFY(outcome);
+            QCOMPARE(outcome->result, one.result);
+            QVERIFY(takes(draft.get()));
+        }
+
+        // A lock ends the save, and lets go of it; so does the vault's end.
+        for (const bool lock : {true, false}) {
+            Desk d({login("a", "Acme", site)});
+            const auto draft = d.edit("a", "name", "Mine");
+            const auto comparison = draft->compare(theirs);
+            d.api.reply("PUT /object/item/a", ok(mine));
+            bool told = false;
+            d.changes()->save(draft.get(), [&](const Outcome &) { told = takes(draft.get()); });
+            QVERIFY(refuses(draft.get(), *comparison));
+            if (lock)
+                d.vault->clear();
+            else
+                d.vault.reset();
+            QCOMPARE(told, lock);
+            QVERIFY(takes(draft.get()));
+            QCOMPARE(draft->value("name").toString(), QString("Mine"));
+        }
+    }
+
+    void listenersFindTheDraftHeld() {
         Desk d({login("a", "Acme")});
         const auto draft = d.edit("a", "name", "Mine");
         d.api.reply("PUT /object/item/a", ok(login("a", "Mine", {{"revisionDate", second}})));
-        const Outcome outcome = d.wait([&](auto report) {
-            d.changes()->save(draft.get(), report);
-            QVERIFY(draft->set("name", "Mine, later") && draft->set("notes", "more"));
+        QList<bool> taken;
+        const auto connection = connect(d.changes(), &Changes::busyChanged, this, [&] {
+            taken << draft->set("name", d.changes()->busy() ? "Lost" : "Next");
         });
-        RESULT(outcome, Saved);
-        QVERIFY(draft->dirty());
-        QCOMPARE(draft->value("name").toString(), QString("Mine, later"));
-        QCOMPARE(draft->value("notes").toString(), QString("more"));
-        QCOMPARE(draft->toJson()["revisionDate"].toString(), second);
+        RESULT(d.save(draft.get()), Saved);
+        QCOMPARE(taken, (QList<bool>{false, true}));
+        QCOMPARE(d.lastBody()["name"].toString(), QString("Mine"));
+        QCOMPARE(draft->value("name").toString(), QString("Next"));
+        disconnect(connection);
+
+        // A save begun as the last one ends keeps its own hold.
+        d.api.reply("PUT /object/item/a", ok(login("a", "Next", {{"revisionDate", third}})));
+        std::optional<Outcome> next;
+        bool begun = false;
+        connect(d.changes(), &Changes::busyChanged, this, [&] {
+            if (d.changes()->busy() || begun)
+                return;
+            begun = true;
+            QVERIFY(draft->set("name", "Last"));
+            d.changes()->save(draft.get(), [&](const Outcome &outcome) { next = outcome; });
+        });
+        std::optional<Outcome> outcome;
+        d.changes()->save(draft.get(), [&](const Outcome &got) { outcome = got; });
+        QTRY_VERIFY(outcome);
+        QVERIFY(begun && !next && !draft->set("name", "Lost"));
+        QTRY_VERIFY(next);
+        QVERIFY(draft->set("name", "Free"));
+    }
+
+    // Locked by a listener as it begins: then nothing goes out.
+    void lockAsAChangeBegins() {
+        for (int kind = 0; kind < 5; ++kind) {
+            Desk d({login("a", "Acme")}, {folder("f", "Work"), folder("s", "Work/Servers")});
+            const auto draft = d.edit("a", "name", "Mine");
+            const std::unique_ptr<Draft> made(Draft::create(Item::Login, {}));
+            QVERIFY(made->set("name", "New"));
+            const auto connection = connect(d.changes(), &Changes::busyChanged, this, [&] { if (d.changes()->busy()) d.vault->clear(); });
+            const Changes::Attempt attempt{{"old"}, "New", Item::Login};
+            const Outcome outcome = d.wait([&](auto r) {
+                Changes *const c = d.changes();
+                switch (kind) {
+                case 0: return c->save(draft.get(), r);
+                case 1: return c->save(made.get(), r);
+                case 2: return c->trash("a", r);
+                case 3: return c->finishRename({{"f", "Work", "Job"}}, r);
+                case 4: return c->recheck(made.get(), attempt, r);
+                }
+            });
+            QCOMPARE(outcome.result, kind == 4 ? Changes::Unknown : Changes::Refused);
+            QCOMPARE(outcome.left.size(), kind == 3 ? 1 : 0); // still to be done
+            QCOMPARE(outcome.attempt.name, kind == 4 ? QString("New") : QString());
+            QCOMPARE(d.calls(), none);
+            QVERIFY(draft->set("name", "Free") && made->set("name", "Free"));
+            disconnect(connection);
+        }
+    }
+
+    // Freed memory only shows for certain with -fsanitize=address.
+    void draftMayGoAsARecheckBegins() {
+        for (const bool isNew : {true, false}) {
+            Desk d({login("a", "Acme")});
+            std::unique_ptr<Draft> draft(isNew ? Draft::create(Item::Login, {}) : Draft::edit(*d.vault->item("a")));
+            QVERIFY(draft->set("name", "Mine"));
+            d.api.reply("GET /object/item/a", ok(login("a", "Theirs", {{"revisionDate", second}})));
+            connect(d.changes(), &Changes::busyChanged, this, [&] { draft.reset(); });
+            const Outcome outcome = d.wait([&](auto r) { d.changes()->recheck(draft.get(), {{"a"}, "Mine", Item::Login}, r); });
+            QVERIFY(!draft);
+            QCOMPARE(outcome.result, isNew ? Changes::Unknown : Changes::Conflict);
+            QCOMPARE(d.calls(), QStringList({"POST /sync", isNew ? "load" : "GET /object/item/a"}));
+        }
+    }
+
+    void noReportOnceTheVaultIsGone() {
+        Desk d({login("a", "Acme")});
+        d.api.reply("DELETE /object/item/a", ok());
+        int reports = 0;
+        connect(d.changes(), &Changes::busyChanged, this, [&] {
+            if (!d.changes()->busy())
+                d.vault.reset();
+        });
+        d.changes()->trash("a", [&](const Outcome &) { ++reports; });
+        QTRY_VERIFY(!d.vault);
+        QTest::qWait(1);
+        QCOMPARE(reports, 0);
+
+        // Nor of the rest, if the first report of a lock ends it.
+        Desk e({login("a", "Acme"), login("b", "Beta")});
+        e.api.hold = true;
+        e.api.reply("DELETE /object/item/a", ok());
+        e.api.reply("DELETE /object/item/b", ok());
+        for (const char *id : {"a", "b"})
+            e.changes()->trash(id, [&](const Outcome &) { ++reports; e.vault.reset(); });
+        e.vault->clear();
+        QCOMPARE(reports, 1);
+        QTest::qWait(1);
+        e.api.release();
+        QCOMPARE(reports, 1);
+    }
+
+    void lockAsStartEditEnds() {
+        Desk d({login("a", "Acme")});
+        connect(d.changes(), &Changes::busyChanged, this, [&] {
+            if (!d.changes()->busy())
+                d.vault->clear();
+        });
+        QStringList messages;
+        d.changes()->startEdit("a", [&](std::unique_ptr<Draft> draft, const QString &why) { messages << (draft ? "made" : why); });
+        QTRY_COMPARE(messages.size(), 1);
+        QVERIFY2(messages[0].contains("locked"), qPrintable(messages[0]));
+    }
+
+    // One can be made where a deleted one was, and is not that one.
+    void newDraftsAreToldApart() {
+        Desk d({});
+        d.api.hold = true;
+        d.api.reply("POST /object/item", ok(login("n", "New")));
+        int refusals = 0;
+        for (int i = 0; i < 200; ++i) {
+            std::unique_ptr<Draft> draft(Draft::create(Item::Login, {}));
+            QVERIFY(draft->set("name", "New"));
+            d.changes()->save(draft.get(), [&](const Outcome &outcome) { refusals += outcome.result == Changes::Refused; });
+        }
+        QCOMPARE(refusals, 0);
+        QTest::qWait(1);
+        d.api.release();
+    }
+
+    // A new item, and looking for one.
+    void newDraftIsHeldToo() {
+        Desk d({});
+        const std::unique_ptr<Draft> draft(Draft::create(Item::Login, {}));
+        QVERIFY(draft->set("name", "New"));
+        d.api.reply("POST /object/item", unknown());
+        Outcome outcome = d.wait([&](auto r) { d.changes()->save(draft.get(), r); QVERIFY(!draft->set("name", "Other")); });
+        RESULT(outcome, Unknown);
+        const auto attempt = outcome.attempt;
+        outcome = d.wait([&](auto r) { d.changes()->recheck(draft.get(), attempt, r); QVERIFY(!draft->set("name", "Other")); });
+        QVERIFY(draft->set("name", "Other"));
     }
 
     // The server took only a part: the rest is not taken for saved.
@@ -445,10 +627,10 @@ private slots:
         d.vault->load([&](bool result) { loaded = result; });
         QTRY_VERIFY(loaded);
         d.api.calls.clear();
-        RESULT(d.wait([&](auto report) { d.changes()->recheck(draft.get(), edited->known, report); }), Saved);
+        RESULT(d.wait([&](auto report) { d.changes()->recheck(draft.get(), edited->attempt, report); }), Saved);
         QCOMPARE(d.calls(), QStringList({"POST /sync", "GET /object/item/a"}));
         d.api.calls.clear();
-        const Outcome looked = d.wait([&](auto report) { d.changes()->recheck(made.get(), created->known, report); });
+        const Outcome looked = d.wait([&](auto report) { d.changes()->recheck(made.get(), created->attempt, report); });
         RESULT(looked, Unknown);
         QVERIFY(looked.looked);
         QCOMPARE(looked.candidates, QStringList{"n"});
@@ -457,6 +639,52 @@ private slots:
         // The person says it is that one.
         const auto comparison = made->compare(d.vault->item("n")->json());
         QVERIFY(comparison && made->rebase(*comparison, {}) && !made->isNew());
+    }
+
+    // The person went on typing before it could be looked for.
+    void recheckFindsTheNameThatWasSent() {
+        Desk d({login("old", "New")});
+        const std::unique_ptr<Draft> draft(Draft::create(Item::Login, {}));
+        QVERIFY(draft->set("name", "New"));
+        d.api.reply("POST /object/item", unknown());
+        d.api.hold = true;
+        std::optional<Outcome> lost;
+        d.changes()->save(draft.get(), [&](const Outcome &outcome) { lost = outcome; });
+        d.vault->clear();
+        QVERIFY(lost);
+        QCOMPARE(lost->attempt.name, QString("New"));
+        QCOMPARE(lost->attempt.type, int(Item::Login));
+        QTest::qWait(1);
+        d.api.release();
+        QVERIFY(draft->set("name", "New one"));
+        d.holds({login("old", "New"), login("n", "New"), login("m", "New one"), login("note", "New", {{"type", 2}}), login("x", "Other")});
+        bool loaded = false;
+        d.vault->load([&](bool) { loaded = true; });
+        QTRY_VERIFY(loaded);
+        // Twice: what is known of the first try stays.
+        Changes::Attempt attempt = lost->attempt;
+        for (int i = 0; i < 2; ++i) {
+            const Outcome looked = d.wait([&](auto r) { d.changes()->recheck(draft.get(), attempt, r); });
+            RESULT(looked, Unknown);
+            QStringList candidates = looked.candidates;
+            candidates.sort();
+            QCOMPARE(candidates, QStringList({"m", "n"}));
+            QCOMPARE(looked.attempt.name, QString("New"));
+            attempt = looked.attempt;
+        }
+    }
+
+    // Without the draft there is still what was sent to tell by.
+    void unknownEditThatArrivedWithoutADraft() {
+        for (const bool arrived : {true, false}) {
+            Desk d({login("a", "Acme")});
+            auto draft = d.edit("a", "name", "Mine");
+            d.api.reply("PUT /object/item/a", unknown());
+            // Changed by others too since.
+            d.api.reply("GET /object/item/a", ok(login("a", arrived ? "Mine" : "Theirs", {{"revisionDate", second}, {"notes", "theirs"}})));
+            const Outcome outcome = d.wait([&](auto r) { d.changes()->save(draft.get(), r); draft.reset(); });
+            QCOMPARE(outcome.result, arrived ? Changes::Saved : Changes::Conflict);
+        }
     }
 
     void unknownCreateLooksAtOnce() {
@@ -469,7 +697,7 @@ private slots:
         RESULT(outcome, Unknown);
         QVERIFY(outcome.looked && draft->isNew());
         QCOMPARE(outcome.candidates, QStringList{"n"});
-        QCOMPARE(outcome.known, QStringList{"old"});
+        QCOMPARE(outcome.attempt.known, QStringList{"old"});
         QCOMPARE(d.calls(), QStringList({"POST /object/item", "POST /sync", "load"}));
     }
 
@@ -726,6 +954,17 @@ private slots:
         RESULT(d.wait([&](auto r) { d.changes()->moveToFolder("a", "gone", r); }), Refused);
     }
 
+    void moveThatTheReplyDoesNotShow() {
+        Desk d({login("a", "Acme")}, {folder("f", "Work")});
+        const QJsonObject ignored = login("a", "Acme", {{"revisionDate", second}});
+        d.api.reply("PUT /object/item/a", ok(ignored));
+        d.api.reply("GET /object/item/a", ok(ignored));
+        RESULT(d.wait([&](auto r) { d.changes()->moveToFolder("a", "f", r); }), Refused);
+        RESULT(d.wait([&](auto r) { d.changes()->setFavourite("a", true, r); }), Refused);
+        QCOMPARE(d.vault->item("a")->folderId(), QString());
+        QCOMPARE(d.calls().count("PUT /object/item/a"), 2);
+    }
+
     void movingOverANewerItem() {
         Desk d({login("a", "Acme")}, {folder("f", "Work")});
         d.api.reply("PUT /object/item/a", conflict());
@@ -842,6 +1081,21 @@ private slots:
         QCOMPARE(d.calls(), QStringList({"PUT /object/item/a", "load"}));
     }
 
+    void readingOneItemAfterAChangeWaits() {
+        Desk d({login("a", "Acme")});
+        d.api.reply("DELETE /object/item/a", ok());
+        d.api.reply("GET /object/item/a", ok(login("a", "Acme", {{"deletedDate", second}, {"revisionDate", second}})));
+        d.api.reply("DELETE /object/item/a?permanent=true", ok());
+        RESULT(d.wait([&](auto r) { d.changes()->trash("a", r); }), Saved);
+        d.vault->setSettleTime(600);
+        std::optional<Outcome> outcome;
+        d.changes()->deleteForever("a", [&](const Outcome &got) { outcome = got; });
+        QTest::qWait(20);
+        QCOMPARE(d.calls(), QStringList({"DELETE /object/item/a", "POST /sync"}));
+        QTRY_VERIFY(outcome);
+        RESULT(*outcome, Saved);
+    }
+
     void syncRemovesTheItem() {
         Desk d({login("a", "Acme"), login("b", "Beta")});
         const auto draft = d.edit("a", "name", "Mine");
@@ -919,11 +1173,91 @@ private slots:
         d.holds({}, {folder("f", "Work")});
         d.holds({}, {folder("f", "Work"), folder("n", "New")});
         const auto create = [&](auto r) { d.changes()->createFolder("New", r); };
-        RESULT(d.wait(create), Refused);
+        // Not there yet, but it may still come: no word that it wasn't made.
+        const Outcome doubt = d.wait(create);
+        RESULT(doubt, Unknown);
+        QVERIFY(doubt.message.contains("New"));
         const Outcome outcome = d.wait(create);
         RESULT(outcome, Saved);
         QCOMPARE(outcome.id, QString("n"));
         QCOMPARE(d.calls().count("POST /object/folder"), 2);
+    }
+
+    // `bw` passes on what the server says of a folder without its status, so
+    // BwClient can't tell that it was refused.
+    void folderRefusalKeepsItsReason() {
+        const ApiReply reply{ApiReply::Unknown, {}, "No usable answer came back.",
+                             "The field Name exceeds the maximum encrypted value length of 1000 characters. invented"};
+        Desk d({login("a", "Acme")}, {folder("f", "Work")});
+        d.api.reply("POST /object/folder", reply);
+        d.api.reply("PUT /object/folder/f", reply);
+        d.api.reply("PUT /object/item/a", reply);
+        d.api.reply("GET /object/item/a", ok(login("a", "Acme")));
+        const auto draft = d.edit("a", "name", "Mine");
+        for (const Outcome &outcome : {d.wait([&](auto r) { d.changes()->createFolder("New", r); }),
+                                       d.wait([&](auto r) { d.changes()->renameFolder("f", "Job", r); }), d.save(draft.get())}) {
+            RESULT(outcome, Refused);
+            QVERIFY2(outcome.message.contains("too long") && !outcome.message.contains("invented"), qPrintable(outcome.message));
+        }
+        // Unless it was made all the same.
+        d.holds({}, {folder("f", "Work"), folder("n", "New")});
+        RESULT(d.wait([&](auto r) { d.changes()->createFolder("New", r); }), Saved);
+    }
+
+    void aTimeoutIsNoReason() {
+        for (const char *said : {"status code 504: the upstream server took too long to respond",
+                                 "bw took too long and was stopped.", "status code 502: status code 429"}) {
+            const ApiReply reply{ApiReply::Unknown, {}, "No usable answer came back.", said};
+            Desk d({login("a", "Acme")}, {folder("f", "Work")});
+            for (const char *call : {"POST /object/folder", "PUT /object/folder/f", "POST /object/item", "PUT /object/item/a"})
+                d.api.reply(call, reply);
+            d.api.reply("GET /object/item/a", ok(login("a", "Acme")));
+            const std::unique_ptr<Draft> made(Draft::create(Item::Login, {}));
+            QVERIFY(made->set("name", "New"));
+            // Either may still come, so there is no word that it wasn't made.
+            RESULT(d.wait([&](auto r) { d.changes()->createFolder("New", r); }), Unknown);
+            RESULT(d.save(made.get()), Unknown);
+            const auto draft = d.edit("a", "name", "Mine");
+            for (const Outcome &outcome : {d.wait([&](auto r) { d.changes()->renameFolder("f", "Job", r); }),
+                                           d.wait([&](auto r) { d.changes()->moveToFolder("a", "f", r); }), d.save(draft.get())}) {
+                RESULT(outcome, Refused);
+                QVERIFY2(!outcome.message.contains("too long") && !outcome.message.contains("wait"), qPrintable(outcome.message));
+            }
+        }
+    }
+
+    void unsentIsNotTheServersDoing() {
+        Desk d({login("a", "Acme")}, {folder("f", "Work")});
+        const ApiReply reply{ApiReply::Refused, {}, "The connection to bw is closed.", {}, false};
+        d.api.reply("PUT /object/item/a", reply);
+        d.api.reply("POST /object/folder", reply);
+        const auto draft = d.edit("a", "name", "Mine");
+        for (const Outcome &outcome : {d.save(draft.get()), d.wait([&](auto r) { d.changes()->createFolder("New", r); })}) {
+            RESULT(outcome, Refused);
+            QVERIFY2(outcome.message.contains("not be sent") && !outcome.message.contains("server"), qPrintable(outcome.message));
+        }
+    }
+
+    void stoppedInDoubt() {
+        Desk d({}, {folder("w", "Work"), folder("s", "Work/Servers"), folder("t", "Work/Tools")});
+        d.api.reply("PUT /object/folder/w", ok(folder("w", "Job")));
+        d.api.reply("PUT /object/folder/s", unknown());
+        // The sync before the rename works, the one after doesn't.
+        d.api.reply("POST /sync", refused("Failed to fetch"));
+        Outcome outcome = d.wait([&](auto r) { d.changes()->renameFolder("w", "Job", r); });
+        RESULT(outcome, Unknown);
+        QCOMPARE(outcome.left.size(), 2);
+        QCOMPARE(outcome.message.split('\n').last(), QString("Not renamed: Work/Tools."));
+        QVERIFY(outcome.message.contains("Work/Servers may or may not"));
+
+        // Nothing after the one in doubt.
+        Desk e({}, {folder("w", "Work"), folder("s", "Work/Servers")});
+        e.api.reply("PUT /object/folder/w", ok(folder("w", "Job")));
+        e.api.reply("PUT /object/folder/s", unknown());
+        e.api.reply("POST /sync", refused("Failed to fetch"));
+        outcome = e.wait([&](auto r) { e.changes()->renameFolder("w", "Job", r); });
+        RESULT(outcome, Unknown);
+        QVERIFY2(!outcome.message.contains("Not renamed"), qPrintable(outcome.message));
     }
 
     void renameTakesSubfoldersAlong() {
@@ -1026,6 +1360,23 @@ private slots:
         QCOMPARE(d.vault->count({Filter::NoFolder}), 2);
         QCOMPARE(d.nameOf("a"), QString("Acme"));
         QCOMPARE(d.folderNames(), QStringList{"Work/Servers"});
+    }
+
+    // Some servers count that as a change to the items.
+    void itemsOfADeletedFolderAreReadAgain() {
+        Desk d({login("a", "Acme", {{"folderId", "f"}}), login("b", "Beta")}, {folder("f", "Work")});
+        d.api.reply("DELETE /object/folder/f", ok());
+        RESULT(d.wait([&](auto r) { d.changes()->deleteFolder("f", r); }), Saved);
+        d.api.calls.clear();
+        d.api.reply("GET /object/item/a", ok(login("a", "Acme", {{"revisionDate", second}})));
+        d.api.reply("PUT /object/item/a", ok(login("a", "Acme", {{"revisionDate", third}, {"favorite", true}})));
+        d.api.reply("PUT /object/item/b", ok(login("b", "Beta", {{"revisionDate", third}, {"favorite", true}})));
+        RESULT(d.wait([&](auto r) { d.changes()->setFavourite("a", true, r); }), Saved);
+        QCOMPARE(d.calls(), QStringList({"POST /sync", "GET /object/item/a", "PUT /object/item/a"}));
+        QCOMPARE(d.lastBody()["revisionDate"].toString(), second);
+        d.api.calls.clear();
+        RESULT(d.wait([&](auto r) { d.changes()->setFavourite("b", true, r); }), Saved);
+        QCOMPARE(d.calls(), QStringList{"PUT /object/item/b"});
     }
 
     void folderDeletedElsewhere() {

@@ -38,6 +38,12 @@ public:
     struct Rename {
         QString id, from, to; // whole names, such as "Work/Servers"
     };
+    // What recheck() needs to find a new item again. No secrets.
+    struct Attempt {
+        QStringList known; // the ids there were before
+        QString name;      // as it was sent
+        int type = 0;
+    };
     struct Outcome {
         Result result = Unknown;
         QString message; // why it isn't Saved, in plain words fit to show
@@ -47,10 +53,10 @@ public:
         // nothing may be saved.
         std::optional<Draft::Comparison> comparison = {};
 
-        // For an Unknown of a new item. `known` is what recheck() needs, ids
-        // only. If `looked`, the vault was read again since, and `candidates`
-        // are the items of that name and type that were not there before.
-        QStringList known = {};
+        // For an Unknown of a new item. If `looked`, the vault was read again
+        // since, and `candidates` are the items of that type that were not
+        // there before and have the name that was sent, or the draft's now.
+        Attempt attempt = {};
         bool looked = false;
         QStringList candidates = {};
 
@@ -85,11 +91,12 @@ public:
     // reason if it can't be edited.
     void startEdit(const QString &id, std::function<void(std::unique_ptr<Draft>, QString message)> done);
 
-    // Saves a draft from startEdit() or Draft::create(). It may be changed or
-    // deleted meanwhile, though the form had better wait.
+    // Saves a draft from startEdit() or Draft::create(). Until the report the
+    // draft can't be changed: its changing functions return false. It may be
+    // deleted. The same goes for recheck().
     //
-    // Saved: the draft is now the saved item. It is still dirty() if something
-    // was typed since, or the server did not take all of it.
+    // Saved: the draft is now the saved item. It is still dirty() if the server
+    // did not take all of it.
     // Conflict: ask about the differences, rebase() the draft, and save again,
     // which may conflict again. With no differences there is nothing to ask.
     // Refused, Unknown: the draft is as it was.
@@ -97,8 +104,9 @@ public:
     // compare() and rebase() the draft with that; if not, save it again.
     void save(Draft *draft, Report report);
     // After an Unknown: finds out, sending nothing that changes the vault. For
-    // use after unlocking again, or once online. `known` is the outcome's.
-    void recheck(Draft *draft, const QStringList &known, Report report);
+    // use after unlocking again, or once online. `attempt` is the outcome's, for
+    // an item that was there already it can be empty.
+    void recheck(Draft *draft, const Attempt &attempt, Report report);
 
     // `folderId` is empty for no folder. A Conflict here is a "try again".
     void moveToFolder(const QString &id, const QString &folderId, Report report);
@@ -128,7 +136,14 @@ private:
 
     void clear(); // for locking
 
-    Op begin(const QString &key, const Report &report);
+    // The draft can't be changed from hold() to release(), at the report.
+    static void hold(const Op &op, Draft *draft);
+    static void release(const Op &op);
+    static bool rebaseHeld(const Op &op, const Draft::Comparison &comparison);
+
+    // Null, and reported, if something is being done to the same already, or if
+    // it was locked by whoever was told of this. `prepare` runs before anyone is.
+    Op begin(const QString &key, const Report &report, const std::function<void(const Op &)> &prepare = {});
     void end(const Op &op, Outcome outcome);
     void refuse(const Op &op, const QString &message) { end(op, {Refused, message, {}}); }
     // The callback, dropped once the operation is over. It gets the operation
@@ -137,7 +152,7 @@ private:
 
     void send(const Op &op, const QByteArray &method, const QByteArray &path, const std::optional<QJsonObject> &body,
               std::function<void(const Op &, const ApiReply &)> then);
-    // Syncs, then reads this one item again.
+    // Syncs, waits until `bw` has settled, then reads this one item again.
     void fetch(const Op &op, const QString &id, std::function<void(const Op &, Fetched)> then);
     // Finds out how a change to one item went: it was made if `isDone` says so
     // or, with `goneIsDone`, if the item is no more.

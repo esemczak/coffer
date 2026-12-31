@@ -105,7 +105,7 @@ void EditFlow::settle(const VaultChanges::Outcome &outcome, bool again) {
             finish(false, outcome.message);
             break;
         }
-        m_doubt = Doubt{m_draft, outcome.known};
+        m_doubt = Doubt{m_draft, outcome.attempt};
         if (outcome.looked && (again || !outcome.candidates.isEmpty()))
             askWhich(outcome.candidates);
         else

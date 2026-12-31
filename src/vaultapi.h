@@ -20,6 +20,10 @@ struct ApiReply {
     // `bw`'s raw text, which may hold a server's whole response: never show or
     // log it.
     QString message;
+    // For Unknown, `bw`'s raw text if there was any that may tell why it was
+    // turned down. The same goes for it.
+    QString reason = {};
+    bool sent = true; // false for a Refused that never went out
 };
 
 // Requests to the vault. `path` comes already encoded.

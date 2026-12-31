@@ -39,7 +39,9 @@ public:
     // no such path.
     QVariant value(const QString &path) const;
     // These change nothing and return false if they can't do it: there is no
-    // such path, it can't hold that value, or it is an SSH key's.
+    // such path, it can't hold that value, or it is an SSH key's. Nor can they,
+    // or rebase(), while VaultChanges saves the draft: what comes back is
+    // compared with it as it was sent.
     [[nodiscard]] bool set(const QString &path, const QVariant &value);
     [[nodiscard]] bool addRow(const QString &list); // at the end
     [[nodiscard]] bool removeRow(const QString &list, int index);
@@ -107,6 +109,7 @@ public:
     [[nodiscard]] bool rebase(const Comparison &comparison, const QStringList &keepMine);
 
 private:
+    friend class VaultChanges;
     struct List {
         QString path, key; // `key` is what its rows go by
         QList<Row> rows;
@@ -129,6 +132,8 @@ private:
     QJsonObject m_original;
     int m_type = 0;
     bool m_new = false;
+    bool m_held = false; // being saved
+    const quint64 m_number; // no other draft's, not even a deleted one's
     quint64 m_state = 0; // never the same twice, in any draft
     QMap<QString, QJsonValue> m_changes; // by path, all but the lists
     std::array<List, 2> m_lists;
