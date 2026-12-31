@@ -147,7 +147,7 @@ private slots:
         client.attach(started.fd);
         QString status;
         client.call("GET", "/status", std::nullopt,
-                    [&](const ApiReply &reply) { status = reply.data.toObject()["status"].toString(); });
+                    [&](const ApiReply &reply) { status = reply.data["template"]["status"].toString(); });
         QTRY_COMPARE(status, QString("locked"));
     }
 

@@ -51,6 +51,7 @@ void Backend::quit() {
     if (m_quitLimit.isActive() || m_finished)
         return;
     m_quitLimit.start();
+    m_browser.forget(); // or the lock would keep an unsaved draft
     m_session.quit([this] { finish(); });
 }
 

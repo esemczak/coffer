@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "engine.h"
+#include "fakeapi.h"
 #include "vaultapi.h"
 
 // A vault that answers as told, at once or, while `hold` is set, on release().
@@ -47,7 +48,7 @@ public:
 
     QStringList *log = nullptr;
     QList<QJsonObject> bodies;
-    QHash<QString, ApiReply> replies;
+    QHash<QString, ApiReply> replies{{"GET /status", statusReply()}};
     bool hold = false;
     QList<std::pair<QString, Done>> waiting;
 };

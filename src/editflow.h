@@ -40,6 +40,12 @@ public:
     // One of the questions is there, so nothing is being saved just now.
     bool asking() const { return m_asking; }
 
+    // Whether it is unknown if this draft was saved: null if not, or what the
+    // next save needs to find out. And that again, for the draft restored from
+    // the one it was asked of.
+    QJsonValue doubt(const Draft *draft) const;
+    void setDoubt(Draft *draft, const QJsonValue &doubt);
+
     // For locking: every answer still to come does nothing.
     void forget();
 
@@ -61,6 +67,7 @@ private:
         bool wanted = true;
     };
 
+    void lookAgain();
     void send();
     VaultChanges::Report report(bool again);
     void settle(const VaultChanges::Outcome &outcome, bool again);

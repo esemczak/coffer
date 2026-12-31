@@ -1,6 +1,7 @@
 #include "demoengine.h"
 
 #include <QTimer>
+#include <QUuid>
 
 #include <utility>
 
@@ -35,13 +36,16 @@ void DemoEngine::checkLogin(std::function<void(Account, QString)> done) {
 
 void DemoEngine::login(const Login &login, std::function<void(Code)> askCode, Done done) {
     m_login = std::move(done);
-    later([this, askCode, wrong = login.password == "wrong", withKey = !login.clientId.isEmpty()] {
+    later([this, askCode, wrong = login.password == "wrong", withKey = !login.clientId.isEmpty(),
+           user = QUuid::createUuidV5(QUuid(), login.email + login.clientId).toString(QUuid::WithoutBraces),
+           server = login.server.isEmpty() ? QJsonValue() : QJsonValue(login.server)] {
         if (!m_login)
             return;
         if (!wrong && !withKey) {
             askCode(Code::TwoStep);
             return;
         }
+        m_vault.setAccount(user, server);
         if (withKey)
             m_scene = AtUnlock;
         std::exchange(m_login, {})(withKey, withKey ? QString() : tr("bw could not log in."));

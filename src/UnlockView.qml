@@ -15,6 +15,7 @@ GatePanel {
     function clear() {
         password.clear()
         asking = false
+        password.focus = true // or a button that is gone would get the keys next time
     }
 
     function ask(asked) {
@@ -56,6 +57,15 @@ GatePanel {
         wrapMode: Text.Wrap
     }
 
+    Mono {
+        objectName: "keptNote"
+        Layout.fillWidth: true
+        visible: text !== "" && !view.asking
+        text: backend.browser.keptNote
+        color: backend.browser.keeping ? theme.ink : theme.alarm
+        wrapMode: Text.Wrap
+    }
+
     LineButton {
         objectName: "logOut"
         visible: !view.asking
@@ -68,6 +78,14 @@ GatePanel {
         Layout.fillWidth: true
         visible: view.asking
         text: qsTr("Log out? The vault's copy on this computer is deleted. To open it here again you need to log in with your email and master password, and a code if you use two-step login.")
+        wrapMode: Text.Wrap
+    }
+    Mono {
+        objectName: "logOutLoses"
+        Layout.fillWidth: true
+        visible: view.asking && backend.browser.keeping
+        text: qsTr("Unsaved changes are kept until you unlock. If you log out, they are lost.")
+        color: theme.alarm
         wrapMode: Text.Wrap
     }
     RowLayout {

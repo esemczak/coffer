@@ -83,6 +83,7 @@ private:
 
     void open() {
         m_backend = std::make_unique<Backend>(m_engine.get(), m_signals.get(), m_settings.get());
+        m_backend->browser()->sealed()->setWork(1024);
         m_qml = std::make_unique<QQmlApplicationEngine>();
         connect(m_qml.get(), &QQmlEngine::warnings, this, [this](const QList<QQmlError> &errors) {
             for (const auto &error : errors)
@@ -186,7 +187,7 @@ private slots:
             QVERIFY(!shown("vault"));
         }
         m_engine->vault.release(); // unlocked; the sync may take its time
-        QCOMPARE(m_engine->log.mid(2), QStringList{"POST /unlock"} + reading + QStringList{"POST /sync"});
+        QCOMPARE(m_engine->log.mid(2), (QStringList{"POST /unlock"} + reading + QStringList{"GET /status", "POST /sync"}));
         QTRY_COMPARE(scene(), QString("granted"));
         QVERIFY(shown("granted"));
         QVERIFY(!shown("vault"));
@@ -201,7 +202,7 @@ private slots:
         QCOMPARE(items->rowCount(), 3);
         // A sync that worked may have brought more.
         m_engine->vault.replies["GET /list/object/items"] = listOf(4);
-        release(1);
+        release(2); // whose vault it is, and the sync
         QCOMPARE(m_engine->log.last(), reading.last());
         release(5);
         QCOMPARE(items->rowCount(), 4);

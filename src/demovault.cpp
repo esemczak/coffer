@@ -114,6 +114,11 @@ ApiReply DemoVault::answer(const Request &request) {
         m_open = false;
         return ok();
     }
+    if (what == "GET /status")
+        return m_status.value_or(ok(QJsonObject{
+            {"object", "template"},
+            {"template", QJsonObject{{"serverUrl", m_serverUrl}, {"lastSync", QJsonValue::Null}, {"userEmail", "me@example.com"},
+                                     {"userId", m_user}, {"status", m_open ? "unlocked" : "locked"}}}}));
     if (!m_open)
         return {ApiReply::Locked, {}, "Vault is locked."};
     if (what == "POST /sync") {
@@ -139,6 +144,8 @@ ApiReply DemoVault::answer(const Request &request) {
         return at < 0 ? refused("Not found.") : ok(rows[at]);
     }
     if ((kind == "item" || kind == "folder") && (path[0] == "object" || path[0] == "restore")) {
+        if (std::exchange(m_dropping, false))
+            return {};
         const ApiReply reply = change(request, kind, id, query.queryItemValue("permanent") == "true");
         return std::exchange(m_losing, false) ? ApiReply{} : reply;
     }

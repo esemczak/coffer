@@ -14,6 +14,8 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(WaylandClient REQUIRED IMPORTED_TARGET wayland-client)
 pkg_check_modules(WaylandServer REQUIRED IMPORTED_TARGET wayland-server) # the tests' fake compositor
 
+pkg_check_modules(Crypto REQUIRED IMPORTED_TARGET libcrypto) # OpenSSL, for a draft kept over a lock
+
 # The compositor's idle notification, generated from its description.
 pkg_get_variable(wayland_protocols wayland-protocols pkgdatadir)
 pkg_get_variable(wayland_scanner wayland-scanner wayland_scanner)
@@ -39,7 +41,7 @@ add_library(coffer_core STATIC ${coffer_sources} ${idle_files})
 target_include_directories(coffer_core PUBLIC src ${CMAKE_BINARY_DIR}/wayland)
 target_link_libraries(coffer_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus
-  PkgConfig::WaylandClient)
+  PkgConfig::WaylandClient PkgConfig::Crypto)
 target_compile_options(coffer_core PUBLIC -Wall -Wextra)
 
 add_executable(coffer src/main.cpp src/resources.qrc)
@@ -64,6 +66,8 @@ coffer_test(bwclient)
 coffer_test(bwprocess)
 coffer_test(clipboard)
 coffer_test(httpframe)
+coffer_test(locked RESOURCES)
+coffer_test(locking RESOURCES)
 coffer_test(locksignals)
 target_link_libraries(tst_locksignals PRIVATE PkgConfig::WaylandServer)
 coffer_test(browse RESOURCES)
@@ -73,6 +77,8 @@ coffer_test(form RESOURCES)
 coffer_test(organising RESOURCES)
 coffer_test(secrets RESOURCES)
 coffer_test(saving RESOURCES)
+coffer_test(restart RESOURCES)
+coffer_test(sealeddraft)
 coffer_test(session)
 coffer_test(terminal RESOURCES)
 coffer_test(window RESOURCES)

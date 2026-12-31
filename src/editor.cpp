@@ -88,7 +88,7 @@ void Editor::create(int type, const QString &folderId) {
         refuse(tr("Items of this type can't be made here."));
 }
 
-void Editor::open(std::shared_ptr<Draft> draft, const QString &path) {
+void Editor::open(std::shared_ptr<Draft> draft, const QString &path, const QJsonObject &stored) {
     ++m_form;
     const Item item(draft->toJson());
     m_type = item.type();
@@ -98,15 +98,64 @@ void Editor::open(std::shared_ptr<Draft> draft, const QString &path) {
     m_folderNames = m_folders ? m_folders() : QList<std::pair<QString, QString>>();
     m_custom.clear();
     m_added.clear();
+    if (!stored.isEmpty()) { // before a row is drawn: it tells which are secret
+        m_ownSites = stored.value("sites").toArray();
+        for (const QJsonValue &one : stored.value("custom").toArray())
+            m_custom << Custom{one["secret"].toBool(), one["link"].isDouble() ? QVariant(one["link"].toInt()) : QVariant()};
+        for (const QJsonValue &one : stored.value("added").toArray())
+            m_added << one.toBool();
+    }
     m_problem.clear();
-    m_current = "name";
+    // Before update(), as QML makes the current row's text in the middle of it.
+    startLists();
+    m_rows = layout();
+    m_current = find(path) ? path : "name";
+    m_textPlace = m_current == path ? stored.value("place").toInt(-1) : -1;
     update();
-    if (find(path))
-        m_current = path;
     say({});
     emit openChanged();
     emit changed();
     emit moved();
+}
+
+QJsonObject Editor::store() {
+    if (!m_draft)
+        return {};
+    if (std::exchange(m_saving, false))
+        putBackEmptySites();
+    commitInput();
+    QJsonArray customFields, added;
+    for (const Custom &one : std::as_const(m_custom))
+        customFields << QJsonObject{{"secret", one.secret}, {"link", QJsonValue::fromVariant(one.link)}};
+    for (const bool one : std::as_const(m_added))
+        added << one;
+    return {{"draft", m_draft->store()}, {"row", m_current}, {"place", m_text ? m_text->cursorStart() : m_textPlace},
+            {"custom", customFields}, {"added", added}, {"sites", m_ownSites}};
+}
+
+Draft *Editor::restore(const QJsonObject &stored) {
+    std::shared_ptr<Draft> draft(isOpen() ? nullptr : Draft::restore(stored.value("draft").toObject()));
+    if (!draft)
+        return nullptr;
+    m_choices.dismiss();
+    open(std::move(draft), stored.value("row").toString(), stored);
+    return m_draft.get();
+}
+
+void Editor::updateFolders() {
+    if (!m_draft || !m_folders)
+        return;
+    const auto names = m_folders();
+    if (names == m_folderNames)
+        return;
+    m_folderNames = names;
+    update();
+    emit changed();
+}
+
+void Editor::setProblem(const QString &problem) {
+    m_problem = problem;
+    emit changed();
 }
 
 void Editor::close() {
@@ -533,8 +582,11 @@ void Editor::change(int by) {
         activate();
     } else if (row->kind == "choice") {
         const auto all = options(row->key);
-        if (!all.isEmpty())
-            choose(row->key, all[qBound(0, optionOf(row->key, all) + by, int(all.size()) - 1)]);
+        const int now = optionOf(row->key, all);
+        if (row->key == "folderId" && now < 0)
+            activate(); // no step leads away from a folder that isn't known: the list is asked
+        else if (!all.isEmpty())
+            choose(row->key, all[qBound(0, now + by, int(all.size()) - 1)]);
     }
 }
 

@@ -17,6 +17,14 @@ GatePanel {
         text: view.session.message
         wrapMode: Text.Wrap
     }
+    Mono {
+        objectName: "brokenNote"
+        Layout.fillWidth: true
+        visible: text !== ""
+        text: backend.browser.keptNote
+        color: backend.browser.keeping ? theme.ink : theme.alarm
+        wrapMode: Text.Wrap
+    }
     LineButton {
         objectName: "tryAgain"
         visible: view.broken

@@ -1,6 +1,7 @@
 #include "editflow.h"
 
 #include <QDateTime>
+#include <QJsonArray>
 #include <QLocale>
 #include <utility>
 
@@ -22,6 +23,23 @@ void EditFlow::forget() {
     m_done = {};
     m_asking = false;
     m_conflict->forget();
+}
+
+QJsonValue EditFlow::doubt(const Draft *draft) const {
+    if (!m_doubt || !draft || m_doubt->draft != draft)
+        return {};
+    const Attempt &attempt = m_doubt->attempt;
+    return QJsonObject{{"known", QJsonArray::fromStringList(attempt.known)}, {"name", attempt.name}, {"type", attempt.type}};
+}
+
+void EditFlow::setDoubt(Draft *draft, const QJsonValue &doubt) {
+    m_doubt.reset();
+    if (!draft || !doubt.isObject())
+        return;
+    Attempt attempt{{}, doubt["name"].toString(), doubt["type"].toInt()};
+    for (const QJsonValue &id : doubt["known"].toArray())
+        attempt.known << id.toString();
+    m_doubt = Doubt{draft, attempt};
 }
 
 // Into the form
@@ -64,27 +82,47 @@ void EditFlow::save(Draft *draft, Done done) {
     m_merges = 0;
     if (m_doubt && m_doubt->draft == draft) {
         // It may be there already: looks, and sends nothing.
-        m_vault->changes()->recheck(draft, m_doubt->attempt, report(true));
+        lookAgain();
         return;
     }
     m_doubt.reset();
     send();
 }
 
+void EditFlow::lookAgain() {
+    if (m_vault->loaded()) {
+        m_vault->changes()->recheck(m_draft, m_doubt->attempt, report(true));
+        return;
+    }
+    // Back after a lock, and the vault could not be read since.
+    m_vault->sync([self = QPointer<EditFlow>(this), save = ++m_saves](bool ok) {
+        if (!self || self->m_saves != save || !self->m_draft || !self->m_doubt)
+            return;
+        if (ok && self->m_vault->loaded())
+            self->lookAgain();
+        else
+            self->finish(false, tr("The vault could not be read, so your changes may or may not have been saved before. "
+                                   "They are kept here. Saving again looks again."));
+    });
+}
+
 void EditFlow::send() {
     if (!m_draft)
         return;
-    if (!m_vault->offline()) {
+    if (!m_vault->offline() && m_vault->loaded()) {
         m_vault->changes()->save(m_draft, report(false));
         return;
     }
-    // The connection may be back.
+    // The connection may be back, or the vault can be read by now.
     m_vault->sync([self = QPointer<EditFlow>(this), save = ++m_saves](bool ok) {
         if (!self || self->m_saves != save || !self->m_draft)
             return;
         // Not VaultChanges' words, which say to sync: that can't be done from a form.
-        if (ok)
+        if (ok && self->m_vault->loaded())
             self->send();
+        else if (self->m_doubt) // which goes on until something is saved
+            self->finish(false, tr("You are offline, so it was not saved again. The save before may still have arrived. "
+                                   "Your changes are kept here."));
         else
             self->finish(false, (self->m_vault->offline() ? tr("You are offline, so nothing was saved.")
                                                           : tr("The vault could not be read, so nothing was saved."))

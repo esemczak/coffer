@@ -133,6 +133,7 @@ protected:
         m_signals = std::make_unique<LockSignals>(LockSignals::Sources());
         for (const char *path : {"POST /unlock", "POST /sync", "POST /lock"})
             api().reply(path, {ApiReply::Ok, {}, {}});
+        api().reply("GET /status", statusReply());
         for (const char *id : {"alpha", "guarded"})
             api().reply(QByteArray("GET /object/totp/") + id,
                         {ApiReply::Ok, QJsonObject{{"object", "string"}, {"data", Fake::code}}, {}});
@@ -159,6 +160,7 @@ protected:
 
     void openWindow(Engine *engine = nullptr) {
         m_backend = std::make_unique<Backend>(engine ? engine : m_engine.get(), m_signals.get(), m_settings.get());
+        browser()->sealed()->setWork(1024); // a moment, in place of the real one
         browser()->setOpener([this](const QUrl &url) {
             m_opened << url;
             return true;

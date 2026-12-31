@@ -1508,6 +1508,8 @@ private slots:
         const auto first = m_answer;
         m_backend->lock();
         unlock();
+        QTRY_VERIFY(editor()->isOpen()); // it was kept
+        command(":q!");
         edit("diary");
         type("x");
         press(Qt::Key_S, Qt::ControlModifier);
@@ -1541,7 +1543,7 @@ private slots:
         QCOMPARE(message(), QString("Team copied"));
     }
 
-    void lockingForgetsTheDraft() {
+    void lockingClosesTheForm() {
         openVault();
         takeSaves();
         edit("alpha");
@@ -1562,7 +1564,9 @@ private slots:
         for (const char *text : {"drafted-secret", "drafted-name", "pw-alpha-1234", "SEEDALPHA"})
             QVERIFY(!anywhere(text));
         unlock();
-        QVERIFY(!editor()->busy());
+        QTRY_VERIFY(editor()->isOpen()); // what comes back is in tst_locking
+        QVERIFY(!anywhere("drafted-secret"));
+        command(":q!");
 
         // During a save, whose answer then comes to nothing.
         edit("alpha");
@@ -1576,6 +1580,9 @@ private slots:
         QVERIFY(m_window->isVisible());
         QVERIFY(message() != "Too late.");
         unlock();
+        QTRY_VERIFY(editor()->isOpen());
+        QVERIFY(!editor()->saving() && message() != "Too late.");
+        command(":q!");
 
         // And with a question open.
         edit("alpha");

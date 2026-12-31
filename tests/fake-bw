@@ -83,7 +83,8 @@ def serve():
                 os._exit(3)
             if (mute := told("mute")) and f" {mute} ".encode() in head:
                 continue
-            body = b'{"success":true,"data":{"status":"locked"}}'
+            body = (b'{"success":true,"data":{"object":"template","template":{"serverUrl":null,"lastSync":null,'
+                    b'"userEmail":"me@example.com","userId":"user-1","status":"locked"}}}')
             sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body
                          + (b"stray" if (stray := told("stray")) and f" {stray} ".encode() in head else b""))
     if todo == "stubborn":

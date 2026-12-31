@@ -46,6 +46,11 @@ public:
     [[nodiscard]] bool addRow(const QString &list); // at the end
     [[nodiscard]] bool removeRow(const QString &list, int index);
 
+    // The whole draft, readable, and that draft again: for keeping one while the
+    // vault is locked. The caller owns the draft. Null if this isn't one.
+    QJsonObject store() const;
+    static Draft *restore(const QJsonObject &stored);
+
     bool dirty() const;
     bool isNew() const { return m_new; }
     // Equal to the original where nothing was changed.

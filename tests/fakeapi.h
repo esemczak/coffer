@@ -6,6 +6,16 @@
 
 #include "vaultapi.h"
 
+// What `bw serve` answers to GET /status, as its status command builds it.
+inline ApiReply statusReply(const QString &user = "user-1", const QJsonValue &server = QJsonValue::Null,
+                            const QString &status = "unlocked") {
+    return {ApiReply::Ok,
+            QJsonObject{{"object", "template"},
+                        {"template", QJsonObject{{"serverUrl", server}, {"lastSync", QJsonValue::Null},
+                                                 {"userEmail", "me@example.com"}, {"userId", user}, {"status", status}}}},
+            {}};
+}
+
 // The vault's API as a test plays it. Replies come later, from the event loop,
 // as over the real connection. A call with no reply set fails the test.
 class FakeApi : public VaultApi {

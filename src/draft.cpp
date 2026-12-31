@@ -177,6 +177,40 @@ Draft *Draft::create(int type, const QString &folderId) {
     return new Draft(json, true);
 }
 
+QJsonObject Draft::store() const {
+    QJsonObject changes;
+    for (auto it = m_changes.begin(); it != m_changes.end(); ++it)
+        changes.insert(it.key(), it.value());
+    QJsonArray lists;
+    for (const List &list : m_lists) {
+        QJsonArray rows;
+        for (const Row &row : list.rows)
+            rows << QJsonObject{{"json", row.json}, {"from", row.from}};
+        lists << (list.changed ? QJsonValue(rows) : QJsonValue()); // else they are the original's
+    }
+    return {{"original", m_original}, {"new", m_new}, {"changes", changes}, {"lists", lists}};
+}
+
+Draft *Draft::restore(const QJsonObject &stored) {
+    if (!stored.value("original").isObject())
+        return nullptr;
+    auto *const draft = new Draft(stored.value("original").toObject(), stored.value("new").toBool());
+    const QJsonObject changes = stored.value("changes").toObject();
+    for (auto it = changes.begin(); it != changes.end(); ++it)
+        draft->m_changes.insert(it.key(), it.value());
+    const QJsonArray lists = stored.value("lists").toArray();
+    for (int i = 0; i < int(draft->m_lists.size()); ++i) {
+        List &list = draft->m_lists[i];
+        if (list.path.isEmpty() || !lists.at(i).isArray())
+            continue;
+        list.rows.clear();
+        for (const QJsonValue &row : lists.at(i).toArray())
+            list.rows << Row{row["json"], row["from"].toInt(-1)};
+        draft->settle(list);
+    }
+    return draft;
+}
+
 void Draft::setOriginal(const QJsonObject &original) {
     m_state = nextState();
     m_original = original;
