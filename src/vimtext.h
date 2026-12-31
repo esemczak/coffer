@@ -10,6 +10,11 @@
 // nvim's normal, insert, visual and visual-line modes over one text, with no
 // user interface. The text may be a secret: never log it.
 //
+// Locking has to empty every place that keeps text: setText({}) on each VimText
+// (or destroying it) for its text, history and last command, clearRegister()
+// for the register. And take each yank with takeYank() after the key that made
+// it, or it waits here until the next one.
+//
 // Positions are QString indexes, always between characters as people see them.
 // In a single-line text j and k leave the field, and a line break that came in
 // with setText() is a character like any other.
@@ -26,7 +31,8 @@ public:
     explicit VimText(bool multiline, bool readOnly = false);
 
     // The text of the last y, once, for the caller to put on the system
-    // clipboard. It never ends in the line break of a whole line.
+    // clipboard. The break nvim adds after whole lines is left out, and so is one
+    // that ends a selection within lines (v$y), so pasting submits no form.
     std::optional<QString> takeYank();
 
     // Starts over: normal mode, cursor at the start, nothing to undo or repeat.
@@ -102,7 +108,7 @@ private:
     Range selected(const Change &change) const;
     void operate(const Change &change, Range range);
     bool put(const Change &change);
-    void putOver(const Change &change, const Range &range);
+    bool putOver(const Change &change, const Range &range);
     bool join(int count);
     bool replace(const Change &change);
     void swapCase(Range range);
@@ -114,6 +120,7 @@ private:
     void endInsert();
     void splitInsert();
 
+    int fitting(int count, qsizetype length, qsizetype freed = 0);
     void edit(int from, int to, const QString &text);
     void commit();
     void undo(bool redo);

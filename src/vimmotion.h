@@ -46,6 +46,8 @@ public:
     bool matches(int position, const QString &character) const;
 
 private:
+    bool isFlagLetter(int position) const;
+
     QString m_text;
     bool m_multiline;
     mutable QTextBoundaryFinder m_finder;

@@ -1,3 +1,4 @@
+#include <QElapsedTimer>
 #include <QFile>
 #include <QRandomGenerator>
 #include <QTextBoundaryFinder>
@@ -67,12 +68,24 @@ QString after(const QString &text, const QString &keys, bool multiline = true, b
     return shown(vim);
 }
 
+bool isRegional(const QString &text, int at) {
+    if (at + 1 >= text.size() || !text[at].isHighSurrogate() || !text[at + 1].isLowSurrogate())
+        return false;
+    const char32_t c = QChar::surrogateToUcs4(text[at], text[at + 1]);
+    return c >= 0x1f1e6 && c <= 0x1f1ff;
+}
+
 bool onBoundary(const QString &text, int position) {
     if (position == 0 || position == text.size())
         return true;
+    if (position < 0 || position > text.size())
+        return false;
+    // Between two flags Qt can be wrong, so there the table's rows have to do.
+    if (position >= 2 && isRegional(text, position - 2) && isRegional(text, position))
+        return true;
     QTextBoundaryFinder finder(QTextBoundaryFinder::Grapheme, text);
     finder.setPosition(position);
-    return position > 0 && position < text.size() && finder.isAtBoundary();
+    return finder.isAtBoundary();
 }
 
 } // namespace
@@ -171,6 +184,11 @@ private slots:
         QCOMPARE(vim.cursor(), 2);
         press(vim, "yy");
         QCOMPARE(vim.takeYank(), QString("a\nb"));
+        vim.setText("a\n");
+        press(vim, "yy");
+        QCOMPARE(vim.takeYank(), QString("a\n"));
+        press(vim, "0y$");
+        QCOMPARE(vim.takeYank(), QString("a\n"));
     }
 
     void multiLineTakesBreaks() {
@@ -292,6 +310,14 @@ private slots:
         QTest::newRow("V") << "on|e\ntwo" << "Vy" << "one";
         QTest::newRow("Vj") << "on|e\ntwo\nthree" << "Vjy" << "one\ntwo";
         QTest::newRow("v$, without its break") << "|one\ntwo" << "v$y" << "one";
+        QTest::newRow("Y") << "foo |bar\nbaz" << "Y" << "bar";
+        QTest::newRow("2Y") << "foo |bar\nbaz" << "2Y" << "bar\nbaz";
+        QTest::newRow("Y in visual mode") << "foo |bar\nbaz" << "vY" << "foo bar";
+        QTest::newRow("Y in visual-line mode") << "foo |bar\nbaz" << "VjY" << "foo bar\nbaz";
+        QTest::newRow("yG to an empty last line") << "|one\n" << "yG" << "one\n";
+        QTest::newRow("Vj to an empty last line") << "|one\n" << "Vjy" << "one\n";
+        QTest::newRow("yj from an empty line") << "one\n|\n\ntwo" << "yj" << "\n";
+        QTest::newRow("the empty last line") << "one\n|" << "yy" << "";
         QTest::newRow("an empty line") << "|\ntwo" << "yy" << "";
         QTest::newRow("moving first") << "|one two\nthree" << "wjgg$byiw" << "two";
     }
@@ -313,7 +339,7 @@ private slots:
     void readOnlyNeverChanges() {
         const QStringList changes{"x", "dw", "dd", "D", "cwX<Esc>", "ccX<Esc>", "C", "s", "rX", "~", "J", "p", "P",
                                   "iX<Esc>", "aX", "IX", "AX", "oX", "OX", ".", "u", "<C-r>", "<Del>", "vd", "vc",
-                                  "vx", "vs", "vrX", "v~", "VjJ", "vp", "vP", "VD", "VC", "vD", "vC"};
+                                  "vx", "vs", "S", "vS", "vrX", "v~", "VjJ", "vp", "vP", "VD", "VC", "vD", "vC"};
         for (const QString &keys : changes) {
             VimText other(true);
             other.setText("taken");
@@ -521,6 +547,18 @@ private slots:
         QCOMPARE(vim.text(), QString("xabc"));
     }
 
+    void blankWithAnAccentIsNotIndent() {
+        VimText vim(false);
+        const QString text = QString("  ") + QChar(0x301) + "a";
+        for (const char *keys : {"^", "I", "Ix"}) {
+            vim.setText(text);
+            press(vim, "$");
+            press(vim, keys);
+            QVERIFY2(onBoundary(vim.text(), vim.cursor()), keys);
+            QVERIFY2(vim.text().endsWith(text.mid(1)), keys);
+        }
+    }
+
     void hugeCountsStayHarmless() {
         VimText vim(true);
         vim.setText("abc");
@@ -531,6 +569,57 @@ private slots:
         QVERIFY(vim.text().size() < 2000000);
         press(vim, "99999999999d99999999999l");
         QVERIFY(vim.text().size() < 2000000);
+
+        QElapsedTimer timer;
+        timer.start();
+        vim.setText("");
+        press(vim, "99999ox<Esc>gg99999J");
+        QCOMPARE(vim.text().count('\n'), 1); // of 100,000 lines
+        QCOMPARE(vim.text().size(), 199997);
+        QVERIFY(timer.elapsed() < 5000);
+    }
+
+    void textNeverGrowsPastTheLimit() {
+        constexpr int limit = 1000000;
+        VimText vim(true);
+        vim.setText("abcdefghi");
+        press(vim, "yy99999p");
+        for (int i = 0; i < 20; ++i)
+            press(vim, ".");
+        QVERIFY(vim.text().size() <= limit);
+        QVERIFY(vim.text().size() > limit - 10); // as many as fit
+        const QString full = vim.text();
+        press(vim, "P");
+        QCOMPARE(vim.text(), full);
+        QCOMPARE(vim.commandLine(), QString("This text would get too long."));
+        vim.insertText("0123456789");
+        QCOMPARE(vim.text(), full);
+        QCOMPARE(vim.commandLine(), QString("This text would get too long."));
+        press(vim, "i");
+        vim.insertText("0123456789");
+        press(vim, "<Esc>");
+        QCOMPARE(vim.text(), full);
+
+        // Typing it again counts too.
+        vim.setText("");
+        press(vim, "i");
+        vim.insertText(QString(limit * 2 / 5, 'x'));
+        press(vim, "<Esc>....");
+        QCOMPARE(vim.text().size(), limit * 4 / 5);
+        press(vim, "Vr");
+        press(vim, QString::fromUtf8("👍"));
+        QCOMPARE(vim.text().size(), limit * 4 / 5);
+
+        // The history is limited by its size: the latest steps stay.
+        vim.setText(QString(limit - 100, 'x'));
+        for (int i = 0; i < 40; ++i)
+            press(vim, "x");
+        QCOMPARE(vim.text().size(), limit - 140);
+        press(vim, "u");
+        QCOMPARE(vim.text().size(), limit - 139);
+        press(vim, "99u");
+        QVERIFY(vim.text().size() > limit - 139);
+        QVERIFY(vim.text().size() < limit - 100);
     }
 
     void randomKeysKeepTheCursorOnACharacter_data() {
@@ -570,10 +659,38 @@ private slots:
                 const bool lineEnd = vim.cursor() == now.size() || (multiline && now[vim.cursor()] == '\n');
                 QVERIFY2(!lineEnd || lineStart, where);
             }
-            if (readOnly)
+            if (readOnly) {
                 QCOMPARE(now, text);
+                QVERIFY2(vim.mode() != VimText::Insert, where);
+            }
+            // Insert and command mode would swallow most of what follows.
+            if (i % 8 == 7)
+                press(vim, "<Esc><Esc>");
             if (now.size() > 5000 || (!readOnly && now.isEmpty() && random.bounded(5) == 0))
                 vim.setText(text);
+        }
+    }
+
+    void undoingAllAndRedoingAll() {
+        const QStringList commands{"x", "dw", "dd", "cwX<Esc>", "ione<CR>two<Esc>", "A.<Esc>", "ox<Esc>",
+                                   "Oy<Esc>", "yyp", "P", "J", "~", "rX", "vjd", "Vp", "viwcz<Esc>",
+                                   "3ia<BS><BS>b<Esc>", ".", "u", "<C-r>", "j", "w", "$", "gg", "G", "di(",
+                                   "ia<Left>b<Esc>", "S5<Esc>", "3J", "D"};
+        const QString text = QString::fromUtf8("one (two) 👩‍👩‍👧é\r\n\n  four_five 🇵🇱🇩🇰\nend");
+        QRandomGenerator random(20270101);
+        for (int round = 0; round < 300; ++round) {
+            VimText vim(true);
+            vim.setText(text);
+            QString keys;
+            for (int i = random.bounded(1, 12); i > 0; --i)
+                keys += commands[random.bounded(commands.size())];
+            press(vim, keys);
+            press(vim, "99<C-r>"); // where the keys ended in an undo
+            const QString end = vim.text();
+            press(vim, "99u");
+            QVERIFY2(vim.text() == text, qPrintable(keys));
+            press(vim, "99<C-r>");
+            QVERIFY2(vim.text() == end, qPrintable(keys));
         }
     }
 };

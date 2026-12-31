@@ -19,5 +19,6 @@
   "The server address must start with https:// and hold no password.": "The server address must start with https:// and hold no password.",
   "This password can't be passed to bw.": "This password can't be passed to bw.",
   "This request can't be sent.": "This request can't be sent.",
-  "This text can't be changed.": "This text can't be changed."
+  "This text can't be changed.": "This text can't be changed.",
+  "This text would get too long.": "This text would get too long."
 }

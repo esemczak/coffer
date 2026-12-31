@@ -16,13 +16,10 @@ Register &sharedRegister() {
 }
 
 constexpr int maxCount = 99999;
-constexpr int maxGrowth = 1000000; // characters one command may add
+// Repeats and pastes stop here, so a slip can't fill the memory.
+constexpr qsizetype maxText = 1000000;
 constexpr int maxUndo = 1000;
-
-// Counts are typed by hand, so a slip must not fill the memory.
-int repeats(int count, qsizetype length) {
-    return qBound(1, count, qMax(1, int(maxGrowth / qMax(qsizetype(1), length))));
-}
+constexpr qsizetype maxHistory = 10 * maxText; // of all undo steps together
 
 bool isModifier(int key) {
     return (key >= Qt::Key_Shift && key <= Qt::Key_ScrollLock) || (key >= Qt::Key_Super_L && key <= Qt::Key_Hyper_R)
@@ -79,9 +76,12 @@ void VimText::insertText(const QString &text) {
         return;
     }
     clearPending();
+    m_message.clear();
     if (m_readOnly || clean.isEmpty())
         return;
     if (m_mode == Insert) {
+        if (fitting(1, clean.size()) == 0)
+            return;
         type(clean);
         settle();
         return;
@@ -91,8 +91,10 @@ void VimText::insertText(const QString &text) {
         const Range range = selected({});
         from = range.start;
         to = range.end;
-        m_mode = Normal;
     }
+    if (fitting(1, clean.size(), to - from) == 0)
+        return;
+    m_mode = Normal;
     m_open = Step{m_text, {}, from};
     edit(from, to, clean);
     m_cursor = from + clean.size();
@@ -218,6 +220,12 @@ VimText::Event VimText::character(const QString &typed) {
     case 'C':
         enterCommand('c', '$');
         return None;
+    case 'Y': // as nvim maps it
+        enterCommand('y', '$');
+        return None;
+    case 'S':
+        enterCommand('c', 'c');
+        return None;
     case '~':
     case 'J':
     case 'p':
@@ -286,9 +294,11 @@ VimText::Event VimText::visualCharacter(QChar key) {
         return None;
     case 'D':
     case 'C':
-        if (!m_readOnly)
+    case 'S':
+    case 'Y':
+        if (!m_readOnly || key == 'Y')
             m_mode = VisualLine;
-        enterCommand(key.toLower());
+        enterCommand(key == 'S' ? QChar('c') : key.toLower());
         return None;
     case 'x':
         enterCommand('d');
@@ -509,15 +519,20 @@ bool VimText::perform(Change change, bool again) {
         m_message = tr("This text can't be changed.");
         return false;
     }
+    if (again && !change.inserted.isEmpty() && fitting(1, change.inserted.size()) == 0)
+        return false;
     m_open = Step{m_text, {}, m_cursor};
     const bool wasVisual = visual();
     if (!apply(change)) {
         m_open.reset();
+        if (!wasVisual && change.op.toLower() == 'p')
+            m_last = change; // even with nothing to put, as in nvim
         if (wasVisual)
             leaveVisual();
         return false;
     }
     if (m_mode == Insert) {
+        settle();
         if (again) {
             typeAgain(change);
             endInsert();
@@ -551,8 +566,7 @@ bool VimText::apply(const Change &change) {
     case 'P':
         if (!selection)
             return put(change);
-        putOver(change, selected(change));
-        return true;
+        return putOver(change, selected(change));
     case 'J': {
         if (!selection)
             return join(change.count);
@@ -635,7 +649,11 @@ std::optional<VimText::Range> VimText::target(const Change &change) {
         request.count = change.count;
         request.wanted = m_wanted;
         request.op = change.op;
-        const auto target = VimMotion::move(m_lines, m_cursor, request, m_find);
+        // `.` looks for the character its own find had, and leaves the one that
+        // ; and , look for alone.
+        const bool own = QStringView(u"fFtT").contains(change.motion);
+        const VimMotion::Find find = own ? VimMotion::Find{change.motion, change.argument} : m_find;
+        const auto target = VimMotion::move(m_lines, m_cursor, request, find);
         if (!target || target->failed)
             return std::nullopt;
         range = {qMin(m_cursor, target->position), qMax(m_cursor, target->position)};
@@ -697,7 +715,9 @@ void VimText::operate(const Change &change, Range range) {
         sharedRegister() = {copy(range), range.lines};
     if (op == 'y') {
         QString text = copy(range);
-        if (text.endsWith('\n'))
+        // Whole lines come without their last break, so one here is text. A
+        // selection that takes in a line's end (v$y) loses it on purpose.
+        if (m_multiline && !range.lines && text.endsWith('\n'))
             text.chop(text.endsWith("\r\n") ? 2 : 1);
         m_yank = text;
         if (!range.lines)
@@ -735,7 +755,9 @@ bool VimText::put(const Change &change) {
     if (from.text.isEmpty() && !from.lines)
         return false;
     const bool after = change.op == 'p';
-    const int count = repeats(change.count, from.text.size() + 1);
+    const int count = fitting(change.count, from.text.size() + from.lines);
+    if (count == 0)
+        return false;
     if (from.lines && m_multiline) {
         const int start = m_lines.lineStart(m_cursor), end = m_lines.lineEnd(m_cursor);
         if (after)
@@ -755,13 +777,15 @@ bool VimText::put(const Change &change) {
 
 // Puts the register in the selection's place. With p the selected text goes
 // into the register in turn, with P the register stays.
-void VimText::putOver(const Change &change, const Range &range) {
+bool VimText::putOver(const Change &change, const Range &range) {
     const Register from = sharedRegister();
     const Register taken{copy(range), range.lines};
-    const int count = repeats(change.count, from.text.size() + 1);
     QString text = cleaned(from.text);
     int cursor = range.start;
     const bool lines = m_multiline && (range.lines || from.lines);
+    const int count = fitting(change.count, text.size() + lines, range.end - range.start - (lines && !range.lines));
+    if (count == 0)
+        return false;
     if (lines) {
         text = (text + '\n').repeated(count).chopped(1);
         if (!range.lines) {
@@ -779,22 +803,30 @@ void VimText::putOver(const Change &change, const Range &range) {
         m_cursor = m_lines.previous(toBoundary(range.start + text.size()));
     if (change.op == 'p' && (range.lines || range.end > range.start))
         sharedRegister() = taken;
+    return true;
 }
 
 bool VimText::join(int count) {
     if (m_lines.onLastLine(m_cursor))
         return false;
+    // Gathered first and put in with one edit: a count can take in many lines.
+    const int start = m_lines.lineEnd(m_cursor);
+    const bool empty = m_lines.atLineStart(start);
     int piece = m_lines.lineStart(m_cursor); // where the line joined last begins
+    int cursor = start;
+    QString joined;
     for (int i = 1; i < qMax(2, count) && !m_lines.onLastLine(piece); ++i) {
         const int end = m_lines.lineEnd(piece);
         const int next = m_lines.firstNonBlank(m_lines.nextLine(end));
         const bool spaced = end > piece && m_lines.isBlank(end - 1);
-        const bool space = !spaced && !m_lines.atLineStart(end) && !m_lines.atLineEnd(next)
-            && !m_lines.matches(next, ")");
-        edit(end, next, space ? " " : "");
-        m_cursor = end;
-        piece = end + space;
+        cursor = start + joined.size();
+        if (!spaced && !(empty && joined.isEmpty()) && !m_lines.atLineEnd(next) && !m_lines.matches(next, ")"))
+            joined += ' ';
+        joined += m_lines.view(next, m_lines.lineEnd(next));
+        piece = next;
     }
+    edit(start, m_lines.lineEnd(piece), joined);
+    m_cursor = cursor;
     return true;
 }
 
@@ -809,6 +841,8 @@ bool VimText::replace(const Change &change) {
             const int length = m_lines.breakAt(at);
             text += length ? m_text.mid(at, length) : with;
         }
+        if (fitting(1, text.size(), range.end - range.start) == 0)
+            return false;
         m_cursor = range.start;
         edit(range.start, range.end, text);
         return true;
@@ -825,6 +859,8 @@ bool VimText::replace(const Change &change) {
         edit(start, end, with);
         m_cursor = start + 1;
     } else {
+        if (fitting(1, with.size() * count, end - start) == 0)
+            return false;
         edit(start, end, with.repeated(count));
         m_cursor = start + with.size() * (count - 1);
     }
@@ -888,7 +924,7 @@ void VimText::endInsert() {
     if (QStringView(u"iaIAoO").contains(change.op) && change.count > 1) {
         const QString opened(QStringView(u"oO").contains(change.op) ? "\n" : "");
         const QString text = opened + change.inserted;
-        const int more = repeats(change.count, text.size()) - 1;
+        const int more = fitting(change.count - 1, text.size());
         if (change.erased == 0 && change.erasedAhead == 0) {
             type(text.repeated(more));
         } else {
@@ -917,6 +953,18 @@ void VimText::splitInsert() {
 
 // The text
 
+// How many times, up to `count`, a text of this length can go in where `freed`
+// characters make way. Without room for one it says so and gives 0.
+int VimText::fitting(int count, qsizetype length, qsizetype freed) {
+    count = qMax(1, count);
+    if (length <= 0)
+        return count;
+    const qsizetype room = qMax(freed, maxText - m_text.size() + freed);
+    if (room < length)
+        m_message = tr("This text would get too long.");
+    return int(qMin(qsizetype(count), room / length));
+}
+
 void VimText::edit(int from, int to, const QString &text) {
     if (from == to && text.isEmpty())
         return;
@@ -932,8 +980,16 @@ void VimText::commit() {
     if (m_open->before != m_text) {
         m_open->after = m_text;
         m_undo.append(*m_open);
-        if (m_undo.size() > maxUndo)
-            m_undo.removeFirst();
+        // The latest step always stays, however long its text.
+        qsizetype kept = 0, size = 0;
+        while (kept < qMin(m_undo.size(), qsizetype(maxUndo))) {
+            const Step &step = m_undo[m_undo.size() - kept - 1];
+            size += qMax(step.before.size(), step.after.size());
+            if (kept > 0 && size > maxHistory)
+                break;
+            ++kept;
+        }
+        m_undo.remove(0, m_undo.size() - kept);
         m_redo.clear();
     }
     m_open.reset();
