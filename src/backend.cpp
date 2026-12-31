@@ -1,11 +1,15 @@
 #include "backend.h"
 
+#include <QQmlEngine>
+
 #include <utility>
 
+#include "inputwatch.h"
 #include "locksignals.h"
 
 Backend::Backend(Engine *engine, LockSignals *signalsToLock, Settings *settings, QObject *parent)
     : QObject(parent), m_settings(settings), m_session(engine), m_browser(engine->api(), &m_session, settings) {
+    qmlRegisterType<InputWatch>("Coffer", 1, 0, "InputWatch");
     m_quitLimit.setSingleShot(true);
     m_quitLimit.setInterval(3000);
     connect(&m_quitLimit, &QTimer::timeout, this, &Backend::finish);

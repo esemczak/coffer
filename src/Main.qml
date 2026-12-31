@@ -30,6 +30,12 @@ ApplicationWindow {
         lockEffect.stop() // and nobody watches an effect
     }
 
+    Binding {
+        target: backend.browser
+        property: "watched"
+        value: win.active && win.visible
+    }
+
     // Out of sight at once; the rest takes a moment, and ends the app. The
     // clipboard goes first: a window without the keyboard may not clear it.
     onClosing: close => {

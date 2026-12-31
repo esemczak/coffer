@@ -10,7 +10,7 @@
 
 OpenItem::OpenItem(VaultApi *api, const Vault *vault, QObject *parent)
     : QObject(parent), m_api(api), m_vault(vault), m_clock(&QDateTime::currentMSecsSinceEpoch),
-      m_rows({"label", "value", "kind", "shown", "site"}) {
+      m_rows({"label", "value", "kind", "shown", "site"}), m_ticker(this) {
     m_ticker.setSingleShot(true);
     m_ticker.setTimerType(Qt::PreciseTimer);
     connect(&m_ticker, &QTimer::timeout, this, &OpenItem::tick);
@@ -81,6 +81,13 @@ void OpenItem::peek(const QString &key) {
     if (m_peeked == key)
         return;
     m_peeked = key;
+    update();
+}
+
+void OpenItem::setWatched(bool watched) {
+    if (m_watched == watched)
+        return;
+    m_watched = watched;
     update();
 }
 
@@ -173,10 +180,10 @@ void OpenItem::requestCode(int tries, std::function<void(const QString &)> done)
                 });
 }
 
-// Has a code while one shows, and none otherwise.
+// Has a code while one shows and somebody may see it, and none otherwise.
 void OpenItem::updateCode() {
     const auto field = this->field("login.totp");
-    if (!field || !isShown(*field)) {
+    if (!field || !isShown(*field) || !m_watched) {
         m_code.clear();
         m_ticker.stop();
         setCodeLeft(0);
@@ -189,7 +196,7 @@ void OpenItem::updateCode() {
         if (m_opened != opened)
             return;
         takeCode(code);
-        update(); // forgets it, if it is hidden by now
+        update(); // forgets it, if nobody sees it by now
     });
 }
 

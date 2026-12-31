@@ -320,6 +320,64 @@ private slots:
         QTRY_VERIFY(item("rain")->property("running").toBool());
     }
 
+    // It costs too much to go on all day, for nobody.
+    void lockScreenRestsWhenLeftAlone() {
+        open();
+        const auto moves = [&] {
+            const bool rain = item("rain")->property("running").toBool();
+            [&] { QCOMPARE(item("globe")->property("turning").toBool(), rain); }();
+            return rain;
+        };
+        QVERIFY(item("gate")->property("patience").toInt() == 30000);
+        QVERIFY(moves());
+        item("gate")->setProperty("patience", 60);
+        const auto rests = [&] {
+            [&] { QTRY_VERIFY(!moves()); }();
+            const qreal angle = item("globe")->property("angle").toReal();
+            QTest::qWait(80);
+            return item("globe")->property("angle").toReal() == angle;
+        };
+        QVERIFY(rests());
+        type("i"); // the password field takes it, and still it counts
+        QCOMPARE(text("masterPassword"), QString("i"));
+        QVERIFY(moves());
+        QVERIFY(rests());
+        press(Qt::Key_Shift); // no letter
+        QVERIFY(moves());
+        QVERIFY(rests());
+        QTest::mouseMove(m_window, {40, 40});
+        QVERIFY(moves());
+        QVERIFY(rests());
+        click("masterPassword"); // which still gets it
+        QVERIFY(moves());
+        QVERIFY(rests());
+        // Another window, and back.
+        QWindow other;
+        other.show();
+        other.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&other));
+        QVERIFY(!moves());
+        QTest::mouseMove(m_window, {60, 60});
+        QVERIFY(!moves());
+        m_window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(m_window));
+        QVERIFY(moves());
+        QVERIFY(rests());
+        // However long bw takes.
+        m_engine->vault.hold = true;
+        type(password.mid(1));
+        press(Qt::Key_Return);
+        QCOMPARE(scene(), QString("breach"));
+        QTest::qWait(150);
+        QVERIFY(moves());
+        m_engine->vault.release();
+        QTRY_COMPARE(scene(), QString("open"));
+        QVERIFY(!moves());
+        m_backend->lock();
+        QVERIFY(moves());
+        QVERIFY(rests());
+    }
+
     // Another window has the keyboard: the vault opens and locks without a show.
     void noShowWhenNobodyLooks() {
         open();

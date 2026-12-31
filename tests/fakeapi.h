@@ -55,6 +55,14 @@ public:
             answerFirst(false);
     }
 
+    // Only the one that has waited longest; the rest go on waiting.
+    void releaseOne() {
+        if (m_held > 0) {
+            --m_held;
+            answerFirst(false);
+        }
+    }
+
     QList<Call> calls;
 
 private:

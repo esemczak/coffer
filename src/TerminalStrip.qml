@@ -2,11 +2,12 @@ import QtQuick
 
 // The terminal from the movies: a log of what just happened, how long a copied
 // secret stays on the clipboard, and a globe, or a pizza during a sync. It only
-// looks on. Everything that must be known is said in the bottom bar too.
+// looks on. Whatever must be known is said in the bottom bar too, but for the
+// countdown: that is there only while the strip is not.
 Rectangle {
     id: strip
 
-    property bool fits // the window is wide enough
+    property bool fits // the window has room for it
     property bool large
     property int settle: 8000 // milliseconds after which nothing moves, whatever it was
 

@@ -8,9 +8,9 @@
 // The lines of the terminal along the bottom: jokes about what just happened.
 //
 // It can't be handed a secret. Events come by name, with an id, a field's key,
-// a number or a yes or no. The names of items, folders and fields it looks up
-// in the vault itself, so any other text given for an id finds nothing, and is
-// not repeated.
+// a number or a yes or no. The names of items, folders and Bitwarden's own
+// fields it looks up in the vault itself, so any other text given for an id
+// finds nothing, and is not repeated. Custom fields it doesn't name.
 class TerminalLog : public QAbstractListModel {
     Q_OBJECT
 
@@ -30,6 +30,7 @@ public:
 
     // The cursor came to an item. Told a moment later, if it stayed there.
     void reached(const QString &itemId);
+    void setMoment(int ms) { m_reaching.setInterval(ms); } // for tests
     void placeOpened(); // the one the vault shows now
     void searched(int hits); // never for what
     void secretsTurned(bool shown);

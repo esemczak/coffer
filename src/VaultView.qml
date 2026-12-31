@@ -176,7 +176,7 @@ Item {
         id: strip
         objectName: "terminal"
         anchors { left: parent.left; right: parent.right; bottom: bar.top }
-        fits: !vault.narrow
+        fits: !vault.narrow && vault.height >= 420 // or it leaves no room for the lists
         large: vault.wide && vault.height >= 600
         onClicked: vault.focusPane()
     }

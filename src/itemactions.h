@@ -83,6 +83,7 @@ private:
     bool isSecret(const QString &key) const;
     bool stillAllowed(const QString &id, bool asked);
     void updateText();
+    QString textOf(const Item::Field &field) const;
     void showText(const QString &key, const QString &keys);
     void dropText();
     void copyNow(const QString &key);

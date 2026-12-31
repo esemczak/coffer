@@ -91,9 +91,10 @@ void ItemActions::updateText() {
             refuse(tr("bw gave no one-time code for this item."));
             return;
         }
-        const QString text = code ? m_item.code() : field->value;
-        // A code is gone for a moment when the next is due.
-        if (text != m_text->text() && !(code && text.isEmpty()))
+        const QString text = textOf(*field);
+        // A code is gone for a moment when the next is due. The last one stays
+        // for that long, but not while nobody is there to see it change.
+        if (text != m_text->text() && !(code && m_item.code().isEmpty() && m_item.watched()))
             m_text->open(text, OpenItem::hasLines(*field), true);
     }
     emit changed();
@@ -144,6 +145,12 @@ void ItemActions::enterText(const QString &key, const QString &keys, std::functi
     });
 }
 
+QString ItemActions::textOf(const Item::Field &field) const {
+    if (!OpenItem::isCode(field))
+        return field.value;
+    return m_item.code().isEmpty() ? QString("…") : m_item.code();
+}
+
 // QML makes a VimField where `textKey` says, which comes back to attach().
 void ItemActions::showText(const QString &key, const QString &keys) {
     const auto field = m_item.field(key);
@@ -162,7 +169,7 @@ void ItemActions::attach(VimField *text) {
     if (!field || !text)
         return;
     m_text = text;
-    text->open(OpenItem::isCode(*field) ? m_item.code() : field->value, OpenItem::hasLines(*field), true);
+    text->open(textOf(*field), OpenItem::hasLines(*field), true);
     text->press(std::exchange(m_textKeys, {}));
     connect(text, &VimField::yanked, this, &ItemActions::copyPart);
     connect(text, &VimField::leaving, this, &ItemActions::closeText);

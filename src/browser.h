@@ -21,6 +21,8 @@ class Browser : public QObject {
     Q_PROPERTY(OpenItem *item READ item CONSTANT)
     Q_PROPERTY(Clipboard *clipboard READ clipboard CONSTANT)
     Q_PROPERTY(TerminalLog *terminal READ terminal CONSTANT)
+    // The window is there and has the keyboard. Set by QML.
+    Q_PROPERTY(bool watched READ watched WRITE setWatched NOTIFY changed)
 
     // Where the keyboard is. An overlay goes before a search or a text, and
     // these before the pane.
@@ -106,6 +108,8 @@ public:
     OpenItem *item() { return m_actions.item(); }
     Clipboard *clipboard() { return m_actions.clipboard(); }
     TerminalLog *terminal() { return &m_terminal; }
+    bool watched() { return item()->watched(); }
+    void setWatched(bool watched) { item()->setWatched(watched); }
     int pane() const { return m_pane; }
     bool searching() const { return m_searching; }
     QString textKey() const { return m_actions.textKey(); }

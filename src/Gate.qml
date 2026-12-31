@@ -1,4 +1,5 @@
 import QtQuick
+import Coffer
 
 // Everything in front of the vault: starting, logging in, asking for the
 // master password, and the effects of opening it. The effects only follow what
@@ -9,6 +10,7 @@ FocusScope {
     readonly property var session: backend.session
     readonly property bool effects: backend.settings.effects
     property int tick: 46 // milliseconds, the pace of the unlock effect
+    property real slowness: 1 // of how that ends; tests have no time for it
 
     // "prompt" shows the screen for the session's stage; "breach", "granted"
     // and "denied" are the effect's steps; "open" is out of the way.
@@ -18,6 +20,26 @@ FocusScope {
     readonly property color ink: scene === "denied" ? theme.alarm : theme.ink
 
     readonly property bool watched: Window.active
+
+    // The background moves while somebody is here: for so many milliseconds
+    // after the last key or move of the mouse, or as long as an effect runs.
+    property int patience: 30000
+    readonly property bool awake: watched && visible && effects && (busy || here.running)
+
+    function wake() {
+        if (watched && visible && effects)
+            here.restart()
+        else
+            here.stop()
+    }
+    onVisibleChanged: wake()
+    onEffectsChanged: wake()
+    onSceneChanged: wake()
+    Timer {
+        id: here
+        interval: gate.patience
+    }
+    InputWatch { onUsed: gate.wake() }
 
     signal typed() // into the master password's field
 
@@ -49,6 +71,7 @@ FocusScope {
 
     // Nobody is looking: no more show than there has to be.
     onWatchedChanged: {
+        wake()
         if (!watched && opened)
             show("open")
         else if (!watched && scene === "denied")
@@ -81,7 +104,7 @@ FocusScope {
         objectName: "rain"
         anchors.fill: parent
         visible: gate.effects
-        running: gate.visible && gate.effects && gate.Window.active
+        running: gate.awake
         ink: gate.ink
         pace: gate.busy ? 3 : 0.6
         opacity: gate.busy ? 0.5 : 0.16
@@ -92,7 +115,7 @@ FocusScope {
         width: Math.min(parent.width, parent.height) * 0.92
         height: width
         visible: gate.effects
-        running: gate.visible && gate.effects && gate.Window.active
+        running: gate.awake
         ink: gate.ink
         cruise: gate.busy ? 0.14 : 0.02
         opacity: gate.busy ? 0.35 : 0.1
@@ -208,12 +231,12 @@ FocusScope {
     SequentialAnimation {
         id: slam
         ParallelAnimation {
-            NumberAnimation { target: granted; property: "scale"; from: 3.2; to: 1; duration: 130; easing.type: Easing.InCubic }
-            NumberAnimation { target: granted; property: "opacity"; from: 0; to: 1; duration: 90 }
+            NumberAnimation { target: granted; property: "scale"; from: 3.2; to: 1; duration: 130 * gate.slowness; easing.type: Easing.InCubic }
+            NumberAnimation { target: granted; property: "opacity"; from: 0; to: 1; duration: 90 * gate.slowness }
         }
         PropertyAction { target: flash; property: "opacity"; value: 0.7 }
-        NumberAnimation { target: flash; property: "opacity"; to: 0; duration: 260 }
-        PauseAnimation { duration: 330 }
+        NumberAnimation { target: flash; property: "opacity"; to: 0; duration: 260 * gate.slowness }
+        PauseAnimation { duration: 330 * gate.slowness }
         ScriptAction { script: gate.show("open") }
     }
 

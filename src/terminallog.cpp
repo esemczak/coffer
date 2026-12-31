@@ -109,8 +109,8 @@ void TerminalLog::fieldCopied(const QString &itemId, const QString &fieldKey, bo
     tellReached();
     QString label = fieldKey == "name" && m_vault->item(itemId) ? tr("Name") : QString();
     for (const Item::Field &field : m_vault->fields(itemId))
-        if (field.key == fieldKey)
-            label = field.label;
+        if (field.key == fieldKey) // the name of a custom field is free text, and may be telling
+            label = field.key.startsWith("fields.") ? tr("Custom field") : field.label;
     if (label.isEmpty())
         return;
     say((whole ? tr("%1 exfiltrated to clipboard") : tr("part of %1 exfiltrated to clipboard")).arg(tidy(label)), Bright);

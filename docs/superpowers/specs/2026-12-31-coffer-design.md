@@ -162,16 +162,16 @@ The owner chose this from an animated mockup: a terminal look with a movie-hacke
 - Monospace throughout, thin lines, square corners, no cards and no website icons. All colours come from the live Omarchy theme; the accent marks the selection and the focused pane.
 - **Unlocking:** full screen. Text pours down, 16 cells lock one by one, "ACCESS GRANTED" slams in, and the vault assembles row by row. It covers the real unlock and finishes only when the vault is open. A wrong password gives a red "ACCESS DENIED" with a shake, and the plain message.
 - **Locking:** names turn to noise and the picture collapses to a line, like an old television.
-- **Terminal strip** along the bottom, 580 wide and up: a log that reacts to real events, a wireframe globe that spins after an event and comes to rest, the clipboard countdown, and a pizza eaten slice by slice during a sync. Under 580 only the countdown stays, in the bottom bar.
+- **Terminal strip** along the bottom, 580 wide and 420 high and up: a log that reacts to real events, a wireframe globe that spins after an event and comes to rest, the clipboard countdown, and a pizza eaten slice by slice during a sync. In a smaller window only the countdown stays, in the bottom bar.
 - Revealed secrets settle character by character; titles do so briefly when the selection moves.
 
 Rules:
 - **Never in the way.** Keys work during every effect, and any key skips a full-screen one. `T` turns all effects off, and the choice is remembered.
-- **Never a secret in the terminal:** only jokes, counts, and item, folder and field names. It is emptied on lock.
+- **Never a secret in the terminal:** only jokes, counts, the names of items and folders, and Bitwarden's own names for fields. A custom field's name is free text and may be telling, so the log only says "Custom field". The countdown and the bottom bar do name it, as they must say plainly what is on the clipboard. All of it is emptied on lock.
 - Hidden secrets always show 12 dots, so their length stays private.
 - Locking takes effect at once. The effect plays over noise, never over real contents, and is skipped when the screen locks or the computer sleeps.
 - Errors, conflicts, questions and labels use plain words. Jokes live only in the terminal and the full-screen effects.
-- Nothing animates at rest, apart from the text cursor and the lock screen's background, which stops when the window is not active.
+- Nothing animates at rest, apart from the text cursor, the countdown of a revealed one-time code, once a second, and the lock screen's background, which comes to rest 30 seconds after the last key or mouse move. In a window that is hidden or not active none of these run. A revealed code is taken away then, and asked for anew on return.
 
 ## Editing and saving
 

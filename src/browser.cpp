@@ -228,11 +228,11 @@ void Browser::refuse(const QString &message) {
 // Keys
 
 void Browser::press(int key, int modifiers, const QString &text, bool repeated, int rows) {
-    if (!repeated)
-        emit keyPressed();
     const auto held = Qt::KeyboardModifiers(modifiers);
-    if (m_session->state() != Session::Unlocked || asking() || m_helping
-        || (repeated && !onlyMoves(key, held & ~Qt::KeyboardModifiers(Qt::KeypadModifier), text)))
+    if (repeated && !onlyMoves(key, held & ~Qt::KeyboardModifiers(Qt::KeypadModifier), text))
+        return;
+    emit keyPressed();
+    if (m_session->state() != Session::Unlocked || asking() || m_helping)
         return;
     const bool inTrash = m_vault.filter().place == Filter::Trash;
     const auto [action, count] = m_keys.press(ListKeys::Pane(m_pane), inTrash, key, held, text);

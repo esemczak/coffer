@@ -38,7 +38,7 @@ private:
         QStringList all;
         QSet<QObject *> seen;
         QList<QObject *> objects = everything();
-        objects << m_backend->findChildren<QObject *>() << log() << browser()->clipboard();
+        objects << m_backend->findChildren<QObject *>() << log() << browser()->clipboard() << browser()->item();
         for (qsizetype i = 0; i < objects.size(); ++i) {
             auto *one = objects[i];
             if (seen.contains(one))
@@ -64,12 +64,40 @@ private:
         QTest::qWait(ms);
         return int(frames.size());
     }
+    // Another window gets the keyboard, and this one may be out of sight too.
+    std::unique_ptr<QWindow> m_other;
+    void leave(bool hidden) {
+        if (hidden)
+            m_window->hide();
+        m_other = std::make_unique<QWindow>();
+        m_other->show();
+        m_other->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(m_other.get()));
+        QVERIFY(!m_window->isActive());
+    }
+    void comeBack() {
+        m_window->show();
+        m_window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(m_window));
+    }
+    qint64 m_now = 30'000'000; // for one-time codes, at the start of a period
     bool rests() { return running().isEmpty() && framesDuring(60) == 0; }
 
+    // As in the fixture, but nothing here takes longer than it has to.
+    static constexpr int moment = 25;
+    void openWindow() {
+        BrowseFixture::openWindow();
+        log()->setMoment(moment);
+        item("gate")->setProperty("tick", 1);
+        item("gate")->setProperty("slowness", 0.05);
+    }
+    void openVault() {
+        openWindow();
+        unlock();
+    }
     void openWithEffects() {
         m_settings->setEffects(true);
         openWindow();
-        item("gate")->setProperty("tick", 1);
         unlock();
         QTRY_COMPARE(item("gate")->property("scene").toString(), QString("open"));
     }
@@ -95,10 +123,14 @@ private:
 private slots:
     void initTestCase() { QQuickStyle::setStyle("Material"); }
     void init() {
+        m_now = 30'000'000;
         start();
         serve(Fake::items());
     }
-    void cleanup() { stop(); }
+    void cleanup() {
+        stop();
+        m_other.reset();
+    }
 
     // The log
 
@@ -158,7 +190,7 @@ private slots:
         type("l"); // it is that one still
         type("gs");
         settle();
-        QTest::qWait(300);
+        QTest::qWait(3 * moment);
         QCOMPARE(lines().filter("GUARDED").size(), 1);
     }
 
@@ -170,7 +202,7 @@ private slots:
         QCOMPARE(lines().size(), 3);
         QVERIFY(lines()[0].contains("BANK CARD"));
         QVERIFY(lines()[1].contains("exfiltrated"));
-        QTest::qWait(300);
+        QTest::qWait(3 * moment);
         QCOMPARE(lines().size(), 3);
     }
 
@@ -208,7 +240,7 @@ private slots:
                 QCOMPARE(log()->rowCount(), 0);
                 press(leave);
                 settle();
-                QTest::qWait(300);
+                QTest::qWait(3 * moment);
                 QCOMPARE(lines().size(), 1);
                 QVERIFY(says(text == "alpha" ? "1 HIT" : "0 HITS"));
                 QVERIFY(!says("alpha"));
@@ -262,7 +294,7 @@ private slots:
                 browser()->goTo(Details);
                 check(id + " " + field);
             }
-            QTest::qWait(280); // for the item's own line
+            QTest::qWait(2 * moment); // for the item's own line
             check(id);
             told += log()->rowCount();
             log()->clear();
@@ -299,8 +331,118 @@ private slots:
             for (const QString &line : lines())
                 QVERIFY2(!line.contains(secret, Qt::CaseInsensitive), qPrintable(line));
         }
-        QTest::qWait(300);
+        QTest::qWait(3 * moment);
         QVERIFY(!says("wxyz") && !says("0123456789"));
+    }
+
+    // People write secrets into the names of their own fields.
+    void ownFieldNamesStayOut() {
+        serve({Fake::login("own", "Own", {{"password", "pw"}},
+                           {{"fields", QJsonArray{QJsonObject{{"name", "my pin is 4711"}, {"value", "0000"}, {"type", 1}}}}})});
+        openVault();
+        selectField("own", "fields.0");
+        for (const char *keys : {"yy", "\ryiw"}) {
+            log()->clear();
+            type(keys);
+            settle();
+            QVERIFY(says("CUSTOM FIELD exfiltrated"));
+            QVERIFY(!says("4711"));
+            press(Qt::Key_Escape);
+            browser()->goTo(Details);
+        }
+        // What is on the clipboard is said plainly, until the lock.
+        type("yy");
+        settle();
+        QVERIFY(text("barMessage").contains("my pin is 4711"));
+        QVERIFY(stripTexts().filter("my pin is 4711").size() > 0); // the countdown
+        m_window->resize(460, 700);
+        settle();
+        QVERIFY(text("countdown").contains("my pin is"));
+        m_backend->lock();
+        settle();
+        QVERIFY(!anywhere("4711"));
+        QVERIFY(!anywhere("my pin"));
+    }
+
+    // No line for what was only asked for.
+    void tellsOnlyWhatHappened() {
+        openVault();
+        const auto claims = [&] {
+            QStringList all;
+            for (const char *claim : {"exfiltrated", "self-destruct", "jacking in", "CRACKED"})
+                all << lines().filter(claim);
+            return all.join('|');
+        };
+        // A question that is cancelled.
+        select("guarded");
+        log()->clear();
+        for (const char *keys : {"yp", "yt", "gr", "gX"}) {
+            type(keys);
+            QVERIFY(browser()->asking());
+            QCOMPARE(claims(), QString());
+            press(Qt::Key_Escape);
+            QVERIFY(!browser()->asking());
+            settle();
+            QCOMPARE(claims(), QString());
+        }
+        // A browser that does not start.
+        browser()->setOpener([](const QUrl &) { return false; });
+        select("alpha");
+        type("gx");
+        QVERIFY(browser()->refused());
+        QCOMPARE(claims(), QString());
+        type("gX"); // the password was copied, though
+        QVERIFY(browser()->refused());
+        QVERIFY(says("PASSWORD exfiltrated"));
+        QVERIFY(!says("jacking in"));
+        // A code that bw refuses.
+        log()->clear();
+        api().reply("GET /object/totp/alpha", {ApiReply::Refused, {}, "raw"});
+        type("yt"); // the one from the start
+        settle();
+        QVERIFY(says("ONE-TIME CODE exfiltrated"));
+        log()->clear();
+        type("yt");
+        settle();
+        QVERIFY(browser()->refused());
+        QCOMPARE(claims(), QString());
+    }
+
+    void tellsNothingAfterASyncEndedIt_data() {
+        QTest::addColumn<QString>("id");
+        QTest::addColumn<QString>("keys");
+        QTest::newRow("question") << "guarded" << "yp";
+        QTest::newRow("question for the website") << "guarded" << "gX";
+        QTest::newRow("code") << "alpha" << "yt";
+    }
+
+    void tellsNothingAfterASyncEndedIt() {
+        QFETCH(QString, id);
+        QFETCH(QString, keys);
+        openVault();
+        select(id);
+        serve({Fake::login("other", "Other", {{"password", "pw"}})});
+        // The sync's answers come first, and the code's last.
+        api().hold = true;
+        type("gs");
+        for (int i = 0; i < 5 && keys == "yt"; ++i) { // up to the last list
+            api().releaseOne();
+            answers();
+        }
+        QCOMPARE(browser()->item()->id(), id);
+        type(keys);
+        QCOMPARE(browser()->asking(), keys != "yt");
+        answers();
+        api().release();
+        settle();
+        QCOMPARE(browser()->item()->id(), QString("other"));
+        if (browser()->asking())
+            type(Fake::masterPassword + "\r");
+        settle();
+        for (const char *claim : {"exfiltrated", "self-destruct", "jacking in", "CRACKED"})
+            QVERIFY2(!says(claim), claim);
+        QCOMPARE(clip(), QString("before"));
+        QVERIFY(m_opened.isEmpty());
     }
 
     void holdsNoMoreThan200Lines() {
@@ -329,7 +471,8 @@ private slots:
         log()->fieldCopied("odd", "fields.0", true, 0);
         QVERIFY(says("<B>BOLD</B>"));
         QVERIFY(says("NO NAME"));
-        QCOMPARE(lines().filter("XXXX").size(), 4);
+        QVERIFY(says("CUSTOM FIELD exfiltrated"));
+        QCOMPARE(lines().filter("XXXX").size(), 3); // the item twice and the folder
         for (const QString &line : lines()) {
             QVERIFY(line.size() < 300);
             for (const QChar c : line)
@@ -372,7 +515,7 @@ private slots:
         const QStringList left = stripTexts();
         for (const char *name : {"PASSWORD", "BANK", "GRANTED", "exfiltrated"})
             QVERIFY2(left.filter(name).isEmpty(), name);
-        QTest::qWait(300);
+        QTest::qWait(3 * moment);
         QCOMPARE(log()->rowCount(), 0);
     }
 
@@ -408,6 +551,23 @@ private slots:
             settle();
             QVERIFY(shown("countdown"));
         }
+    }
+
+    // A low window needs its rows for the lists.
+    void stripByHeight() {
+        openVault();
+        type("yp");
+        for (const int width : {1420, 580}) {
+            for (const int height : {420, 419, 360}) {
+                m_window->resize(width, height);
+                settle();
+                QCOMPARE(m_window->height(), height);
+                QCOMPARE(shown("terminal"), height >= 420);
+                QCOMPARE(shown("countdown"), height < 420);
+                QVERIFY(item("itemsList")->height() > 180);
+            }
+        }
+        QVERIFY(text("countdown").contains("30"));
     }
 
     void terminalKeyIsRemembered() {
@@ -502,7 +662,7 @@ private slots:
             QTest::qWait(5);
         }
         QVERIFY(!shown("pizza"));
-        type("grt");
+        type("grgrt"); // shown and hidden, as a code that shows counts its seconds
         QVERIFY2(running().isEmpty(), qPrintable(running().join('|')));
         type("t");
         QVERIFY2(running().isEmpty(), qPrintable(running().join('|')));
@@ -536,7 +696,7 @@ private slots:
     // By itself the globe is still well before it is stopped.
     void globeComesToRest() {
         openWithEffects();
-        item("terminalGlobe")->setProperty("frame", 5); // six times as quick as it is
+        item("terminalGlobe")->setProperty("frame", 1); // much quicker than it is
         const qreal before = item("terminalGlobe")->property("angle").toReal();
         log()->secretsTurned(true);
         QTRY_VERIFY(item("terminalGlobe")->property("angle").toReal() > before);
@@ -556,14 +716,9 @@ private slots:
         QFETCH(bool, hidden);
         openWithEffects();
         item("vault")->setProperty("pace", 1000); // still at it, if it were asked
-        type("grypgs");
+        type("grgrypgs"); // no code shows at the end
         QVERIFY(!running().isEmpty());
-        QWindow other;
-        if (hidden)
-            m_window->hide();
-        other.show();
-        other.requestActivate();
-        QVERIFY(QTest::qWaitForWindowActive(&other));
+        leave(hidden);
         browser()->clipboard()->clearNow(); // its countdown is no effect
         QVERIFY2(running().isEmpty(), qPrintable(running().join('|')));
         settle(); // the sync ends
@@ -573,29 +728,113 @@ private slots:
         log()->secretsTurned(true);
         browser()->clickItem(3);
         QCOMPARE(log()->rowCount(), before + 1);
-        QTest::qWait(300); // the item's line
+        QTest::qWait(3 * moment); // the item's line
         QVERIFY2(running().isEmpty(), qPrintable(running().join('|')));
-        m_window->show();
-        m_window->requestActivate();
-        QVERIFY(QTest::qWaitForWindowActive(m_window));
+        comeBack();
         QVERIFY2(running().isEmpty(), qPrintable(running().join('|')));
+    }
+
+    // A code can't be kept up to date then, so it goes until somebody is back.
+    void codeRestsWhenNobodyLooks_data() { restsWhenNobodyLooks_data(); }
+
+    void codeRestsWhenNobodyLooks() {
+        QFETCH(bool, hidden);
+        openVault();
+        browser()->item()->setClock([this] { return m_now; });
+        selectField("alpha", "login.totp");
+        type("gr");
+        settle();
+        QCOMPARE(value("login.totp"), Fake::code);
+        QCOMPARE(browser()->item()->codeLeft(), 30);
+        QCOMPARE(running().size(), 1); // its clock, which this test must be able to see
+        leave(hidden);
+        QVERIFY2(running().isEmpty(), qPrintable(running().join('|')));
+        QCOMPARE(browser()->item()->codeLeft(), 0);
+        QVERIFY(!anywhere(Fake::code));
+        api().reply("GET /object/totp/alpha", {ApiReply::Ok, QJsonObject{{"data", "777888"}}, {}});
+        m_now += 45'000;
+        type("j"); // whatever makes it look again
+        QTest::qWait(50);
+        QCOMPARE(calls("/object/totp/alpha"), 1);
+        QVERIFY2(running().isEmpty(), qPrintable(running().join('|')));
+        api().hold = true;
+        comeBack();
+        QCOMPARE(calls("/object/totp/alpha"), 2);
+        QCOMPARE(value("login.totp"), QString("…"));
+        api().release();
+        settle();
+        QCOMPARE(value("login.totp"), QString("777888"));
+        QCOMPARE(browser()->item()->codeLeft(), 15);
+        // One that was on its way comes to nobody.
+        api().hold = true;
+        type("grgr");
+        leave(hidden);
+        api().release();
+        settle();
+        QVERIFY(!anywhere("777888"));
+        QVERIFY2(running().isEmpty(), qPrintable(running().join('|')));
+        comeBack();
+        settle();
+        QCOMPARE(value("login.totp"), QString("777888"));
+    }
+
+    // The same with the keyboard in its text.
+    void codeTextRestsWhenNobodyLooks() {
+        openVault();
+        browser()->item()->setClock([this] { return m_now; });
+        selectField("alpha", "login.totp");
+        press(Qt::Key_Return);
+        settle();
+        QVERIFY(anywhere(Fake::code));
+        leave(false);
+        QVERIFY(!anywhere(Fake::code));
+        QVERIFY2(running().filter("OpenItem").isEmpty(), qPrintable(running().join('|')));
+        api().reply("GET /object/totp/alpha", {ApiReply::Ok, QJsonObject{{"data", "777888"}}, {}});
+        m_now += 45'000;
+        api().hold = true;
+        comeBack();
+        QCOMPARE(browser()->textKey(), QString("login.totp"));
+        type("yy");
+        QCOMPARE(clip(), QString("before"));
+        QVERIFY(browser()->refused());
+        api().release();
+        settle();
+        type("yy");
+        QCOMPARE(clip(), QString("777888"));
     }
 
     // The lists after an unlock
 
     void rowsAssembleOneByOne() {
-        openWithEffects();
+        m_settings->setEffects(true);
+        openWindow();
         auto *vault = item("vault");
-        QTRY_COMPARE(opacity("item:alpha"), 1.0);
-        QCOMPARE(opacity("item:vast"), 0.0);
-        QCOMPARE(opacity("place:trash"), 0.0);
-        QVERIFY(vault->property("assembling").toBool());
-        QTRY_COMPARE(opacity("item:guarded"), 1.0);
-        QCOMPARE(opacity("item:vast"), 0.0);
+        vault->setProperty("pace", 100000); // so the test has the steps in hand
+        unlock();
+        QTRY_VERIFY(vault->property("assembling").toBool());
+        const QStringList rows = browser()->items()->keys();
+        QCOMPARE(rows.size(), 10);
+        int before = 0;
+        for (int step = 1; step <= 48; ++step) {
+            vault->setProperty("step", step);
+            int there = 0;
+            while (there < rows.size() && opacity("item:" + rows[there]) == 1)
+                ++there;
+            for (int i = there; i < rows.size(); ++i)
+                QCOMPARE(opacity("item:" + rows[i]), 0.0); // from the top, and none before its turn
+            QVERIFY(there == before || there == before + 1);
+            before = there;
+            if (step == 3)
+                QCOMPARE(opacity("place:trash"), 0.0);
+        }
+        QCOMPARE(before, 10);
+        // The steps come by themselves, and end.
+        vault->setProperty("step", 0);
+        vault->setProperty("pace", 1);
         QTRY_VERIFY(!vault->property("assembling").toBool());
         for (const QString &row : {QString("item:vast"), QString("place:trash"), QString("field:notes")})
             QCOMPARE(opacity(row), 1.0);
-        QCOMPARE(part("item:vast", "name")->property("text").toString(), QString("Vast"));
+        QTRY_COMPARE(part("item:vast", "name")->property("text").toString(), QString("Vast"));
         // Once for each unlock.
         type("gsj");
         settle();
@@ -605,7 +844,6 @@ private slots:
     void keyEndsAssemblingAndDoesItsJob() {
         m_settings->setEffects(true);
         openWindow();
-        item("gate")->setProperty("tick", 1);
         item("vault")->setProperty("pace", 100000);
         unlock();
         QTRY_VERIFY(item("vault")->property("assembling").toBool());
@@ -618,10 +856,24 @@ private slots:
         QCOMPARE(part("item:vast", "name")->property("text").toString(), QString("Vast"));
     }
 
+    // Held down, j moves too; Enter, held since the password, does nothing.
+    void heldKeyEndsAssembling() {
+        m_settings->setEffects(true);
+        openWindow();
+        item("vault")->setProperty("pace", 100000);
+        unlock();
+        QTRY_VERIFY(item("vault")->property("assembling").toBool());
+        repeat(Qt::Key_Return, "\r");
+        QVERIFY(item("vault")->property("assembling").toBool());
+        repeat(Qt::Key_J, "j");
+        QCOMPARE(browser()->itemRow(), 1);
+        QVERIFY(!item("vault")->property("assembling").toBool());
+        QCOMPARE(opacity("item:vast"), 1.0);
+    }
+
     void clickEndsAssembling() {
         m_settings->setEffects(true);
         openWindow();
-        item("gate")->setProperty("tick", 1);
         item("vault")->setProperty("pace", 100000);
         unlock();
         QTRY_VERIFY(item("vault")->property("assembling").toBool());
