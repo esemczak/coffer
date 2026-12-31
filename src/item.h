@@ -18,6 +18,7 @@ public:
         QString value;
         bool secret = false;
         bool url = false; // a login's website, unless it is a regular expression to match one
+        bool free = false; // written freely, so it may hold a secret: shown, but copied like one
     };
 
     explicit Item(QJsonObject json);

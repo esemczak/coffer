@@ -258,7 +258,7 @@ void ItemActions::copyNow(const QString &key) {
     if (!field)
         return;
     if (!OpenItem::isCode(*field)) {
-        if (deliver(field->label, field->value, OpenItem::isSecret(*field), ListKeys::Details, key))
+        if (deliver(field->label, field->value, OpenItem::isCopiedAsSecret(*field), ListKeys::Details, key))
             m_terminal->fieldCopied(m_item.id(), key, true, m_clipboard.secondsLeft());
         return;
     }
@@ -284,8 +284,8 @@ void ItemActions::copyPart(const QString &text) {
         return;
     }
     const bool whole = m_text && text == m_text->text();
-    if (deliver(whole ? field->label : tr("Part of %1").arg(field->label), text, OpenItem::isSecret(*field),
-                ListKeys::Details, {})) // the text flashes by itself
+    if (deliver(whole ? field->label : tr("Part of %1").arg(field->label), text,
+                OpenItem::isCopiedAsSecret(*field), ListKeys::Details, {})) // the text flashes by itself
         m_terminal->fieldCopied(m_item.id(), m_textKey, whole, m_clipboard.secondsLeft());
 }
 

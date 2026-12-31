@@ -37,6 +37,7 @@ public:
     std::optional<Item::Field> field(const QString &key) const;
     // A one-time code is one too.
     static bool isSecret(const Item::Field &field);
+    static bool isCopiedAsSecret(const Item::Field &field) { return isSecret(field) || field.free; }
     static bool isCode(const Item::Field &field);
     static bool hasLines(const Item::Field &field); // may have more than one
 

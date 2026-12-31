@@ -1568,6 +1568,11 @@ private slots:
         press(Qt::Key_C, both);
         QCOMPARE(clip(), QString("Platform"));
         QCOMPARE(message(), QString("Team copied"));
+        QVERIFY(clipIsSecret());
+        clearClip();
+        reach("notes");
+        press(Qt::Key_C, both);
+        QVERIFY(clip() != "before" && clipIsSecret());
     }
 
     void lockingClosesTheForm() {

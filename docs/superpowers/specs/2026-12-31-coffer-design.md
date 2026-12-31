@@ -144,7 +144,7 @@ The keyboard starts in the item list. Where all three panes show and there are n
 - `Enter` on a field puts a text cursor inside it, and `v` or `V` does so with a selection started. All motions and text objects from "Text fields" work there, so `yiw`, `y$`, `yi"` or a selection and `y` copy just that part. The text cannot be changed. `Esc` goes back to the fields. Entering a hidden secret shows it, after the re-prompt if the item has one, and leaving hides it again.
 - `yy` copies the line under the cursor, as in nvim, and never something else in its place. In the item list that is the item's name, in the sidebar the folder's name, among the fields the whole field with all its lines, and inside a field's text the current line. The password has its own key, `yp`.
 - Text goes to the clipboard without the line break nvim adds after a whole line, so pasting never submits a form.
-- Here `y` always goes to the system clipboard. All or part of a secret is marked and cleared like any secret; other text is copied normally and stays.
+- Here `y` always goes to the system clipboard. All or part of a secret is marked and cleared like any secret. So are notes and text custom fields, whatever the item: they are shown, but may hold recovery codes or PINs. Other text is copied normally and stays.
 - What was copied flashes briefly, as in nvim.
 
 **Opening a website** (owner's request): `gx` works in the item list and the details pane. It opens the focused URL, or the item's first URL if none is focused, in the default browser. An address saved without a scheme, such as `github.com`, opens as `https`. Anything other than `http` and `https` is refused, and so is a regular-expression match rule. An item with no website says so.

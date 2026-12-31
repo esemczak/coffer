@@ -121,7 +121,7 @@ The settings (`g,`) are: editing, the minutes until it locks (15 at first), effe
 - The vault locks after 15 minutes in which nobody used the computer, when the screen locks, before sleep, and on quit. Closing the window quits, and asks first if there are unsaved changes.
 - Unsaved changes in the form are kept through a lock, or if `bw` stops by itself, encrypted and only in memory. They come back when you unlock. If they can't be kept or brought back, Coffer says so.
 - Secrets are dots until you show them, and always 12, so their length stays private. Items with master password re-prompt ask first.
-- A copied secret is marked so that Omarchy's clipboard history leaves it out, and is cleared after 30 seconds, on lock and on quit.
+- A copied secret is marked so that Omarchy's clipboard history leaves it out, and is cleared after 30 seconds, on lock and on quit. Notes and the text of custom fields count as secrets here, as anything may be in them. Usernames, websites, names and the other plain fields stay until you copy something else.
 - Secrets are never written to logs, temporary files or error messages. Core dumps are off for Coffer and `bw`.
 - If an item was changed elsewhere while you edited it, Coffer says so and asks which version to keep. It does not write over a newer one, but see the limits.
 

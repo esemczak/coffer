@@ -919,7 +919,8 @@ void Editor::attach(VimField *text) {
         // As the details call it.
         const bool custom = row.list == customs && row.key.endsWith(".value");
         const QString name = custom ? m_draft->value(row.key.chopped(5) + "name").toString() : row.label;
-        emit copying(name.isEmpty() ? tr("Custom field") : VimField::shown(name, false), part, row.secret);
+        emit copying(name.isEmpty() ? tr("Custom field") : VimField::shown(name, false), part,
+                     row.secret || custom || row.key == "notes");
     });
     text->press(keys);
     if (place >= 0)

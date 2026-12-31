@@ -527,7 +527,7 @@ private slots:
         QCOMPARE(value("fields.1"), QString("Platform"));
         type("yn");
         QCOMPARE(clip(), QString("note-B"));
-        QVERIFY(!clipIsSecret());
+        QVERIFY(clipIsSecret()); // as notes always are
     }
 
     void noAnswerIsNotAWrongPassword() {

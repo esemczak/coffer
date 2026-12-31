@@ -176,7 +176,7 @@ QList<Item::Field> Item::fields(const QString &folderName) const {
         }
     }
 
-    enum { Hidden = 1, Linked = 3 };
+    enum { Text = 0, Hidden = 1, Linked = 3 };
     const QJsonArray custom = m_json["fields"].toArray();
     for (qsizetype i = 0; i < custom.size(); ++i) {
         const QJsonObject field = custom[i].toObject();
@@ -184,11 +184,11 @@ QList<Item::Field> Item::fields(const QString &folderName) const {
         const QString name = field["name"].toString();
         add({QString("fields.%1").arg(i), name.isEmpty() ? tr("Custom field") : name,
              type == Linked ? linkedLabel(m_type, field["linkedId"].toInt()) : field["value"].toString(),
-             type == Hidden || (m_reprompt && type != Linked)});
+             type == Hidden || (m_reprompt && type != Linked), false, type == Text});
     }
 
     add({"folder", tr("Folder"), folderName});
-    add({"notes", tr("Notes"), m_json["notes"].toString(), m_reprompt});
+    add({"notes", tr("Notes"), m_json["notes"].toString(), m_reprompt, false, true});
     return all;
 }
 

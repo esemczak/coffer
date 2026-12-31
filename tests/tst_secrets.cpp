@@ -70,7 +70,8 @@ private slots:
                 const bool code = field.key == "login.totp";
                 QCOMPARE(currentField(), field.key);
                 QCOMPARE(clip(), code ? Fake::code : field.value);
-                QCOMPARE(clipIsSecret(), field.secret || code);
+                const bool free = field.key == "notes" || (field.key.startsWith("fields.") && field.label != "Signs in with");
+                QCOMPARE(clipIsSecret(), field.secret || code || free);
                 QCOMPARE(message(), field.label + " copied");
                 if (field.secret || code) {
                     QVERIFY(dotted(field.key));
@@ -137,7 +138,7 @@ private slots:
         QCOMPARE(clip(), QString("ann@example.com"));
         type("yn");
         QCOMPARE(clip(), Fake::note);
-        QVERIFY(!clipIsSecret());
+        QVERIFY(clipIsSecret());
         type("yt");
         settle();
         QCOMPARE(clip(), Fake::code);
@@ -162,7 +163,7 @@ private slots:
             clearClip();
             type(typed);
             QCOMPARE(clip(), expected);
-            QVERIFY(!clipIsSecret());
+            QVERIFY(clipIsSecret()); // anything may be in the notes
         };
         selectField("alpha", "notes");
         type("\r");
@@ -203,6 +204,35 @@ private slots:
         QCOMPARE(currentField(), QString("login.username"));
     }
 
+    // What the owner wrote freely may be a recovery code or a PIN. It is shown,
+    // and copied like a secret.
+    void notesAndCustomFieldsGoFromTheClipboard() {
+        m_settings->setTerminal(false); // so the bar has the countdown
+        openVault();
+        browser()->clipboard()->setDelay(150);
+        const auto goes = [&](const QString &keys, const QString &expected, const QString &name) {
+            clearClip();
+            type(keys);
+            QCOMPARE(clip(), expected);
+            QVERIFY(clipIsSecret());
+            QVERIFY(text("countdown").contains(name));
+            QTRY_COMPARE(clip(), QString());
+            QVERIFY(!shown("countdown"));
+        };
+        select("diary");
+        goes("yn", "dear diary\r\nnothing happened", "Notes");
+        selectField("alpha", "fields.1");
+        QCOMPARE(value("fields.1"), QString("Platform")); // it is no secret to look at
+        goes("yy", "Platform", "Team");
+        goes("vey", "Platform", "Team");
+        press(Qt::Key_Escape);
+        goes("Vy", "Platform", "Team");
+        press(Qt::Key_Escape);
+        type("yy");
+        QTest::keyClick(m_window, Qt::Key_L, Qt::ControlModifier);
+        QVERIFY(!clip().contains("Platform"));
+    }
+
     void partOfASecretIsASecret() {
         m_settings->setTerminal(false); // so the bar has the countdown
         openVault();
@@ -223,11 +253,11 @@ private slots:
         press(Qt::Key_Escape); // and leaving hides it
         QVERIFY(dotted("login.password"));
         QVERIFY(!anywhere("pw-alpha"));
-        selectField("alpha", "notes");
+        selectField("alpha", "login.username");
         type("\ryiw");
         QVERIFY(!clipIsSecret());
         QTest::qWait(250);
-        QCOMPARE(clip(), QString("first"));
+        QCOMPARE(clip(), QString("ann"));
     }
 
     void dotsHideLength() {
