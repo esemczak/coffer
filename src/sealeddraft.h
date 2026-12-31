@@ -31,8 +31,12 @@ public:
     // if it could not: there is no key yet, or OpenSSL failed. Nothing waits then.
     [[nodiscard]] bool seal(QByteArray &plain);
     bool waiting() const { return !m_sealed.isEmpty(); }
-    // What waited, which is forgotten here either way: once ready(). Null if
-    // the password was another one or a byte has changed. wipe() it after use.
+    // Whether both keys were made, so what waits can be tried, and be kept again
+    // at the next lock.
+    bool canOpen() const;
+    // What waited. wipe() it after use. Null, and forgotten too, if the password
+    // was another one or a byte has changed. Null, and it goes on waiting, if
+    // not canOpen().
     std::optional<QByteArray> open();
     void drop();
 

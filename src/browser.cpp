@@ -211,9 +211,8 @@ void Browser::followSession() {
     if (state == Session::Unlocking || state == Session::Unlocked)
         return;
     m_sealed.dropKeys(); // the password was wrong, or the vault is locked
-    if ((state == Session::LoggedOut || state == Session::Broken) && m_sealed.waiting()) {
+    if (state == Session::LoggedOut && m_sealed.waiting()) { // the next account may be another
         m_sealed.drop();
-        m_draftLost = state == Session::Broken; // nobody asked for that
         m_questions.dismiss();
     }
     emit changed();
@@ -224,6 +223,11 @@ void Browser::followSession() {
 void Browser::bringBack() {
     if (!m_sealed.waiting() || !m_sealed.ready() || m_session->state() != Session::Unlocked || !(m_loaded || m_failed))
         return;
+    if (!m_sealed.canOpen()) { // a key could not be made, for lack of memory perhaps
+        m_failure = tr("Your unsaved changes are still kept, but can't be brought back now. Lock and unlock to try again.");
+        refuse(m_failure);
+        return;
+    }
     std::optional<QByteArray> plain = m_sealed.open();
     const QJsonObject kept = QJsonDocument::fromJson(plain.value_or(QByteArray())).object();
     if (plain)
@@ -250,9 +254,18 @@ void Browser::bringBack() {
 // For that moment nothing else is begun: the form would come over it, and take
 // the keys that were meant for it.
 bool Browser::waitsForDraft() {
-    if (!m_sealed.waiting())
+    if (!m_sealed.waiting() || (m_sealed.ready() && !m_sealed.canOpen()))
         return false;
     say(tr("Your unsaved changes are coming back. Wait a moment."));
+    return true;
+}
+
+// One form at a time, also if the other can't come back before the next unlock:
+// this one's draft would take its place at a lock.
+bool Browser::formIsKept() {
+    if (!m_sealed.waiting())
+        return false;
+    refuse(tr("Your unsaved changes are still kept. Lock and unlock to bring them back before you edit anything else."));
     return true;
 }
 
@@ -1031,6 +1044,8 @@ QString Browser::fieldHere() const {
 // The form
 
 void Browser::startEditing() {
+    if (formIsKept())
+        return;
     const auto refused = [this] {
         const QString why = item()->item() ? Editor::whyNot(*item()->item()) : tr("The item is no longer here.");
         if (!why.isEmpty())
@@ -1046,6 +1061,8 @@ void Browser::startEditing() {
 }
 
 void Browser::startNew() {
+    if (formIsKept())
+        return;
     if (const QString why = m_vault.changes()->refusal(); !why.isEmpty()) {
         refuse(why);
         return;

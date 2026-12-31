@@ -152,10 +152,16 @@ bool SealedDraft::seal(QByteArray &plain) {
     return waiting();
 }
 
+bool SealedDraft::canOpen() const {
+    return waiting() && m_key && m_key->state == Key::Made && m_opening && m_opening->state == Key::Made;
+}
+
 std::optional<QByteArray> SealedDraft::open() {
+    if (!canOpen())
+        return std::nullopt;
     const QByteArray sealed = std::exchange(m_sealed, {});
     const auto key = std::exchange(m_opening, {});
-    if (!key || key->state != Key::Made || sealed.size() <= headSize || sealed.size() > INT_MAX)
+    if (sealed.size() <= headSize || sealed.size() > INT_MAX)
         return std::nullopt;
     const Cipher cipher(EVP_CIPHER_fetch(nullptr, "AES-256-GCM", nullptr));
     const CipherContext context(EVP_CIPHER_CTX_new());

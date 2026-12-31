@@ -83,8 +83,8 @@ class Browser : public QObject {
     Q_PROPERTY(bool askOver READ askOver NOTIFY changed) // the panel only says why it asks no more
     Q_PROPERTY(bool checking READ checking NOTIFY changed) // the master password
     Q_PROPERTY(QString askMessage READ askMessage NOTIFY changed)
-    // For the unlock screen: an unsaved draft waits for the unlock, or what
-    // became of it. Never what it is.
+    // For the screens before the vault: an unsaved draft waits for the unlock,
+    // or was lost. Never what it is.
     Q_PROPERTY(bool keeping READ keeping NOTIFY changed)
     Q_PROPERTY(QString keptNote READ keptNote NOTIFY changed)
 
@@ -209,6 +209,7 @@ private:
     void bringBack();
     void followSession();
     bool waitsForDraft();
+    bool formIsKept();
 
     void clear();
     void load();
@@ -277,7 +278,7 @@ private:
     ListKeys m_keys;
 
     int m_epoch = 0; // raised by clear()
-    bool m_draftLost = false; // at the last lock, or while it was kept
+    bool m_draftLost = false; // at the last lock
     bool m_unlocking = false;
     bool m_loaded = false, m_loading = false, m_failed = false;
     bool m_firstSync = false, m_syncing = false;

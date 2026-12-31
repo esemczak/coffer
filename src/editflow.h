@@ -67,6 +67,7 @@ private:
         bool wanted = true;
     };
 
+    void lookAgain();
     void send();
     VaultChanges::Report report(bool again);
     void settle(const VaultChanges::Outcome &outcome, bool again);

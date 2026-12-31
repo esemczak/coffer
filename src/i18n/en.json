@@ -403,6 +403,7 @@
   "The trash is empty.": "The trash is empty.",
   "The unsaved changes could not be brought back.": "The unsaved changes could not be brought back.",
   "The vault could not be read, so nothing was saved.": "The vault could not be read, so nothing was saved.",
+  "The vault could not be read, so your changes may or may not have been saved before. They are kept here. Saving again looks again.": "The vault could not be read, so your changes may or may not have been saved before. They are kept here. Saving again looks again.",
   "The vault could not be read. Press gs to try again.": "The vault could not be read. Press gs to try again.",
   "The vault could not be read. Sync to try again.": "The vault could not be read. Sync to try again.",
   "The vault could not be unlocked. Check the password and try again.": "The vault could not be unlocked. Check the password and try again.",
@@ -497,6 +498,7 @@
   "Whole vault": "Whole vault",
   "Wrong master password.": "Wrong master password.",
   "Yes": "Yes",
+  "You are offline, so it was not saved again. The save before may still have arrived. Your changes are kept here.": "You are offline, so it was not saved again. The save before may still have arrived. Your changes are kept here.",
   "You are offline, so nothing can be changed. Sync to try again.": "You are offline, so nothing can be changed. Sync to try again.",
   "You are offline, so nothing was saved.": "You are offline, so nothing was saved.",
   "You are offline, so this can't be edited now.": "You are offline, so this can't be edited now.",
@@ -504,5 +506,7 @@
   "Your changes did not reach the server. They are kept here: save again.": "Your changes did not reach the server. They are kept here: save again.",
   "Your unsaved changes are back.": "Your unsaved changes are back.",
   "Your unsaved changes are coming back. Wait a moment.": "Your unsaved changes are coming back. Wait a moment.",
+  "Your unsaved changes are still kept, but can't be brought back now. Lock and unlock to try again.": "Your unsaved changes are still kept, but can't be brought back now. Lock and unlock to try again.",
+  "Your unsaved changes are still kept. Lock and unlock to bring them back before you edit anything else.": "Your unsaved changes are still kept. Lock and unlock to bring them back before you edit anything else.",
   "“%1”": "“%1”"
 }

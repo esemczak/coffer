@@ -82,11 +82,28 @@ void EditFlow::save(Draft *draft, Done done) {
     m_merges = 0;
     if (m_doubt && m_doubt->draft == draft) {
         // It may be there already: looks, and sends nothing.
-        m_vault->changes()->recheck(draft, m_doubt->attempt, report(true));
+        lookAgain();
         return;
     }
     m_doubt.reset();
     send();
+}
+
+void EditFlow::lookAgain() {
+    if (m_vault->loaded()) {
+        m_vault->changes()->recheck(m_draft, m_doubt->attempt, report(true));
+        return;
+    }
+    // Back after a lock, and the vault could not be read since.
+    m_vault->sync([self = QPointer<EditFlow>(this), save = ++m_saves](bool ok) {
+        if (!self || self->m_saves != save || !self->m_draft || !self->m_doubt)
+            return;
+        if (ok && self->m_vault->loaded())
+            self->lookAgain();
+        else
+            self->finish(false, tr("The vault could not be read, so your changes may or may not have been saved before. "
+                                   "They are kept here. Saving again looks again."));
+    });
 }
 
 void EditFlow::send() {
@@ -103,6 +120,9 @@ void EditFlow::send() {
         // Not VaultChanges' words, which say to sync: that can't be done from a form.
         if (ok)
             self->send();
+        else if (self->m_doubt) // which goes on until something is saved
+            self->finish(false, tr("You are offline, so it was not saved again. The save before may still have arrived. "
+                                   "Your changes are kept here."));
         else
             self->finish(false, (self->m_vault->offline() ? tr("You are offline, so nothing was saved.")
                                                           : tr("The vault could not be read, so nothing was saved."))
