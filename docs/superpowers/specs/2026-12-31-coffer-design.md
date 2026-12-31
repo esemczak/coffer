@@ -106,7 +106,8 @@ It must work down to 360 wide. Selection, scroll position and an unsaved edit su
 | `j` `k`, `gg` `G`, `Ctrl+D` `Ctrl+U`, counts | Move |
 | `/`, then `n` `N` | Search, next and previous result |
 | `Enter` | Open |
-| `yy` `yu` `yt` `yn` | Copy password (card number for cards), username, one-time code, notes |
+| `yy` | Copy what is under the cursor (see Copying) |
+| `yp` `yu` `yt` `yn` | From any pane, copy the item's password (card number for cards), username, one-time code, notes |
 | `gr` | Show or hide secrets |
 | `gf` | Folder drawer |
 | `o` | New item, in the current folder and type |
@@ -126,7 +127,14 @@ It must work down to 360 wide. Selection, scroll position and an unsaved edit su
 
 **Folders** (owner's request for search): `/` in the sidebar filters folders by name, ignoring case and accents, and shows a match's parent folders so its place is clear. `Enter` and `Esc` leave the field as in item search; `Enter` in the list then opens the folder, and `Esc` clears. The folder list in `m` filters the same way, starts in its text field, and offers "No folder" and, when nothing has that exact name, "Create". Bitwarden stores a subfolder only as a name such as `Work/Servers`, so renaming a folder also renames its subfolders, one save each. If one fails, the app stops, says which were renamed, and offers to continue.
 
-**In the details pane** (builder's call), `j` and `k` move between fields, scrolling as needed, and long notes scroll with `Ctrl+D` and `Ctrl+U`. There, `yy` copies the focused field, whatever it is: a URL, custom field, card code, identity field or SSH key.
+**In the details pane** (builder's call), `j` and `k` move between fields, scrolling as needed, and long notes scroll with `Ctrl+D` and `Ctrl+U`. 
+
+**Copying** (owner's request: anything under the cursor can be copied):
+- In the details pane, `yy` copies the focused field, whatever it is: the title, a URL, custom field, card code, identity field, folder, note or SSH key. A hidden secret can be copied without showing it.
+- `Enter` on a field puts a text cursor inside it, and `v` or `V` does so with a selection started. All motions and text objects from "Text fields" work there, so `yiw`, `y$`, `yi"` or a selection and `y` copy just that part. The text cannot be changed. `Esc` goes back to the fields. Entering a hidden secret shows it, after the re-prompt if the item has one, and leaving hides it again.
+- In the item list, `yy` copies the password; for an item without one, its card number, else its notes, else its name. In the sidebar it copies the folder's name.
+- Here `y` always goes to the system clipboard. All or part of a secret is marked and cleared like any secret; other text is copied normally and stays.
+- What was copied flashes briefly, as in nvim.
 
 **Opening a website** (owner's request): `gx` works in the item list and the details pane. It opens the focused URL, or the item's first URL if none is focused, in the default browser. An address saved without a scheme, such as `github.com`, opens as `https`. Anything other than `http` and `https` is refused, and so is a regular-expression match rule. An item with no website says so.
 
