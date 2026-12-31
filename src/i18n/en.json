@@ -12,7 +12,7 @@
   "%n records decrypted": { "one": "%n record decrypted", "other": "%n records decrypted" },
   "(empty)": "(empty)",
   ":w saves, :q closes the form.": ":w saves, :q closes the form.",
-  "? keys   / search   gf folders": "? keys   / search   gf folders",
+  "? keys   / search   gh folders": "? keys   / search   gh folders",
   "? keys   / search   yy copy   yp password   gr show   gx open   gs sync   Ctrl+L lock": "? keys   / search   yy copy   yp password   gr show   gx open   gs sync   Ctrl+L lock",
   "A folder can't be put into itself.": "A folder can't be put into itself.",
   "A folder needs a name, also before and after each slash.": "A folder needs a name, also before and after each slash.",

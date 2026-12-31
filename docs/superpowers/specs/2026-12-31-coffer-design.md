@@ -115,7 +115,7 @@ The keyboard starts in the item list. Where all three panes show and there are n
 | `yy` | Copy what is under the cursor (see Copying) |
 | `yp` `yu` `yt` `yn` | From any pane, copy the item's password (card number for cards), username, one-time code, notes |
 | `gr` | Show or hide secrets |
-| `gf` | Folder drawer |
+| `gh` | Folder drawer |
 | `o` | New item, in the current folder and type |
 | `i` | Edit |
 | `m` | Move to folder, chosen from a list that filters as you type |

@@ -89,7 +89,7 @@ private slots:
         everywhere("yt", ListKeys::CopyCode);
         everywhere("yn", ListKeys::CopyNotes);
         everywhere("gr", ListKeys::Reveal);
-        everywhere("gf", ListKeys::Drawer);
+        everywhere("gh", ListKeys::Drawer);
         row("gx", none, ListKeys::OpenUrl, ListKeys::OpenUrl);
         row("gX", none, ListKeys::OpenUrlAndCopy, ListKeys::OpenUrlAndCopy);
         everywhere("o", ListKeys::New);

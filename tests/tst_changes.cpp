@@ -85,7 +85,7 @@ private:
         const QString id = browser()->item()->id();
         const int unlocks = calls("/unlock");
         clearClip();
-        type("yp/secretrest?Qj gfgX");
+        type("yp/secretrest?Qj ghgX");
         press(Qt::Key_Tab);
         press(Qt::Key_Down);
         press(Qt::Key_Backspace);

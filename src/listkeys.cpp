@@ -44,7 +44,7 @@ constexpr Command commands[] = {
     {u"yt", ListKeys::CopyCode},
     {u"yn", ListKeys::CopyNotes},
     {u"gr", ListKeys::Reveal},
-    {u"gf", ListKeys::Drawer},
+    {u"gh", ListKeys::Drawer},
     {u"gx", ListKeys::OpenUrl, InItems | InDetails},
     {u"gX", ListKeys::OpenUrlAndCopy, InItems | InDetails},
     {u"o", ListKeys::New},

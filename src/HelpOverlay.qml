@@ -11,7 +11,7 @@ Overlay {
         ["gg G", qsTr("first, last; 12G goes to the twelfth")],
         ["Ctrl+D Ctrl+U", qsTr("half a page down, up")],
         ["Enter", qsTr("go on to the items, then the item; on a field, a cursor inside its text")],
-        ["gf", qsTr("folders and types; each opens as the cursor comes to it")],
+        ["gh", qsTr("folders and types; each opens as the cursor comes to it")],
         ["", ""],
         ["/", qsTr("search here; in the folders, search their names")],
         ["g/", qsTr("search the whole vault")],

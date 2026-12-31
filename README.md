@@ -63,7 +63,7 @@ To try it with an invented vault and without `bw`, run `coffer --demo`. Any pass
 | `j` `k`, `gg` `G`, `Ctrl+D` `Ctrl+U` | down and up, first and last, half a page |
 | arrows, `Home` `End`, `Page Down` `Page Up` | the same |
 | `Enter` | from the folders to the items, then to the item; on a field, a cursor inside its text |
-| `gf` | to the folders and types, and back |
+| `gh` | to the folders and types, and back |
 | `/`, `g/` | search here, search the whole vault; in the folders, `/` searches their names |
 | `n` `N` | next, previous result |
 | `Esc` | clear the search, or go back |

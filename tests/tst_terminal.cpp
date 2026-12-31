@@ -168,7 +168,7 @@ private slots:
         told("gs", "sync complete");
         told("T", "theatrics: ENGAGED");
         told("T", "theatrics: off");
-        told("gfyy", "ALL ITEMS");
+        told("ghyy", "ALL ITEMS");
         browser()->clickPlace(browser()->places()->rowOf("folder:f-work"));
         QVERIFY(says("scanning sector: WORK"));
         api().reply("POST /sync", {ApiReply::Refused, {}, "raw"});
@@ -305,7 +305,7 @@ private slots:
         type("/ann");
         browser()->goTo(Details);
         QVERIFY(says("HIT"));
-        type("gf/ser");
+        type("gh/ser");
         press(Qt::Key_Return);
         QVERIFY(says("1 HIT"));
         QVERIFY(!says("ser"));

@@ -90,7 +90,7 @@ Rectangle {
             wrapMode: Text.NoWrap
             text: bar.editor.open && bar.text && bar.text.mode === "insert" ? qsTr("Esc end inserting   Tab next   Ctrl+S save")
                 : bar.editor.open ? bar.editor.hint
-                : bar.narrow ? qsTr("? keys   / search   gf folders")
+                : bar.narrow ? qsTr("? keys   / search   gh folders")
                              : qsTr("? keys   / search   yy copy   yp password   gr show   gx open   gs sync   Ctrl+L lock")
             color: theme.dim
             TapHandler { onTapped: if (!bar.editor.open) bar.browser.help(true) }

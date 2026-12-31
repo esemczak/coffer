@@ -79,7 +79,7 @@ private slots:
                 }
             }
         }
-        type("gfgg");
+        type("ghgg");
         for (const char *name : {"All items", "Favourites", "Home", "Work", "Servers", "No folder"}) {
             type("yy");
             QCOMPARE(clip(), QString(name));
@@ -116,7 +116,7 @@ private slots:
         type("yiw");
         QCOMPARE(clip(), QString("line"));
         press(Qt::Key_Escape);
-        type("gf");
+        type("gh");
         check("pw-alpha-1234");
         select("bank");
         check("5555444433332222");
@@ -744,7 +744,7 @@ private slots:
         QTest::newRow("revealed") << "gr" << false;
         QTest::newRow("revealed, with effects") << "gr" << true;
         QTest::newRow("in a search") << "/example" << false;
-        QTest::newRow("in a folder search") << "gf/work" << false;
+        QTest::newRow("in a folder search") << "gh/work" << false;
         QTest::newRow("in a secret's text") << "ljj\rlvl" << false;
         QTest::newRow("in a long text") << "lG\rjyy" << true;
         QTest::newRow("in the code's text") << "ljjj\r" << false;

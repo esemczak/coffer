@@ -444,7 +444,7 @@ private slots:
     void searchHereAndEverywhere() {
         serve(Fake::items());
         openVault();
-        type("gf");
+        type("gh");
         for (int i = 0; i < 20 && place() != "folder:f-work"; ++i)
             type("j");
         type("\r");
@@ -469,7 +469,7 @@ private slots:
     void folderSearch() {
         serve(Fake::items());
         openVault();
-        type("gf");
+        type("gh");
         press(Qt::Key_Slash);
         QVERIFY(item("folderSearch")->hasActiveFocus());
         type("serv");
@@ -746,7 +746,7 @@ private slots:
             row("started empty", false, "", "", false);
             row("started empty, other key", false, "", "t", false);
             row("h", true, "", "h", true);
-            row("gf", true, "", "gf", true);
+            row("gh", true, "", "gh", true);
             row("clicked, then h", true, "folder:f-work", "h", true);
             row("clicked, then moved", true, "folder:f-work", "j", true);
             row("started empty, then moved", false, "", "j", true);
@@ -1105,7 +1105,7 @@ private slots:
         m_window->resize(700, 600);
         settle();
         QVERIFY(!shown("placesPane"));
-        type("gf");
+        type("gh");
         settle();
         QVERIFY(shown("placesPane"));
         QVERIFY(item("placesPane")->hasActiveFocus());
@@ -1115,9 +1115,9 @@ private slots:
         QVERIFY(!shown("placesPane"));
         QCOMPARE(browser()->pane(), int(Items));
         QCOMPARE(browser()->item()->id(), QString("alpha"));
-        type("gfgf");
+        type("ghgh");
         QCOMPARE(browser()->pane(), int(Items));
-        type("gf");
+        type("gh");
         press(Qt::Key_Escape);
         QCOMPARE(browser()->pane(), int(Items));
         click("openFoldersBack");
