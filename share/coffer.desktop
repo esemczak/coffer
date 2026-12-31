@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Coffer
+Comment=One line on what it does
+Exec=coffer %f
+Icon=coffer
+Terminal=false
+Categories=Utility;
+StartupWMClass=coffer
