@@ -4,7 +4,8 @@
 Each run appends a line of JSON to `calls` in its data folder: its arguments,
 the names of its environment variables, and so on. The test steers it through
 files there: `serve`, `login`, `logout` and `account` hold what to do instead of working,
-`prompts` what `login` asks for first, and `mute` a path `serve` never answers.
+`prompts` what `login` asks for first, `mute` a path `serve` never answers, and
+`stray` one whose answer it sends too much after.
 """
 import ctypes, json, os, resource, signal, socket, stat, sys, time
 
@@ -83,7 +84,8 @@ def serve():
             if (mute := told("mute")) and f" {mute} ".encode() in head:
                 continue
             body = b'{"success":true,"data":{"status":"locked"}}'
-            sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+            sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body
+                         + (b"stray" if (stray := told("stray")) and f" {stray} ".encode() in head else b""))
     if todo == "stubborn":
         time.sleep(60)
 

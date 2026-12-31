@@ -397,6 +397,8 @@ private slots:
         if (starting)
             std::exchange(m_engine->starting, {})(true, {});
         QVERIFY(shown(starting ? "masterPassword" : "email"));
+        // Only a login that was cut short has something to explain.
+        QCOMPARE(m_backend->session()->message().contains("you were away"), !starting);
         QVERIFY(!m_engine->log.contains("POST /unlock"));
     }
 

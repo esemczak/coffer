@@ -283,6 +283,52 @@ private slots:
         QVERIFY(!pair.closedByClient());
     }
 
+    void waitingIsNotCounted() {
+        Pair pair(300);
+        pair.call("GET", "/one");
+        pair.call("GET", "/two");
+        for (int answered = 1; answered <= 2; ++answered) {
+            QTest::qWait(200); // together more than the limit
+            pair.say(fine);
+            QTRY_COMPARE(pair.replies.size(), answered);
+            QCOMPARE(pair.replies.last().kind, ApiReply::Ok);
+        }
+        QVERIFY(!pair.closedByClient());
+    }
+
+    // It may wait long for the network. Those behind it have their own limit.
+    void syncMayTakeLonger() {
+        Pair pair(200);
+        pair.call("POST", "/sync");
+        pair.call("GET", "/one");
+        QTest::qWait(350);
+        QVERIFY(pair.replies.isEmpty());
+        QVERIFY(!pair.heard().contains("/one"));
+        pair.say(fine);
+        QTRY_COMPARE(pair.replies.size(), 1);
+        QCOMPARE(pair.replies[0].kind, ApiReply::Ok);
+        QTest::qWait(100);
+        QCOMPARE(pair.replies.size(), 1);
+        QVERIFY(pair.heard().contains("/one"));
+        // And only their own.
+        QElapsedTimer since;
+        since.start();
+        QTRY_COMPARE(pair.replies.size(), 2);
+        QCOMPARE(pair.replies[1].kind, ApiReply::Unknown);
+        QVERIFY2(since.elapsed() < 250, qPrintable(QString::number(since.elapsed())));
+    }
+
+    void syncHasALimitToo() {
+        Pair pair(50);
+        QElapsedTimer since;
+        since.start();
+        pair.call("POST", "/sync");
+        QTRY_COMPARE(pair.replies.size(), 1);
+        QVERIFY2(since.elapsed() >= 140, qPrintable(QString::number(since.elapsed())));
+        pair.heard();
+        QVERIFY(pair.closedByClient());
+    }
+
     void ignoresInputBetweenRequests_data() {
         QTest::addColumn<QByteArray>("stray");
         QTest::addColumn<bool>("noticed"); // the event loop saw it before the call

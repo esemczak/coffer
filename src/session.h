@@ -89,7 +89,9 @@ private:
     void setExposed(bool exposed);
     void dropPassword();
     void updateGuarded();
-    void check();
+    // The reason is shown if nobody turns out to be logged in.
+    void check(const QString &ifLoggedOut = {});
+    void giveUpLogin(const QString &reason);
     void start();
     void logIn(const Engine::Login &login);
     void forgetLogin();

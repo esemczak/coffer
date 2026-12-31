@@ -14,6 +14,9 @@ class BwClient : public VaultApi {
     Q_OBJECT
 
 public:
+    // A request may run for timeoutMs, and a sync three times as long: on a
+    // network that drops everything, the kernel gives up after about 127
+    // seconds, and `bw` then says so itself. Waiting for its turn is free.
     explicit BwClient(int timeoutMs = 60000, QObject *parent = nullptr);
     ~BwClient() override;
 
@@ -29,6 +32,7 @@ private:
     struct Request {
         QByteArray bytes;
         bool write = false; // changes the vault
+        int limitMs = 0;
         Done done;
     };
     struct Finished {
