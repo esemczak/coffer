@@ -354,6 +354,22 @@ private slots:
         QCOMPARE(v.found("  "), QStringList({"name", "notes", "url", "user"}));
     }
 
+    // Or a secret could be guessed piece by piece without its password.
+    void searchSkipsWhatIsSecret() {
+        const QJsonObject more{{"notes", "door 4711"}, {"fields", QJsonArray{QJsonObject{{"name", "PIN"}, {"value", "0815"}, {"type", 1}}}}};
+        QJsonObject open = login("open", "Same", more), asks = login("asks", "Same", more);
+        asks["reprompt"] = 1;
+        for (QJsonObject *item : {&open, &asks})
+            (*item)["login"] = QJsonObject{{"username", "jo"}, {"password", "pw-99"},
+                                           {"uris", QJsonArray{QJsonObject{{"uri", "https://site.example"}}}}};
+        Loaded v({{open, asks}});
+        QCOMPARE(v.found("4711"), QStringList{"open"});
+        for (const char *seen : {"same", "jo", "site.example"})
+            QCOMPARE(v.found(seen).size(), 2);
+        for (const char *secret : {"pw-99", "0815"})
+            QCOMPARE(v.found(secret), QStringList());
+    }
+
     void everyWordMustMatch() {
         Loaded v({{login("a", "Acme Mail", {{"login", QJsonObject{{"username", "sam"}}}}), login("b", "Acme Shop")}});
         QCOMPARE(v.found("sam acme"), QStringList{"a"});

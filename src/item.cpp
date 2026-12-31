@@ -174,7 +174,9 @@ QList<Item::Field> Item::fields(const QString &folderName) const {
 
 QString Item::searchText() const {
     const QJsonObject own = m_json[partOf(m_type)].toObject();
-    QStringList parts{m_name, own["username"].toString(), m_json["notes"].toString()};
+    QStringList parts{m_name, own["username"].toString()};
+    if (!m_reprompt) // or they could be guessed piece by piece
+        parts << m_json["notes"].toString();
     for (const QJsonValue &uri : own["uris"].toArray())
         parts << uri.toObject().value("uri").toString();
     return parts.join('\n');

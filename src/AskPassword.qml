@@ -1,26 +1,32 @@
 import QtQuick
 
-// Asks for the master password again, for an item that wants it.
+// Asks for the master password again, for an item that wants it. If the
+// question ends by itself it stays, without the field, and takes every key
+// until it is closed: the rest of a password must not become commands.
 Overlay {
     id: ask
 
     readonly property var browser: backend.browser
     readonly property Item input: password
+    readonly property bool over: browser.askOver
 
     heading: qsTr("Master password")
     visible: browser.asking
     // Not clear(), which could be undone.
     onVisibleChanged: password.text = ""
+    onOverChanged: password.text = ""
     onDismissed: browser.cancelAsking()
 
     Keys.onPressed: event => {
         event.accepted = true
-        if (event.key === Qt.Key_Escape)
+        const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+        if (event.key === Qt.Key_Escape || (over && enter && !event.isAutoRepeat))
             browser.cancelAsking()
     }
 
     Mono {
         width: parent.width
+        visible: !ask.over
         text: qsTr("This item asks for your master password before its secrets are shown or copied.")
         wrapMode: Text.Wrap
     }
@@ -28,6 +34,7 @@ Overlay {
         id: password
         objectName: "askPassword"
         width: parent.width
+        visible: !ask.over
         secret: true
         label: qsTr("Master password")
         onAccepted: {
@@ -48,7 +55,7 @@ Overlay {
     }
     Mono {
         width: parent.width
-        text: qsTr("Enter to go on, Esc to leave it")
+        text: ask.over ? qsTr("Enter or Esc to close") : qsTr("Enter to go on, Esc to leave it")
         color: theme.dim
         font.pixelSize: 11
         wrapMode: Text.Wrap

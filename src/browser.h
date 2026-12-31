@@ -25,7 +25,7 @@ class Browser : public QObject {
     Q_PROPERTY(int pane READ pane NOTIFY changed) // 0 the folders, 1 the items, 2 the details
     Q_PROPERTY(bool searching READ searching NOTIFY changed) // in the pane's search line
     Q_PROPERTY(QString textKey READ textKey NOTIFY changed)  // in this field's text; empty for none
-    Q_PROPERTY(bool asking READ asking NOTIFY changed)       // for the master password
+    Q_PROPERTY(bool asking READ asking NOTIFY changed)       // the panel for the master password
     Q_PROPERTY(bool helping READ helping NOTIFY changed)
     // In a pane, with no command begun: Q may close the window.
     Q_PROPERTY(bool idle READ idle NOTIFY changed)
@@ -53,6 +53,7 @@ class Browser : public QObject {
     Q_PROPERTY(QString problem READ problem NOTIFY changed) // that lasts
     Q_PROPERTY(bool syncing READ syncing NOTIFY changed)
     Q_PROPERTY(QString secretCopied READ secretCopied NOTIFY changed) // the name of the last one
+    Q_PROPERTY(bool askOver READ askOver NOTIFY changed) // the panel only says why it asks no more
     Q_PROPERTY(bool checking READ checking NOTIFY changed) // the master password
     Q_PROPERTY(QString askMessage READ askMessage NOTIFY changed)
 
@@ -125,6 +126,7 @@ public:
     QString problem() const;
     bool syncing() const { return m_syncing; }
     QString secretCopied() const { return m_actions.secretCopied(); }
+    bool askOver() const { return m_actions.askOver(); }
     bool checking() const { return m_actions.checking(); }
     QString askMessage() const { return m_actions.askMessage(); }
 

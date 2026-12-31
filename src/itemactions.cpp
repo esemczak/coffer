@@ -4,6 +4,14 @@
 
 #include "weblink.h"
 
+namespace {
+
+bool isWebsite(const Item::Field &field) {
+    return field.key.startsWith("login.uris.");
+}
+
+} // namespace
+
 ItemActions::ItemActions(VaultApi *api, Session *session, const Vault *vault, QObject *parent)
     : QObject(parent), m_session(session), m_vault(vault), m_item(api, vault) {
     connect(&m_item, &OpenItem::changed, this, &ItemActions::updateText);
@@ -19,28 +27,32 @@ void ItemActions::open(const QString &id) {
     // stand for another item or field, not even while this runs.
     if (id != m_item.id()) {
         if (asking() || !m_textKey.isEmpty()) {
+            const QString why = tr("The item is no longer here.");
             dropText();
-            cancelAsking();
-            refuse(tr("The item is no longer here."));
+            endQuestion(why);
+            refuse(why);
         }
     } else {
         if (!m_textKey.isEmpty() && (isAnother(m_textField) || (isSecret(m_textKey) && m_item.needsPassword()))) {
             closeText();
             refuse(tr("The item was changed, so its text was closed."));
         }
-        if (asking() && m_asked->field && isAnother(*m_asked->field)) {
-            cancelAsking();
-            refuse(tr("The item was changed. Try again."));
+        if (m_asked && m_asked->field && isAnother(*m_asked->field, true)) {
+            const QString why = tr("The item was changed. Try again.");
+            endQuestion(why);
+            refuse(why);
         }
     }
     m_item.open(id);
 }
 
 // Keys can be places in a list, such as a custom field's, where a sync may put
-// something else. A new value alone is no other field.
-bool ItemActions::isAnother(const Item::Field &before) const {
+// something else. A new value alone is no other field; but all websites have the
+// same label, so where it matters which one was meant the address counts too.
+bool ItemActions::isAnother(const Item::Field &before, bool sameWebsite) const {
     const auto now = m_item.field(before.key);
-    return !now || now->label != before.label || now->secret != before.secret;
+    return !now || now->label != before.label || now->secret != before.secret
+           || (sameWebsite && isWebsite(*now) && now->value != before.value);
 }
 
 bool ItemActions::isSecret(const QString &key) const {
@@ -274,7 +286,7 @@ void ItemActions::deliver(const QString &name, const QString &text, bool secret,
 QUrl ItemActions::website(const QString &key) {
     const QString notHttp = tr("Only http and https addresses can be opened.");
     const auto here = m_item.field(key);
-    if (here && here->key.startsWith("login.uris.")) {
+    if (here && isWebsite(*here)) {
         const QUrl url = here->url ? webAddress(here->value) : QUrl();
         if (url.isEmpty())
             refuse(here->url ? notHttp : tr("This is a rule that matches addresses, not an address to open."));
@@ -282,7 +294,7 @@ QUrl ItemActions::website(const QString &key) {
     }
     bool any = false;
     for (const Item::Field &field : m_item.fields()) {
-        if (!field.key.startsWith("login.uris."))
+        if (!isWebsite(field))
             continue;
         any = true;
         const QUrl url = field.url ? webAddress(field.value) : QUrl();
@@ -336,7 +348,7 @@ void ItemActions::withPassword(const QString &key, std::function<void()> then) {
 }
 
 void ItemActions::answer(const QString &password) {
-    if (!asking() || m_checking || password.isEmpty())
+    if (!m_asked || m_checking || password.isEmpty())
         return;
     m_checking = true;
     m_askMessage.clear();
@@ -363,7 +375,20 @@ void ItemActions::answer(const QString &password) {
 void ItemActions::cancelAsking() {
     ++m_question;
     m_asked.reset();
-    m_checking = false;
+    m_askOver = m_checking = false;
     m_askMessage.clear();
+    emit changed();
+}
+
+// Leaves the panel there with only the reason: somebody may be typing the
+// password, and the rest of it must not go to the panes as commands.
+void ItemActions::endQuestion(const QString &why) {
+    if (!m_asked)
+        return;
+    ++m_question;
+    m_asked.reset();
+    m_checking = false;
+    m_askOver = true;
+    m_askMessage = why;
     emit changed();
 }

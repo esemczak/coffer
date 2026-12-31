@@ -52,7 +52,10 @@ public:
     // From `here`, a field's key, or empty if the keyboard is on none.
     void openWebsite(const QString &here, bool copyPassword);
 
-    bool asking() const { return m_asked.has_value(); }
+    // The panel for the master password is there: with a question or, once that
+    // is over, with why, until somebody closes it.
+    bool asking() const { return m_asked || m_askOver; }
+    bool askOver() const { return m_askOver; }
     bool checking() const { return m_checking; }
     QString askMessage() const { return m_askMessage; }
     void answer(const QString &password);
@@ -75,7 +78,7 @@ private:
         std::function<void()> then; // what the master password is wanted for
     };
 
-    bool isAnother(const Item::Field &before) const;
+    bool isAnother(const Item::Field &before, bool sameWebsite = false) const;
     bool isSecret(const QString &key) const;
     bool stillAllowed(const QString &id, bool asked);
     void updateText();
@@ -87,6 +90,7 @@ private:
     QString passwordKey() const;
     QUrl website(const QString &here);
     bool start(const QUrl &url) const { return m_opener && m_opener(url); }
+    void endQuestion(const QString &why);
     void withPassword(const QString &key, std::function<void()> then);
 
     void say(const QString &message) { emit said(message, false); }
@@ -104,6 +108,7 @@ private:
 
     std::optional<Question> m_asked;
     int m_question = 0; // raised when one is asked or ends, so a late answer finds none
+    bool m_askOver = false;
     bool m_checking = false;
     QString m_askMessage;
 
