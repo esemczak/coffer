@@ -515,6 +515,19 @@ private slots:
         QVERIFY(made->isNew());
     }
 
+    // Nor when there is no draft to tell by.
+    void replyForAnotherItemWithoutADraft() {
+        Desk d({login("a", "Acme"), login("b", "Beta")});
+        auto draft = d.edit("a", "name", "Mine");
+        const ApiReply wrong = ok(login("b", "Wrong", {{"revisionDate", second}}));
+        d.api.reply("PUT /object/item/a", wrong);
+        d.api.reply("GET /object/item/a", wrong);
+        RESULT(d.wait([&](auto r) { d.changes()->setFavourite("a", true, r); }), Unknown);
+        RESULT(d.wait([&](auto r) { d.changes()->save(draft.get(), r); draft.reset(); }), Unknown);
+        QCOMPARE(d.nameOf("a"), QString("Acme"));
+        QCOMPARE(d.nameOf("b"), QString("Beta"));
+    }
+
     // The server's words
 
     void refusalsAreInPlainWords() {
@@ -810,6 +823,23 @@ private slots:
         // Once saved, never the old one again.
         QCOMPARE(seen, QStringList(seen.size(), "Mine"));
         QCOMPARE(d.nameOf("b"), QString("Newer"));
+    }
+
+    // `bw` may still give the old item for a moment.
+    void loadAfterASaveWaits() {
+        Desk d({login("a", "Acme")});
+        const QJsonObject mine = login("a", "Mine", {{"revisionDate", second}});
+        d.holds({mine});
+        d.api.reply("PUT /object/item/a", ok(mine));
+        const auto draft = d.edit("a", "name", "Mine");
+        RESULT(d.save(draft.get()), Saved);
+        d.vault->setSettleTime(600);
+        bool loaded = false;
+        d.vault->load([&](bool) { loaded = true; });
+        QTest::qWait(1);
+        QCOMPARE(d.calls(), QStringList{"PUT /object/item/a"});
+        QTRY_VERIFY(loaded);
+        QCOMPARE(d.calls(), QStringList({"PUT /object/item/a", "load"}));
     }
 
     void syncRemovesTheItem() {
