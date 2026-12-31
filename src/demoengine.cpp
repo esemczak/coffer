@@ -1,5 +1,6 @@
 #include "demoengine.h"
 
+#include <QDateTime>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -13,10 +14,10 @@ QJsonObject list(const QJsonArray &rows) {
     return {{"object", "list"}, {"data", rows}};
 }
 
-QJsonArray only(const QJsonArray &items, bool trashed) {
+QJsonArray only(const QJsonArray &items, bool trashed, bool archived) {
     QJsonArray found;
     for (const QJsonValue &item : items)
-        if (item["deletedDate"].isString() == trashed)
+        if (item["deletedDate"].isString() == trashed && item["archivedDate"].isString() == archived)
             found.append(item);
     return found;
 }
@@ -140,9 +141,21 @@ ApiReply DemoEngine::Vault::answer(const Request &request) {
         return {ApiReply::Ok, {}, {}};
     if (request.what == "GET /list/object/folders")
         return {ApiReply::Ok, list(m_folders), {}};
-    if (request.what == "GET /list/object/items")
-        return {ApiReply::Ok, list(only(m_items, false)), {}};
-    if (request.what == "GET /list/object/items?trash")
-        return {ApiReply::Ok, list(only(m_items, true)), {}};
+    if (request.what.startsWith("GET /list/object/items"))
+        return {ApiReply::Ok, list(only(m_items, request.what.contains("trash"), request.what.contains("archived"))), {}};
+    if (request.what.startsWith("GET /object/totp/"))
+        return code(request.what.sliced(request.what.lastIndexOf('/') + 1));
     return {ApiReply::Refused, {}, "The demo can't do this."};
+}
+
+// Six digits that change every 30 seconds, and are no real code.
+ApiReply DemoEngine::Vault::code(const QString &id) const {
+    for (const QJsonValue &item : m_items) {
+        if (item["id"].toString() != id || !item["login"]["totp"].isString())
+            continue;
+        const qint64 round = QDateTime::currentSecsSinceEpoch() / 30;
+        const QString digits = QString::number(round * 7919 % 1000000).rightJustified(6, '0');
+        return {ApiReply::Ok, QJsonObject{{"object", "string"}, {"data", digits}}, {}};
+    }
+    return {ApiReply::Refused, {}, "No TOTP available for this login."};
 }

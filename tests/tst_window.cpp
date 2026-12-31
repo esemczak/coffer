@@ -731,7 +731,7 @@ private slots:
         DemoEngine demo;
         demo.setDelay(1);
         QList<ApiReply> replies;
-        const auto ask = [&](const char *method, const char *path, const QString &given = {}) {
+        const auto ask = [&](const char *method, const QByteArray &path, const QString &given = {}) {
             const auto before = replies.size();
             demo.api()->call(method, path, QJsonObject{{"password", given}},
                              [&](const ApiReply &reply) { replies << reply; });
@@ -754,7 +754,18 @@ private slots:
         QCOMPARE(types, (QSet<int>{1, 2, 3, 4, 5}));
         QVERIFY(folders.size() > 3);
         QCOMPARE(ask("GET", "/list/object/items?trash").data["data"].toArray().size(), 1);
+        QCOMPARE(ask("GET", "/list/object/items?archived").data["data"].toArray().size(), 1);
+        QCOMPARE(ask("GET", "/list/object/items?trash&archived").data["data"].toArray().size(), 0);
         QVERIFY(ask("GET", "/list/object/folders").data["data"].toArray().size() > 3);
+        int withCode = 0;
+        for (const QJsonValue &item : items) {
+            const ApiReply code = ask("GET", "/object/totp/" + item["id"].toString().toLatin1());
+            const bool has = item["login"]["totp"].isString();
+            QCOMPARE(code.kind, has ? ApiReply::Ok : ApiReply::Refused);
+            QCOMPARE(code.data["data"].toString().size(), has ? 6 : 0);
+            withCode += has;
+        }
+        QVERIFY(withCode > 0);
         QCOMPARE(ask("POST", "/lock").kind, ApiReply::Ok);
         QCOMPARE(ask("GET", "/list/object/items").kind, ApiReply::Locked);
     }

@@ -47,6 +47,7 @@ private:
         };
         void answerNext();
         ApiReply answer(const Request &request);
+        ApiReply code(const QString &id) const;
 
         const int &m_delayMs;
         QTimer m_timer;
