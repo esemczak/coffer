@@ -1,10 +1,8 @@
 #include "rowmerge.h"
 
+#include <QHash>
 #include <QJsonObject>
 #include <QSet>
-
-#include <algorithm>
-#include <functional>
 
 namespace {
 
@@ -15,42 +13,96 @@ QSet<QString> keysOf(const QJsonObject &a, const QJsonObject &b) {
     return all;
 }
 
-bool isNothing(const QJsonValue &value) {
-    if (value.isArray())
-        return value.toArray().isEmpty();
-    if (value.isObject()) {
-        for (const QJsonValue &part : value.toObject())
-            if (!isNothing(part))
-                return false;
-        return true;
-    }
-    return value.isNull() || value.isUndefined() || (value.isString() && value.toString().isEmpty());
-}
-
 QString nameOf(const QJsonValue &row, const QString &key) {
-    return row.toObject().value(key).toString();
+    return row.toObject().value(key).toVariant().toString();
 }
 
-qsizetype countOf(const QJsonArray &rows, const std::function<bool(const QJsonValue &)> &matches) {
-    return std::count_if(rows.begin(), rows.end(), matches);
+// Where each text is in a list.
+using Places = QHash<QString, QList<int>>;
+
+QStringList meanings(const QJsonArray &rows) {
+    QStringList all;
+    for (const QJsonValue &row : rows)
+        all << meaning(row);
+    return all;
+}
+QStringList names(const QJsonArray &rows, const QString &key) {
+    QStringList all;
+    for (const QJsonValue &row : rows)
+        all << nameOf(row, key);
+    return all;
+}
+Places placesOf(const QStringList &texts) {
+    Places places;
+    for (int i = 0; i < texts.size(); ++i)
+        places[texts[i]] << i;
+    return places;
+}
+
+QList<int> pair(const QStringList &before, const QStringList &after, const QStringList &oldNames,
+                const QStringList &newNames) {
+    QList<int> pairs(before.size(), -1);
+    QSet<int> taken;
+    const auto pairUp = [&](int from, int to) {
+        pairs[from] = to;
+        taken << to;
+    };
+    // Equal rows, if there are as many on both sides: which is which of those
+    // makes no difference.
+    const Places old = placesOf(before), now = placesOf(after);
+    for (auto it = old.begin(); it != old.end(); ++it) {
+        const QList<int> there = now.value(it.key());
+        if (there.size() == it.value().size())
+            for (qsizetype i = 0; i < there.size(); ++i)
+                pairUp(it.value()[i], there[i]);
+    }
+    // Then a changed row, by a name no other has on either side.
+    const Places oldPlaces = placesOf(oldNames), newPlaces = placesOf(newNames);
+    for (int i = 0; i < before.size(); ++i) {
+        const QList<int> there = newPlaces.value(oldNames[i]);
+        if (pairs[i] < 0 && !oldNames[i].isEmpty() && oldPlaces[oldNames[i]].size() == 1 && there.size() == 1
+            && !taken.contains(there[0]))
+            pairUp(i, there[0]);
+    }
+    return pairs;
 }
 
 } // namespace
 
+// Each text with its length, so that no two values run together alike.
+QString meaning(const QJsonValue &value) {
+    const auto sized = [](const QString &text) { return QString::number(text.size()) + ':' + text; };
+    QString all;
+    switch (value.type()) {
+    case QJsonValue::Bool:
+        return value.toBool() ? "true" : "false";
+    case QJsonValue::Double:
+    case QJsonValue::String: {
+        const QString text = value.toVariant().toString();
+        return text.isEmpty() ? QString() : '"' + text;
+    }
+    case QJsonValue::Array: {
+        const QJsonArray array = value.toArray();
+        for (const QJsonValue &part : array)
+            all += sized(meaning(part));
+        return all.isEmpty() ? all : '[' + all;
+    }
+    case QJsonValue::Object: {
+        const QJsonObject object = value.toObject();
+        for (auto it = object.begin(); it != object.end(); ++it)
+            if (const QString part = meaning(it.value()); !part.isEmpty())
+                all += sized(it.key()) + sized(part);
+        return all.isEmpty() ? all : '{' + all;
+    }
+    case QJsonValue::Null:
+    case QJsonValue::Undefined:
+        break;
+    }
+    return {};
+}
+
 bool sameJson(const QJsonValue &a, const QJsonValue &b) {
-    if (a.isObject() && b.isObject()) {
-        const QJsonObject first = a.toObject(), second = b.toObject();
-        for (const QString &key : keysOf(first, second))
-            if (!sameJson(first.value(key), second.value(key)))
-                return false;
-        return true;
-    }
-    if (a.isArray() && b.isArray()) {
-        const QJsonArray first = a.toArray(), second = b.toArray();
-        return std::equal(first.begin(), first.end(), second.begin(), second.end(),
-                          [](const QJsonValue &x, const QJsonValue &y) { return sameJson(x, y); });
-    }
-    return a == b || (isNothing(a) && isNothing(b));
+    return meaning(a) == meaning(b);
 }
 
 QList<Row> rowsOf(const QJsonArray &list) {
@@ -79,32 +131,7 @@ QJsonValue withMyChanges(const QJsonValue &original, const QJsonValue &before, c
 }
 
 QList<int> pairRows(const QJsonArray &before, const QJsonArray &after, const QString &key) {
-    QList<int> pairs(before.size(), -1);
-    QSet<int> taken;
-    const auto pairUp = [&](qsizetype row, const std::function<bool(const QJsonValue &)> &matches) {
-        for (int i = 0; i < after.size(); ++i) {
-            if (!taken.contains(i) && matches(after[i])) {
-                taken << i;
-                pairs[row] = i;
-                return;
-            }
-        }
-    };
-    // Equal rows, if there are as many on both sides: which is which of those
-    // makes no difference.
-    for (qsizetype i = 0; i < before.size(); ++i) {
-        const auto equal = [&](const QJsonValue &row) { return sameJson(row, before[i]); };
-        if (countOf(before, equal) == countOf(after, equal))
-            pairUp(i, equal);
-    }
-    // Then a changed row, by a name no other has on either side.
-    for (qsizetype i = 0; i < before.size(); ++i) {
-        const QString name = nameOf(before[i], key);
-        const auto namesake = [&](const QJsonValue &row) { return nameOf(row, key) == name; };
-        if (pairs[i] < 0 && !name.isEmpty() && countOf(before, namesake) == 1 && countOf(after, namesake) == 1)
-            pairUp(i, namesake);
-    }
-    return pairs;
+    return pair(meanings(before), meanings(after), names(before, key), names(after, key));
 }
 
 std::optional<QList<Row>> mergeRows(const QJsonArray &before, const QList<Row> &mine, const QJsonArray &theirs,
@@ -125,46 +152,59 @@ std::optional<QList<Row>> mergeRows(const QJsonArray &before, const QList<Row> &
         kept[row.from] = &row;
     }
 
-    const QList<int> pairs = pairRows(before, theirs, key);
-    QList<int> unexplained; // rows of theirs that are new, or changed beyond recognition
-    for (int i = 0; i < theirs.size(); ++i)
-        if (!pairs.contains(i))
-            unexplained << i;
-    const auto takeEqual = [&](const QJsonValue &row) {
-        for (const int i : std::as_const(unexplained))
-            if (sameJson(theirs[i], row))
-                return unexplained.removeOne(i);
-        return false;
+    const QStringList old = meanings(before), now = meanings(theirs), oldNames = names(before, key),
+                      newNames = names(theirs, key);
+    const QList<int> pairs = pair(old, now, oldNames, newNames);
+
+    // Rows of theirs that are new, or changed beyond recognition.
+    QHash<QString, int> unexplained, unexplainedNames;
+    qsizetype unexplainedCount = theirs.size();
+    const QSet<int> explained(pairs.begin(), pairs.end());
+    for (int i = 0; i < theirs.size(); ++i) {
+        if (explained.contains(i)) {
+            --unexplainedCount;
+        } else {
+            ++unexplained[now[i]];
+            ++unexplainedNames[newNames[i]];
+        }
+    }
+    const auto takeEqual = [&](const QString &row, const QString &name) {
+        const auto it = unexplained.find(row);
+        if (it == unexplained.end() || *it == 0)
+            return false;
+        --*it;
+        --unexplainedNames[name];
+        --unexplainedCount;
+        return true;
     };
-    const auto nameIsTaken = [&](const QJsonValue &row) {
-        const QString name = nameOf(row, key);
-        return !name.isEmpty() && std::any_of(unexplained.cbegin(), unexplained.cend(),
-                                              [&](int i) { return nameOf(theirs[i], key) == name; });
-    };
+    const auto nameIsTaken = [&](const QString &name) { return !name.isEmpty() && unexplainedNames.value(name) > 0; };
 
     QList<Row> result = rowsOf(theirs);
     for (qsizetype i = 0; i < before.size(); ++i) {
-        if (!kept[i] || sameJson(kept[i]->json, before[i]))
+        if (!kept[i])
             continue;
-        const QJsonValue &row = kept[i]->json;
+        const QString row = meaning(kept[i]->json), name = nameOf(kept[i]->json, key);
+        if (row == old[i])
+            continue;
         const int there = pairs[i];
         if (there < 0) {
-            if (!takeEqual(row))
+            if (!takeEqual(row, name))
                 return std::nullopt; // they removed or changed it
-        } else if (sameJson(theirs[there], before[i])) {
-            if (nameOf(row, key) != nameOf(before[i], key) && nameIsTaken(row))
+        } else if (now[there] == old[i]) {
+            if (name != oldNames[i] && nameIsTaken(name))
                 return std::nullopt;
-            result[there].json = withMyChanges(theirs[there], before[i], row);
-        } else if (!sameJson(theirs[there], row)) {
+            result[there].json = withMyChanges(theirs[there], before[i], kept[i]->json);
+        } else if (now[there] != row) {
             return std::nullopt;
         }
     }
 
     QList<Row> added;
     for (const Row &row : mine) {
-        if (row.from >= 0 || takeEqual(row.json))
+        const QString name = nameOf(row.json, key);
+        if (row.from >= 0 || takeEqual(meaning(row.json), name))
             continue;
-        if (nameIsTaken(row.json))
+        if (nameIsTaken(name))
             return std::nullopt;
         added << row;
     }
@@ -175,7 +215,7 @@ std::optional<QList<Row>> mergeRows(const QJsonArray &before, const QList<Row> &
             continue;
         const int there = pairs[i];
         // One of theirs may be this row, changed: that is for the user to see.
-        if (there < 0 ? !unexplained.isEmpty() : !sameJson(theirs[there], before[i]))
+        if (there < 0 ? unexplainedCount > 0 : now[there] != old[i])
             return std::nullopt;
         if (there >= 0)
             removed << there;

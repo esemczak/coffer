@@ -1,8 +1,11 @@
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRandomGenerator>
 #include <QtTest>
 
+#include <functional>
+#include <limits>
 #include <memory>
 
 #include <sys/prctl.h>
@@ -82,6 +85,17 @@ QStringList paths(const QList<Draft::Difference> &differences) {
     for (const auto &difference : differences)
         all << difference.path;
     return all;
+}
+QStringList paths(const std::optional<Draft::Comparison> &comparison) {
+    return comparison ? paths(comparison->differences()) : QStringList{"can't be compared"};
+}
+QList<Draft::Difference> differences(const Edit &draft, const QJsonObject &theirs) {
+    const auto comparison = draft->compare(theirs);
+    return comparison ? comparison->differences() : QList<Draft::Difference>();
+}
+bool rebased(const Edit &draft, const QJsonObject &theirs, const QStringList &keepMine) {
+    const auto comparison = draft->compare(theirs);
+    return comparison && draft->rebase(*comparison, keepMine);
 }
 // "name=value" of each custom field.
 QStringList pairs(const QJsonObject &json) {
@@ -172,7 +186,7 @@ private slots:
         QCOMPARE(draft->value("login.uris.1.match"), QVariant(3));
         QCOMPARE(draft->value("fields.0.type"), QVariant(1));
         QCOMPARE(draft->value("fields.2.linkedId"), QVariant(100));
-        draft->set("login.password", "x");
+        QVERIFY(draft->set("login.password", "x"));
         QCOMPARE(draft->value("login.password"), QVariant("x"));
         // Sent as a number once, it still reads as text and stays a number.
         const QJsonObject json = card({{"expMonth", 4}});
@@ -301,7 +315,7 @@ private slots:
         }
         // Cleared text is sent as such.
         const Edit draft = edit(login());
-        draft->set("login.password", "");
+        QVERIFY(draft->set("login.password", ""));
         QCOMPARE(own(draft->toJson())["password"], QJsonValue(""));
     }
 
@@ -314,7 +328,7 @@ private slots:
             QVERIFY(draft->removeRow("login.uris", 0));
         QCOMPARE(draft->toJson()["fields"], QJsonValue(QJsonArray()));
         QCOMPARE(own(draft->toJson())["uris"], QJsonValue(QJsonArray()));
-        QVERIFY(draft->rebase(newer(login()), {}));
+        QVERIFY(rebased(draft, newer(login()), {}));
         QCOMPARE(draft->toJson()["fields"], QJsonValue(QJsonArray()));
     }
 
@@ -330,7 +344,7 @@ private slots:
         // An accent written another way is a change.
         const QJsonObject json = login({{"name", QString::fromUtf8("e\xcc\x81")}});
         const Edit accent = edit(json);
-        accent->set("name", QString::fromUtf8("\xc3\xa9"));
+        QVERIFY(accent->set("name", QString::fromUtf8("\xc3\xa9")));
         QVERIFY(accent->dirty());
     }
 
@@ -351,20 +365,20 @@ private slots:
         const Edit draft = edit(login());
         QCOMPARE(draft->problems(), none);
         for (const char *name : {"", "  "}) {
-            draft->set("name", name);
+            QVERIFY(draft->set("name", name));
             QCOMPARE(draft->problems(), QStringList{"The item needs a name."});
         }
         QCOMPARE(Edit(Draft::create(Item::SecureNote, {}))->problems().size(), 1);
         const Edit bank = edit(card({}));
         for (const char *month : {"", "1", "01", "9", "10", "12"}) {
-            bank->set("card.expMonth", month);
+            QVERIFY(bank->set("card.expMonth", month));
             QCOMPARE(bank->problems(), none);
         }
         for (const char *month : {"0", "00", "13", "1 ", "-1", "May", "001", "1.5", "\xd9\xa1"}) {
-            bank->set("card.expMonth", month);
+            QVERIFY(bank->set("card.expMonth", month));
             QCOMPARE(bank->problems(), QStringList{"The expiry month must be a number from 1 to 12."});
         }
-        bank->set("name", "");
+        QVERIFY(bank->set("name", ""));
         QCOMPARE(bank->problems().size(), 2);
     }
 
@@ -415,10 +429,10 @@ private slots:
     void compareListsOnlyRealDifferences() {
         const Edit draft = edit(login());
         QCOMPARE(paths(draft->compare(newer(login(), {{"name", "Theirs"}}))), none);
-        draft->set("name", "Mine");
-        draft->set("notes", "same");
-        draft->set("login.username", "me");
-        draft->set("favorite", true);
+        QVERIFY(draft->set("name", "Mine"));
+        QVERIFY(draft->set("notes", "same"));
+        QVERIFY(draft->set("login.username", "me"));
+        QVERIFY(draft->set("favorite", true));
         QCOMPARE(paths(draft->compare(login())), none);
         QCOMPARE(paths(draft->compare(newer(login(), {{"notes", "same"}, {"favorite", true}}, {{"password", "other"}}))), none);
         QCOMPARE(paths(draft->compare(newer(login(), {{"name", "Theirs"}, {"notes", "same"}}, {{"username", "them"}}))),
@@ -428,32 +442,32 @@ private slots:
         QJsonObject bare = newer(login());
         bare.remove("notes");
         bare["login"] = with(own(bare), {{"totp", ""}});
-        draft->set("notes", "mine");
-        draft->set("login.totp", "SEED");
+        QVERIFY(draft->set("notes", "mine"));
+        QVERIFY(draft->set("login.totp", "SEED"));
         QCOMPARE(paths(draft->compare(bare)), none);
         const Edit cleared = edit(login({{"notes", "old"}}));
-        cleared->set("notes", "");
-        cleared->removeRow("fields", 0), cleared->removeRow("fields", 0), cleared->removeRow("fields", 0);
+        QVERIFY(cleared->set("notes", ""));
+        QVERIFY(cleared->removeRow("fields", 0) && cleared->removeRow("fields", 0) && cleared->removeRow("fields", 0));
         bare.remove("fields");
         QCOMPARE(paths(cleared->compare(bare)), none);
         bare["fields"] = null;
         QCOMPARE(paths(cleared->compare(bare)), none);
-        QVERIFY(cleared->rebase(bare, {}));
+        QVERIFY(rebased(cleared, bare, {}));
         UNCHANGED(cleared, bare);
     }
 
     void differencesSayWhatTheyAre() {
         const Edit draft = edit(login());
-        draft->set("favorite", true);
-        draft->set("login.password", "mine-pw");
-        draft->set("login.totp", "MINE");
-        draft->set("notes", "mine");
-        draft->set("login.uris.0.match", 1);
-        draft->set("folderId", "f-2");
+        QVERIFY(draft->set("favorite", true));
+        QVERIFY(draft->set("login.password", "mine-pw"));
+        QVERIFY(draft->set("login.totp", "MINE"));
+        QVERIFY(draft->set("notes", "mine"));
+        QVERIFY(draft->set("login.uris.0.match", 1));
+        QVERIFY(draft->set("folderId", "f-2"));
         QJsonObject theirs = newer(login(), {{"notes", "theirs"}, {"folderId", null}},
                                    {{"password", "their-pw"}, {"totp", "THEIRS"},
                                     {"uris", QJsonArray{site("https://a.example", 0)}}});
-        const auto all = draft->compare(theirs);
+        const auto all = differences(draft, theirs);
         QCOMPARE(paths(all), QStringList({"folderId", "login.password", "login.totp", "login.uris", "notes"}));
         QCOMPARE(all[0].mine + '|' + all[0].theirs + '|' + all[0].label, QString("f-2||Folder"));
         QVERIFY(all[1].secret && all[1].label == "Password" && all[1].mine == "mine-pw" && all[1].theirs == "their-pw");
@@ -463,18 +477,18 @@ private slots:
         QVERIFY(!all[0].secret && !all[3].secret && !all[4].secret);
         // Asking again on either side makes the notes secret.
         theirs["reprompt"] = 1;
-        QVERIFY(draft->compare(theirs)[4].secret);
+        QVERIFY(differences(draft, theirs)[4].secret);
         const Edit asking = edit(login({{"reprompt", 1}}));
-        asking->set("notes", "mine");
-        QVERIFY(asking->compare(newer(login(), {{"notes", "theirs"}}))[0].secret);
+        QVERIFY(asking->set("notes", "mine"));
+        QVERIFY(differences(asking, newer(login(), {{"notes", "theirs"}}))[0].secret);
     }
 
     void customFieldsAreSecretIfAnyIs() {
         const auto secret = [](int before, int mine, int theirs, int reprompt) {
             const Edit draft = edit(login({{"fields", QJsonArray{custom("a", "1", before)}}}));
-            draft->set("fields.0.value", "2");
-            draft->set("fields.0.type", mine);
-            const auto all = draft->compare(newer(login(), {{"fields", QJsonArray{custom("a", "3", theirs)}}, {"reprompt", reprompt}}));
+            if (!draft->set("fields.0.value", "2") || !draft->set("fields.0.type", mine))
+                return -1;
+            const auto all = differences(draft, newer(login(), {{"fields", QJsonArray{custom("a", "3", theirs)}}, {"reprompt", reprompt}}));
             return all.size() == 1 && all[0].path == "fields" ? int(all[0].secret) : -1;
         };
         QCOMPARE(secret(0, 0, 0, 0), 0);
@@ -483,23 +497,23 @@ private slots:
         QCOMPARE(secret(0, 0, 1, 0), 1);
         QCOMPARE(secret(0, 0, 0, 1), 1);
         const Edit draft = edit(login());
-        draft->set("fields.2.linkedId", 101);
-        draft->set("fields.1.type", 2);
-        const auto all = draft->compare(newer(login(), {{"fields", QJsonArray{custom("Signs in with", "x")}}}));
+        QVERIFY(draft->set("fields.2.linkedId", 101));
+        QVERIFY(draft->set("fields.1.type", 2));
+        const auto all = differences(draft, newer(login(), {{"fields", QJsonArray{custom("Signs in with", "x")}}}));
         QCOMPARE(all.value(0).mine, QString("PIN: 1111 (hidden)\nTeam: Red (checkbox)\nSigns in with: Password (linked)"));
         QCOMPARE(all.value(0).theirs, QString("Signs in with: x"));
     }
 
     void rebaseTakesTheirRevision() {
         const Edit draft = edit(login());
-        draft->set("name", "Mine");
-        draft->set("login.username", "me");
-        draft->set("notes", "my notes");
-        draft->set("login.uris.0.uri", "https://mine.example");
+        QVERIFY(draft->set("name", "Mine"));
+        QVERIFY(draft->set("login.username", "me"));
+        QVERIFY(draft->set("notes", "my notes"));
+        QVERIFY(draft->set("login.uris.0.uri", "https://mine.example"));
         const QJsonObject theirs = newer(login(), {{"name", "Theirs"}, {"newer", QJsonObject{{"a", 1}}}, {"passwordHistory", QJsonArray{}}},
                                          {{"username", "them"}, {"password", "their-pw"}, {"newInLogin", 5}});
         QCOMPARE(paths(draft->compare(theirs)), QStringList({"name", "login.username"}));
-        QVERIFY(draft->rebase(theirs, {"login.username", "login.password", "nonsense", "fields"}));
+        QVERIFY(rebased(draft, theirs, {"login.username", "login.password", "nonsense", "fields"}));
 
         QJsonArray uris = own(login())["uris"].toArray();
         uris[0] = site("https://mine.example");
@@ -509,42 +523,42 @@ private slots:
         QVERIFY(draft->dirty());
         QCOMPARE(paths(draft->compare(theirs)), none);
         // Now it is measured against theirs.
-        draft->set("login.username", "them");
-        draft->set("notes", "");
-        draft->set("login.uris.0.uri", "https://a.example");
+        QVERIFY(draft->set("login.username", "them"));
+        QVERIFY(draft->set("notes", ""));
+        QVERIFY(draft->set("login.uris.0.uri", "https://a.example"));
         UNCHANGED(draft, theirs);
     }
 
     void rebaseWithNothingOfMineIsTheirs() {
         const Edit draft = edit(login());
         const QJsonObject theirs = newer(login(), {{"name", "T"}, {"fields", QJsonArray{custom("z", "1")}}}, {{"uris", null}});
-        QVERIFY(draft->rebase(theirs, {"name", "fields"}));
+        QVERIFY(rebased(draft, theirs, {"name", "fields"}));
         UNCHANGED(draft, theirs);
         QCOMPARE(draft->value("fields"), QVariant(1));
-        draft->set("name", "Mine");
-        QVERIFY(draft->rebase(newer(theirs, {{"name", "Mine"}}), {}));
+        QVERIFY(draft->set("name", "Mine"));
+        QVERIFY(rebased(draft, newer(theirs, {{"name", "Mine"}}), {}));
         QVERIFY(!draft->dirty());
         // Theirs was not chosen over mine, so mine goes.
-        draft->set("name", "A");
-        QVERIFY(draft->rebase(newer(theirs, {{"name", "B"}}), {}));
+        QVERIFY(draft->set("name", "A"));
+        QVERIFY(rebased(draft, newer(theirs, {{"name", "B"}}), {}));
         QCOMPARE(draft->value("name"), QVariant("B"));
         QVERIFY(!draft->dirty());
     }
 
     void anotherItemIsNotTaken() {
         const Edit draft = edit(login());
-        draft->set("name", "Mine");
+        QVERIFY(draft->set("name", "Mine"));
         const QJsonObject before = draft->toJson();
         for (const QJsonObject &other : {QJsonObject{}, login({{"id", "item-2"}}), login({{"type", 3}}), login({{"id", null}})}) {
-            QVERIFY(draft->compare(other).isEmpty());
-            QVERIFY(!draft->rebase(other, {"name"}));
+            QVERIFY(!draft->compare(other));
+            QVERIFY(!rebased(draft, other, {"name"}));
             QVERIFY(draft->toJson() == before);
         }
         // A new one may turn out to have been saved.
         const Edit made(Draft::create(Item::Login, {}));
-        made->set("name", "N");
-        made->set("notes", "more");
-        QVERIFY(made->rebase(login({{"name", "N"}}), {}));
+        QVERIFY(made->set("name", "N"));
+        QVERIFY(made->set("notes", "more"));
+        QVERIFY(rebased(made, login({{"name", "N"}}), {}));
         QVERIFY(!made->isNew() && made->dirty());
         QCOMPARE(made->toJson()["id"], QJsonValue("item-1"));
         QCOMPARE(made->toJson()["notes"], QJsonValue("more"));
@@ -609,20 +623,20 @@ private slots:
         const QJsonObject server = newer(withFields(theirs));
         const bool clash = merged == QStringList{"?"};
         QCOMPARE(paths(draft->compare(server)), clash ? QStringList{"fields"} : none);
-        QVERIFY(draft->rebase(server, {"fields"}));
+        QVERIFY(rebased(draft, server, {"fields"}));
         QCOMPARE(pairs(draft->toJson()), clash ? mine : merged);
         QCOMPARE(draft->toJson()["revisionDate"], server["revisionDate"]);
         QCOMPARE(draft->dirty(), pairs(draft->toJson()) != theirs);
         // The same again changes nothing more.
         QCOMPARE(paths(draft->compare(server)), none);
         const QJsonObject once = draft->toJson();
-        QVERIFY(draft->rebase(server, {}));
+        QVERIFY(rebased(draft, server, {}));
         QVERIFY(draft->toJson() == once);
     }
 
     void websitesMergeToo() {
         const Edit draft = edit(login());
-        draft->set("login.uris.1.match", 5);
+        QVERIFY(draft->set("login.uris.1.match", 5));
         QJsonArray theirs = own(login())["uris"].toArray();
         theirs.prepend(site("https://first.example"));
         QJsonObject row = theirs[2].toObject();
@@ -630,7 +644,7 @@ private slots:
         theirs[2] = row;
         const QJsonObject server = newer(login(), {}, {{"uris", theirs}});
         QCOMPARE(paths(draft->compare(server)), none);
-        QVERIFY(draft->rebase(server, {}));
+        QVERIFY(rebased(draft, server, {}));
         QCOMPARE(sites(draft->toJson()), QStringList({"https://first.example", "https://a.example", "https://b.example"}));
         row["match"] = 5;
         QCOMPARE(own(draft->toJson())["uris"][2], QJsonValue(row));
@@ -641,55 +655,322 @@ private slots:
         const QJsonObject json = login({}, {{"uris", QJsonArray{bare, plain}}});
         const auto row = [](const Edit &draft, int index) { return own(draft->toJson())["uris"].toArray()[index].toObject(); };
         const Edit draft = edit(json);
-        draft->set("login.uris.1.uri", "https://mine.example");
-        draft->set("login.uris.0.match", 3);
-        draft->set("login.uris.0.match", QVariant());
+        QVERIFY(draft->set("login.uris.1.uri", "https://mine.example"));
+        QVERIFY(draft->set("login.uris.0.match", 3));
+        QVERIFY(draft->set("login.uris.0.match", QVariant()));
         QCOMPARE(row(draft, 0), bare);
         // The server now says nothing in another way. That is no change, but it is what goes back.
         const QJsonObject said{{"uri", "https://a.example"}, {"match", null}, {"new", null}};
-        QVERIFY(draft->rebase(newer(json, {}, {{"uris", QJsonArray{said, with(plain, {{"new", null}})}}}), {}));
+        QVERIFY(rebased(draft, newer(json, {}, {{"uris", QJsonArray{said, with(plain, {{"new", null}})}}}), {}));
         QCOMPARE(row(draft, 0), said);
         QCOMPARE(row(draft, 1), QJsonObject({{"uri", "https://mine.example"}, {"new", null}}));
 
         // A row taken away and typed again is the original's own once more.
         const Edit again = edit(json);
-        again->removeRow("login.uris", 1);
-        again->addRow("login.uris");
-        again->set("login.uris.1.uri", "https://b.example");
+        QVERIFY(again->removeRow("login.uris", 1));
+        QVERIFY(again->addRow("login.uris"));
+        QVERIFY(again->set("login.uris.1.uri", "https://b.example"));
         UNCHANGED(again, json);
-        again->set("login.uris.0.uri", "https://mine.example");
+        QVERIFY(again->set("login.uris.0.uri", "https://mine.example"));
         QCOMPARE(row(again, 1), plain);
         const QJsonObject theirs = newer(json, {}, {{"uris", QJsonArray{bare, site("https://b.example", 5)}}});
         QCOMPARE(paths(again->compare(theirs)), none);
-        QVERIFY(again->rebase(theirs, {}));
+        QVERIFY(rebased(again, theirs, {}));
         QCOMPARE(row(again, 1)["match"], QJsonValue(5));
     }
 
     // Kept whole, my order is a change of its own that a later one must not undo.
     void orderKeptAsMineStays() {
         const Edit draft = edit(withFields({"a=1", "b=2"}));
-        draft->set("fields.0.value", "9");
+        QVERIFY(draft->set("fields.0.value", "9"));
         const QJsonObject theirs = newer(withFields({"b=2", "a=8"}));
-        QVERIFY(draft->rebase(theirs, {"fields"}));
+        QVERIFY(rebased(draft, theirs, {"fields"}));
         QCOMPARE(pairs(draft->toJson()), QStringList({"a=9", "b=2"}));
         QCOMPARE(paths(draft->compare(newer(theirs, {{"name", "T"}}))), none);
         QCOMPARE(paths(draft->compare(newer(theirs, {{"fields", withFields({"b=2", "a=8", "c=1"})["fields"]}}))), QStringList{"fields"});
-        QVERIFY(draft->rebase(newer(theirs, {{"name", "T"}}), {}));
+        QVERIFY(rebased(draft, newer(theirs, {{"name", "T"}}), {}));
         QCOMPARE(pairs(draft->toJson()), QStringList({"a=9", "b=2"}));
     }
 
     void differenceChosenAsTheirsIsTheirs() {
         const Edit draft = edit(withFields({"a=1", "b=2"}));
-        draft->set("fields.0.value", "9");
+        QVERIFY(draft->set("fields.0.value", "9"));
         const QJsonObject theirs = newer(withFields({"a=8", "b=2"}));
-        QVERIFY(draft->rebase(theirs, {}));
+        QVERIFY(rebased(draft, theirs, {}));
         UNCHANGED(draft, theirs);
+    }
+
+    void cannotCompareIsNotNoConflict() {
+        const Edit draft = edit(login());
+        QVERIFY(draft->set("login.password", "mine"));
+        const QJsonObject before = draft->toJson(), theirs = newer(login(), {}, {{"password", "theirs"}});
+        QCOMPARE(paths(draft->compare(theirs)), QStringList{"login.password"});
+        QVERIFY(!draft->compare({}));
+        QVERIFY(!draft->compare(with(theirs, {{"type", 3}})));
+        QVERIFY(!draft->compare(with(theirs, {{"name", QJsonArray{1}}})));
+        QVERIFY(!draft->compare(with(theirs, {{"favorite", "yes"}})));
+        QVERIFY(!draft->compare(with(theirs, {{"fields", "none"}})));
+        QVERIFY(!draft->compare(with(theirs, {{"login", "none"}})));
+        QVERIFY(!draft->compare(with(theirs, {{"id", "item-2"}})));
+        // A number is text said in another way, so this one can be, and shows the password.
+        QCOMPARE(paths(draft->compare(with(theirs, {{"name", 5}}))), QStringList{"login.password"});
+        QVERIFY(draft->toJson() == before);
+    }
+
+    void theirsNeedsARevision() {
+        const Edit draft = edit(login());
+        QVERIFY(draft->set("name", "Mine"));
+        QJsonObject theirs = newer(login());
+        for (const QJsonValue &date : {null, QJsonValue(5), QJsonValue(""), QJsonValue(QJsonObject{}), QJsonValue(QJsonValue::Undefined)}) {
+            theirs.insert("revisionDate", date);
+            QVERIFY(!draft->compare(theirs));
+        }
+        const Edit made(Draft::create(Item::Login, {}));
+        QVERIFY(!made->compare(theirs));
+        QCOMPARE(draft->toJson()["revisionDate"], login()["revisionDate"]);
+    }
+
+    void staleComparisonIsRefused() {
+        const Edit draft = edit(login()), other = edit(login());
+        QVERIFY(draft->set("name", "Mine") && other->set("name", "Mine"));
+        const QJsonObject theirs = newer(login(), {{"name", "Theirs"}});
+        const QList<std::function<bool()>> edits{[&] { return draft->set("notes", "x"); }, [&] { return draft->addRow("fields"); },
+                                                 [&] { return draft->removeRow("fields", 0); },
+                                                 [&] { return rebased(draft, newer(login(), {{"notes", "t"}}), {}); }};
+        for (const auto &change : edits) {
+            const auto comparison = draft->compare(theirs);
+            QVERIFY(comparison && comparison->theirs() == theirs);
+            QVERIFY(change());
+            const QJsonObject before = draft->toJson();
+            QVERIFY(!draft->rebase(*comparison, {"name"}));
+            QVERIFY(draft->toJson() == before);
+        }
+        const auto comparison = draft->compare(theirs);
+        QVERIFY(comparison);
+        QVERIFY(!other->rebase(*comparison, {}));
+        QVERIFY(!draft->rebase(Draft::Comparison(), {}));
+        QVERIFY(!draft->set("nothing", 1)); // no edit
+        QVERIFY(draft->rebase(*comparison, {"name"}));
+        QVERIFY(!draft->rebase(*comparison, {"name"}));
+        QCOMPARE(draft->value("name"), QVariant("Mine"));
+    }
+
+    void listDifferenceSaysWhatIsLost() {
+        const Edit draft = edit(login({{"fields", QJsonArray{custom("PIN", "1", 1), custom("Team", "Red"), custom("Old", "o")}}}));
+        QVERIFY(draft->set("fields.0.value", "2") && draft->addRow("fields") && draft->set("fields.3.name", "Mine") && draft->set("notes", "m"));
+        const auto told = [](const QList<Draft::ListRow> &rows) {
+            QStringList all;
+            for (const auto &row : rows)
+                all << row.label + '=' + row.value + '/' + row.note + (row.secret ? "*" : "");
+            return all;
+        };
+        QJsonObject theirs = newer(login(), {{"notes", "t"}, {"fields", QJsonArray{custom("PIN", "3", 1), custom("Team", "Red"),
+                                                                                    custom("Theirs", "x"), custom("Theirs", "x")}}});
+        const auto one = draft->compare(theirs);
+        QVERIFY(one && one->differences().size() == 2);
+        const Draft::Difference list = one->differences()[0], notes = one->differences()[1];
+        QVERIFY(list.wholeList && list.path == "fields" && list.secret);
+        QCOMPARE(told(list.lostKeepingMine), QStringList({"PIN=3/hidden*", "Theirs=x/", "Theirs=x/"}));
+        QCOMPARE(told(list.lostKeepingTheirs), QStringList({"PIN=2/hidden*", "Old=o/", "Mine=/"}));
+        QVERIFY(!notes.wholeList && notes.lostKeepingMine.isEmpty() && notes.lostKeepingTheirs.isEmpty());
+
+        // With re-prompt everything is, and what was hidden stays so when shown on one side.
+        theirs["reprompt"] = 1;
+        QCOMPARE(told(draft->compare(theirs)->differences()[0].lostKeepingTheirs), QStringList({"PIN=2/hidden*", "Old=o/*", "Mine=/*"}));
+        theirs["reprompt"] = 0;
+        QVERIFY(draft->set("fields.0.type", 0) && draft->set("fields.0.name", "Renamed") && draft->set("fields.0.value", "3"));
+        QCOMPARE(told(draft->compare(theirs)->differences()[0].lostKeepingTheirs), QStringList({"Renamed=3/*", "Old=o/", "Mine=/"}));
+
+        // Shown on my side, but hidden under that name on theirs.
+        QVERIFY(draft->set("fields.0.name", "PIN") && draft->set("fields.0.value", "4"));
+        QCOMPARE(told(draft->compare(theirs)->differences()[0].lostKeepingTheirs), QStringList({"PIN=4/*", "Old=o/", "Mine=/"}));
+
+        const Edit web = edit(login());
+        QVERIFY(web->set("login.uris.0.match", 1));
+        const auto sites = web->compare(newer(login(), {}, {{"uris", QJsonArray{site("https://a.example", 0)}}}));
+        QVERIFY(sites && sites->differences().size() == 1);
+        QCOMPARE(told(sites->differences()[0].lostKeepingMine), QStringList{"https://a.example=/Base domain"});
+        QCOMPARE(told(sites->differences()[0].lostKeepingTheirs), QStringList({"https://a.example=/Host", "https://b.example=/Exact"}));
+    }
+
+    void unknownDetailsAreMentioned() {
+        const Edit draft = edit(login({{"fields", QJsonArray{with(custom("a", "1"), {{"k", 1}})}}}));
+        QVERIFY(draft->set("fields.0.value", "2"));
+        const auto all = draft->compare(newer(login(), {{"fields", QJsonArray{with(custom("a", "2"), {{"k", 2}})}}}));
+        QVERIFY(all && all->differences().size() == 1);
+        const auto difference = all->differences()[0];
+        QCOMPARE(difference.mine, QString("a: 2\nOther details differ."));
+        QCOMPARE(difference.theirs, QString("a: 2\nOther details differ."));
+        QCOMPARE(difference.lostKeepingMine.value(0).note, QString("other details differ"));
+        QCOMPARE(difference.lostKeepingTheirs.value(0).note, QString("other details differ"));
+
+        // Also beside a row that differs in words.
+        QVERIFY(draft->addRow("fields") && draft->set("fields.1.name", "b"));
+        const auto more = draft->compare(newer(login(), {{"fields", QJsonArray{with(custom("a", "2", 0), {{"k", 2}})}}}));
+        QVERIFY(more && more->differences().size() == 1);
+        QCOMPARE(more->differences()[0].mine, QString("a: 2\nb: \nOther details differ."));
+        QCOMPARE(more->differences()[0].theirs, QString("a: 2\nOther details differ."));
+    }
+
+    void itemFieldsHavePaths() {
+        QFile file(QFINDTESTDATA("../src/demo/vault.json"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QJsonArray items = QJsonDocument::fromJson(file.readAll()).object()["items"].toArray();
+        QVERIFY(!items.isEmpty());
+        QSet<QString> met;
+        for (const QJsonValue &json : items) {
+            const Item item(json.toObject());
+            const Edit draft(Draft::edit(item));
+            for (const Item::Field &field : item.fields("folder's name") + QList<Item::Field>{{"name", "", item.name()}}) {
+                const QString path = draft->pathOf(field.key);
+                QVERIFY2(!path.isEmpty(), qPrintable(field.key));
+                const QVariant value = draft->value(path);
+                QVERIFY2(value.isValid(), qPrintable(path));
+                if (path.endsWith(".linkedId"))
+                    QVERIFY(value.toInt() > 0);
+                else if (field.key == "folder")
+                    QCOMPARE(value.toString(), item.folderId());
+                else if (field.key == "login.totp")
+                    QVERIFY(!value.toString().isEmpty());
+                else
+                    QVERIFY2(value.toString() == field.value, qPrintable(path));
+                met << QString(path).replace(QRegularExpression("\\d+"), "N");
+            }
+            UNCHANGED(draft, item.json());
+        }
+        for (const char *path : {"folderId", "login.uris.N.uri", "fields.N.value", "notes", "card.number"})
+            QVERIFY2(met.contains(path), path);
+        const Edit draft = edit(login());
+        QCOMPARE(draft->pathOf("fields.2"), QString("fields.2.linkedId"));
+        QVERIFY(!draft->value("folder").isValid() && !draft->set("folder", "f-2"));
+        for (const char *key : {"", "nothing", "card.number", "fields", "login.uris", "fields.7", "login.uris.-1", "id"})
+            QCOMPARE(draft->pathOf(key), QString());
+    }
+
+    void numbersAndTextAreTheSameInRows() {
+        const auto numeric = [](const QJsonValue &value, const QJsonValue &match) {
+            return login({{"fields", QJsonArray{QJsonObject{{"name", "n"}, {"value", value}, {"type", 0}}}}},
+                         {{"uris", QJsonArray{site("https://a.example", match)}}});
+        };
+        const QJsonObject json = numeric(12, 3), theirs = newer(numeric("12", "3"));
+        const Edit draft = edit(json);
+        QVERIFY(draft->set("fields.0.name", "m") && draft->set("login.uris.0.uri", "https://m.example"));
+        QCOMPARE(paths(draft->compare(theirs)), none);
+        QVERIFY(rebased(draft, theirs, {}));
+        QCOMPARE(pairs(draft->toJson()), QStringList{"m=12"});
+        QCOMPARE(sites(draft->toJson()), QStringList{"https://m.example"});
+        QVERIFY(sameJson(QJsonArray{1}, QJsonArray{"1"}) && sameJson(1.5, "1.5") && !sameJson(1, 2) && !sameJson(true, "true"));
+        QVERIFY(!sameJson(QJsonArray{null}, QJsonArray{}) && !sameJson(QJsonArray{"a", "b"}, QJsonArray{"ab"}));
+        QVERIFY(!sameJson(QJsonObject{{"a", "1"}}, QJsonObject{{"b", "1"}}) && !sameJson(QJsonArray{1}, "1"));
+        QVERIFY(!sameJson(9007199254740993LL, 9007199254740992LL));
+    }
+
+    void numbersStoredAsTextCanBeCleared() {
+        const QJsonObject json = login({{"fields", QJsonArray{QJsonObject{{"name", "n"}, {"type", "3"}, {"linkedId", "100"}},
+                                                              QJsonObject{{"name", "h"}, {"type", "1"}, {"value", "v"}}}}},
+                                       {{"uris", QJsonArray{site("https://a.example", "3"), site("https://b.example", "host"), site("https://c.example", 2.5)}}});
+        const Edit draft = edit(json);
+        QCOMPARE(draft->value("login.uris.0.match"), QVariant(3));
+        QCOMPARE(draft->value("fields.0.linkedId"), QVariant(100));
+        QCOMPARE(draft->value("fields.0.type"), QVariant(3));
+        QVERIFY(draft->set("login.uris.0.match", 3) && draft->set("fields.0.linkedId", 100) && draft->set("fields.0.type", 3));
+        UNCHANGED(draft, json);
+        QVERIFY(draft->set("login.uris.0.match", QVariant()) && draft->set("fields.0.linkedId", QVariant()));
+        QVERIFY(own(draft->toJson())["uris"].toArray()[0].toObject()["match"].isNull());
+        QVERIFY(draft->toJson()["fields"].toArray()[0].toObject()["linkedId"].isNull());
+        // What can't be read can't be set either.
+        QVERIFY(!draft->value("login.uris.1.match").isValid());
+        for (const char *path : {"login.uris.1.match", "login.uris.2.match"})
+            QVERIFY(!draft->set(path, QVariant()) && !draft->set(path, 1));
+        QVERIFY(draft->set("fields.1.value", "w"));
+        const auto hidden = draft->compare(newer(json, {{"fields", QJsonArray{QJsonObject{{"name", "h"}, {"type", "1"}, {"value", "x"}}}}}));
+        QVERIFY(hidden && hidden->differences().value(0).secret);
+    }
+
+    void sharedOrTrashedMeanwhileIsForTheCaller() {
+        for (const char *key : {"organizationId", "deletedDate", "archivedDate"}) {
+            const Edit draft = edit(login());
+            QVERIFY(draft->set("name", "Mine"));
+            QVERIFY(rebased(draft, newer(login(), {{key, "2026-03-03"}}), {}));
+            QVERIFY(draft->dirty() && !Item(draft->toJson()).canEdit());
+        }
+    }
+
+    void aThousandRowsAreQuick() {
+        QJsonArray before;
+        for (int i = 0; i < 1000; ++i)
+            before << custom(QString("name %1").arg(i), QString("value %1").arg(i));
+        QJsonArray after = before;
+        after.prepend(custom("new", "x"));
+        for (int i = 1; i < 1000; i += 3)
+            after[i] = with(after[i].toObject(), {{"value", "changed"}});
+        const QJsonObject theirs = newer(login(), {{"fields", after}});
+        qint64 best = std::numeric_limits<qint64>::max();
+        for (int i = 0; i < 3; ++i) {
+            const Edit draft = edit(login({{"fields", before}}));
+            QVERIFY(draft->set("fields.2.value", "mine") && draft->removeRow("fields", 998));
+            QElapsedTimer timer;
+            timer.start();
+            const auto comparison = draft->compare(theirs);
+            QVERIFY(comparison && comparison->differences().isEmpty() && draft->rebase(*comparison, {}));
+            best = qMin(best, timer.elapsed());
+            QCOMPARE(draft->value("fields"), QVariant(1000));
+        }
+        QVERIFY2(best < 100, QByteArray::number(best) + " ms");
     }
 
     void randomEditsNeverLoseAnything();
 };
 
+// Random edits on both sides, against a second, plain telling of the rules. Each
+// row carries who it is: the row of the original it was, whatever became of it.
 namespace {
+
+const QStringList texts{"name", "notes", "folderId", "favorite", "login.username", "login.password", "login.totp"};
+const QStringList lists{"login.uris", "fields"};
+
+struct Known {
+    QJsonObject json;
+    int id = -1; // its row in the original
+};
+using Rows = QList<Known>;
+
+QString keyOf(const QString &list) {
+    return list == "fields" ? "name" : "uri";
+}
+QString nameOf(const Known &row, const QString &list) {
+    return row.json[keyOf(list)].toString();
+}
+QByteArray shown(QJsonObject json) { // nothing, however it is said, left out
+    for (const QString &key : json.keys())
+        if (json[key].isNull() || json[key] == QJsonValue(""))
+            json.remove(key);
+    return QJsonDocument(json).toJson(QJsonDocument::Compact);
+}
+QByteArrayList shown(const Rows &rows) {
+    QByteArrayList all;
+    for (const Known &row : rows)
+        all << shown(row.json);
+    return all;
+}
+Rows numbered(const QJsonArray &array) {
+    Rows rows;
+    for (const QJsonValue &row : array)
+        rows << Known{row.toObject(), int(rows.size())};
+    return rows;
+}
+QJsonArray arrayOf(const Rows &rows) {
+    QJsonArray array;
+    for (const Known &row : rows)
+        array << row.json;
+    return array;
+}
+QJsonValue at(const QJsonObject &json, const QString &path) {
+    return path.startsWith("login.") ? own(json)[path.mid(6)] : json[path];
+}
+QString plain(const QJsonValue &value) {
+    return value.isBool() ? (value.toBool() ? "true" : "") : value.toString();
+}
 
 struct Random {
     QRandomGenerator generator;
@@ -700,183 +981,327 @@ struct Random {
     // Some repeat, most don't.
     QString text() { return chance(25) ? QString("r%1").arg(below(3)) : QString("v%1").arg(++serial); }
     QJsonValue maybe() { return chance(15) ? null : QJsonValue(chance(10) ? QString() : text()); }
+    QString name(const QString &list) { return list == "fields" && chance(40) ? QString("n%1").arg(below(3)) : text(); }
 
-    // An unknown key travels with its row, so rows can be told apart afterwards.
-    QJsonObject row(bool isSite) {
-        QJsonObject json = isSite ? site(text(), chance(50) ? null : QJsonValue(below(6)))
-                                  : QJsonObject{{"name", chance(40) ? QString("n%1").arg(below(3)) : text()},
-                                                {"value", maybe()}, {"type", below(3)}};
+    QJsonObject row(const QString &list) {
+        QJsonObject json = list == "fields" ? QJsonObject{{"name", name(list)}, {"value", maybe()}, {"type", below(3)}}
+                                            : site(text(), chance(50) ? null : QJsonValue(below(6)));
         ++serial;
-        if (chance(50))
+        if (chance(40))
             json["unknown" + QString::number(serial)] = serial;
         return json;
     }
-    QJsonArray rows(bool isSite) {
-        QJsonArray all;
-        for (int i = below(5); i > 0; --i)
-            all << row(isSite);
-        return all;
-    }
     QJsonObject item() {
-        QJsonObject json = login({{"fields", rows(false)}, {"notes", maybe()}, {"folderId", maybe()}, {"favorite", chance(50)}},
-                                 {{"uris", rows(true)}, {"username", maybe()}, {"totp", maybe()}, {"password", maybe()}});
+        QJsonObject json = login({{"notes", maybe()}, {"folderId", maybe()}, {"favorite", chance(50)}},
+                                 {{"username", maybe()}, {"totp", maybe()}, {"password", maybe()}});
+        for (const QString &list : lists) {
+            QJsonArray rows;
+            for (int i = below(5); i > 0; --i)
+                rows << (!rows.isEmpty() && chance(20) ? rows.last().toObject() : row(list));
+            setAt(json, list, rows);
+        }
         for (const char *key : {"notes", "folderId", "fields", "favorite"})
             if (chance(10))
                 json.remove(key);
         return json;
     }
+    static void setAt(QJsonObject &json, const QString &path, const QJsonValue &value) {
+        if (!path.startsWith("login."))
+            json[path] = value;
+        else
+            json["login"] = with(own(json), {{path.mid(6), value}});
+    }
+
     // What another program might do to it.
-    QJsonArray changed(QJsonArray rows, bool isSite) {
+    Rows changed(Rows rows, const QString &list) {
         for (int i = below(4); i > 0; --i) {
-            const int what = below(4), at = rows.isEmpty() ? 0 : below(int(rows.size()));
-            if (what == 0 || rows.isEmpty()) {
-                rows.insert(at, row(isSite));
-            } else if (what == 1) {
+            const int what = below(5), at = rows.isEmpty() ? 0 : below(int(rows.size()));
+            if (what == 0 || rows.isEmpty())
+                rows.insert(at, Known{row(list), -1});
+            else if (what == 1)
                 rows.removeAt(at);
-            } else if (what == 2) {
-                const QJsonValue moved = rows.takeAt(at);
-                rows.insert(below(int(rows.size()) + 1), moved);
-            } else {
-                QJsonObject json = rows[at].toObject();
-                json[isSite ? "uri" : chance(30) ? "name" : "value"] = text();
-                rows[at] = json;
-            }
+            else if (what == 2)
+                rows.move(at, below(int(rows.size())));
+            else if (what == 3 && chance(40))
+                rows.insert(at, Known{rows[at].json, -1});
+            else
+                rows[at].json[chance(40) ? keyOf(list) : list == "fields" ? "value" : "match"] =
+                    list == "fields" || chance(50) ? QJsonValue(name(list)) : QJsonValue(below(6));
         }
+        for (Known &row : rows) // an address is never a number here, nor a match a text
+            if (list != "fields") {
+                if (!row.json["uri"].isString())
+                    row.json["uri"] = text();
+                if (row.json["match"].isString())
+                    row.json["match"] = below(6);
+            }
         return rows;
     }
     QJsonObject changed(QJsonObject json) {
         json["revisionDate"] = QString("revision %1").arg(++serial);
-        for (const char *key : {"name", "notes", "folderId"})
-            if (chance(25))
-                json[key] = maybe();
-        if (chance(25))
-            json["favorite"] = chance(50);
         ++serial;
         if (chance(30))
             json["extra" + QString::number(serial)] = serial;
-        QJsonObject part = own(json);
-        for (const char *key : {"username", "password", "totp"})
+        for (const QString &path : texts)
             if (chance(25))
-                part[key] = maybe();
-        if (chance(50))
-            part["uris"] = changed(part["uris"].toArray(), true);
-        json["login"] = part;
-        if (chance(50))
-            json["fields"] = changed(json["fields"].toArray(), false);
+                setAt(json, path, path == "favorite" ? QJsonValue(chance(50)) : maybe());
         return json;
-    }
-    void change(Draft &draft) {
-        for (const char *path : {"name", "notes", "folderId", "login.username", "login.password", "login.totp"})
-            if (chance(25))
-                draft.set(path, chance(15) ? QString() : text());
-        if (chance(25))
-            draft.set("favorite", chance(50));
-        for (const QString list : {"login.uris", "fields"}) {
-            for (int i = chance(50) ? below(4) : 0; i > 0; --i) {
-                const int count = draft.value(list).toInt(), what = below(3), at = count ? below(count) : 0;
-                if (what == 0 || !count) {
-                    draft.addRow(list);
-                    draft.set(QString("%1.%2.%3").arg(list).arg(count).arg(list == "fields" ? "name" : "uri"), text());
-                    if (list == "fields")
-                        draft.set(QString("fields.%1.value").arg(count), text());
-                } else if (what == 1) {
-                    draft.removeRow(list, at);
-                } else {
-                    draft.set(QString("%1.%2.%3").arg(list).arg(at).arg(list != "fields" ? "uri" : chance(30) ? "name" : "value"), text());
-                }
-            }
-        }
     }
 };
 
-QString plain(const QJsonValue &value) {
-    return value.isBool() ? (value.toBool() ? "true" : "") : value.toString();
+// Which row of the original each of theirs can be seen to be, whoever it really is.
+QList<int> recognised(const Rows &before, const Rows &theirs, const QString &list) {
+    const QByteArrayList old = shown(before), now = shown(theirs);
+    QStringList oldNames, newNames;
+    for (const Known &row : before)
+        oldNames << nameOf(row, list);
+    for (const Known &row : theirs)
+        newNames << nameOf(row, list);
+    QList<int> seen(theirs.size(), -1);
+    for (int i = 0; i < theirs.size(); ++i) {
+        const int nth = int(now.first(i).count(now[i]));
+        if (old.count(now[i]) == now.count(now[i]))
+            for (int j = 0, n = 0; j < old.size(); ++j)
+                if (old[j] == now[i] && n++ == nth)
+                    seen[i] = j;
+    }
+    for (int i = 0; i < theirs.size(); ++i)
+        if (const int j = int(oldNames.indexOf(newNames[i]));
+            seen[i] < 0 && j >= 0 && !seen.contains(j) && !newNames[i].isEmpty()
+            && oldNames.count(newNames[i]) == 1 && newNames.count(newNames[i]) == 1)
+            seen[i] = j;
+    return seen;
 }
-QJsonValue at(const QJsonObject &json, const QString &path) {
-    return path.startsWith("login.") ? own(json)[path.mid(6)] : json[path];
+
+struct Expected {
+    bool clash = false;
+    Rows rows = {}; // numbered as in theirs
+};
+
+Expected expected(const Rows &before, const Rows &mine, const Rows &theirs, const QString &list) {
+    const QByteArrayList old = shown(before), now = shown(theirs), my = shown(mine);
+    Rows all = theirs;
+    for (int i = 0; i < all.size(); ++i)
+        all[i].id = i;
+    if (my == old || my == now)
+        return {false, all};
+    if (now == old)
+        return {false, mine};
+
+    const Expected clash{true};
+    for (int i = 1, last = mine[0].id; i < mine.size(); last = mine[i++].id)
+        if (mine[i].id >= 0 && mine[i].id <= last)
+            return clash;
+        else if (mine[i].id >= 0 && last < 0)
+            return clash;
+
+    const QList<int> seen = recognised(before, theirs, list);
+    QSet<int> strangers;
+    for (int i = 0; i < seen.size(); ++i)
+        if (seen[i] < 0)
+            strangers << i;
+    const auto meet = [&](const QByteArray &row) {
+        for (int i = 0; i < now.size(); ++i)
+            if (strangers.contains(i) && now[i] == row)
+                return strangers.remove(i);
+        return false;
+    };
+    const auto known = [&](const Known &row) {
+        const QString name = nameOf(row, list);
+        return !name.isEmpty() && std::any_of(strangers.begin(), strangers.end(), [&](int i) { return nameOf(theirs[i], list) == name; });
+    };
+    Rows added;
+    for (int i = 0; i < mine.size(); ++i) {
+        const int id = mine[i].id;
+        if (id < 0) {
+            if (meet(my[i]))
+                continue;
+            if (known(mine[i]))
+                return clash;
+            added << mine[i];
+        } else if (my[i] != old[id]) {
+            const int there = int(seen.indexOf(id));
+            if (there < 0 ? !meet(my[i]) : now[there] != old[id] && now[there] != my[i])
+                return clash;
+            if (there >= 0 && now[there] == old[id]) {
+                if (nameOf(mine[i], list) != nameOf(before[id], list) && known(mine[i]))
+                    return clash;
+                all[there].json = mine[i].json;
+            }
+        }
+    }
+    QList<int> gone;
+    for (int id = 0; id < before.size(); ++id) {
+        if (std::any_of(mine.begin(), mine.end(), [&](const Known &row) { return row.id == id; }))
+            continue;
+        const int there = int(seen.indexOf(id));
+        if (there < 0 ? !strangers.isEmpty() : now[there] != old[id])
+            return clash;
+        gone << there;
+    }
+    all.removeIf([&](const Known &row) { return gone.contains(row.id); });
+    return {false, all + added};
 }
-QByteArray shown(const QJsonValue &row) {
-    QJsonObject json = row.toObject(); // nothing, however it is said, left out
-    for (const QString &key : json.keys())
-        if (json[key].isNull() || json[key] == QJsonValue(""))
-            json.remove(key);
-    return QJsonDocument(json).toJson(QJsonDocument::Compact);
+
+// By who the rows really are: whether one that I changed or removed was changed
+// in another way there, so that taking either without asking would be wrong.
+bool mustAsk(const Rows &before, const Rows &mine, const Rows &theirs, const QString &list) {
+    const QByteArrayList old = shown(before), now = shown(theirs), my = shown(mine);
+    if (my == old || my == now || now == old)
+        return false;
+    const QList<int> seen = recognised(before, theirs, list);
+    for (int i = 0; i < theirs.size(); ++i) {
+        const int id = theirs[i].id;
+        if (id < 0 || now[i] == old[id])
+            continue;
+        if (seen[i] != id && (seen[i] >= 0 || seen.contains(id)))
+            continue; // it looks just like another row now, which no one can tell
+        int at = -1;
+        for (int j = 0; j < mine.size(); ++j)
+            if (mine[j].id == id)
+                at = j;
+        // Not if both made the same row of it, whichever way each got there.
+        if (at < 0 ? !my.contains(now[i]) : my[at] != old[id] && !now.contains(my[at]))
+            return true;
+    }
+    return false;
 }
-QMap<QByteArray, int> counted(const QJsonValue &rows) {
-    QMap<QByteArray, int> all;
-    for (const QJsonValue &row : rows.toArray())
-        ++all[shown(row)];
-    return all;
-}
+
+struct Mine {
+    QMap<QString, QString> values;
+    QMap<QString, Rows> before, rows;
+
+    // The draft's edits, made here as well.
+    [[nodiscard]] bool change(Draft &draft, Random &random) {
+        bool ok = true;
+        for (const QString &path : texts) {
+            if (!random.chance(20))
+                continue;
+            const bool flag = path == "favorite";
+            const QString text = flag ? (random.chance(50) ? "true" : "") : random.chance(15) ? QString() : random.text();
+            ok &= draft.set(path, flag ? QVariant(!text.isEmpty()) : QVariant(text));
+            values[path] = text;
+        }
+        for (const QString &list : lists) {
+            Rows &mine = rows[list];
+            const bool field = list == "fields";
+            for (int i = random.chance(60) ? random.below(4) : 0; i > 0; --i) {
+                const int what = random.below(3);
+                int at = mine.isEmpty() ? 0 : random.below(int(mine.size()));
+                if (what == 0 || mine.isEmpty()) {
+                    at = int(mine.size());
+                    ok &= draft.addRow(list);
+                    mine << Known{field ? custom("", "") : site(""), -1};
+                } else if (what == 1) {
+                    ok &= draft.removeRow(list, at);
+                    mine.removeAt(at);
+                    settle(list);
+                    continue;
+                }
+                const QString key = what == 0 || random.chance(40) ? keyOf(list) : field ? "value" : "match";
+                const QVariant value = key == "match" ? QVariant(random.below(6)) : QVariant(random.name(list));
+                ok &= draft.set(QString("%1.%2.%3").arg(list).arg(at).arg(key), value);
+                mine[at].json[key] = QJsonValue::fromVariant(value);
+                settle(list);
+            }
+        }
+        return ok;
+    }
+    void settle(const QString &list) {
+        if (shown(rows[list]) == shown(before[list]))
+            rows[list] = before[list];
+    }
+};
 
 } // namespace
 
 void DraftTests::randomEditsNeverLoseAnything() {
     const quint32 seed = qEnvironmentVariableIntValue("DRAFT_SEED");
+    const quint32 rounds = qEnvironmentVariableIsSet("DRAFT_ROUNDS") ? qEnvironmentVariableIntValue("DRAFT_ROUNDS") : 2500;
     int merges = 0, clashes = 0;
-    for (quint32 round = 0; round < 5000; ++round) {
+    for (quint32 round = 0; round < rounds; ++round) {
         Random random{QRandomGenerator(seed + round)};
-        const QByteArray where = "round " + QByteArray::number(seed + round);
-        const QJsonObject before = random.item(), theirs = random.changed(before);
+        QJsonObject before = random.item();
         const Edit draft = edit(before);
-        random.change(*draft);
-        const QJsonObject mine = draft->toJson();
-        QVERIFY2(draft->dirty() == (mine != before), where);
+        Mine mine;
+        for (const QString &path : texts)
+            mine.values[path] = plain(at(before, path));
+        for (const QString &list : lists)
+            mine.before[list] = mine.rows[list] = numbered(at(before, list).toArray());
 
-        const QStringList differing = paths(draft->compare(theirs));
-        QStringList kept;
-        for (const QString &path : differing)
-            if (random.chance(50))
-                kept << path;
-        QVERIFY2(draft->rebase(theirs, kept), where);
-        const QJsonObject result = draft->toJson();
-        QVERIFY2(draft->compare(theirs).isEmpty(), where);
-        QVERIFY2(draft->dirty() == (result != theirs), where);
+        for (int step = 0; step < 4; ++step) {
+            const QByteArray where = "round " + QByteArray::number(seed + round) + " step " + QByteArray::number(step) + ' ';
+            QVERIFY2(mine.change(*draft, random), where);
+            QJsonObject theirs = random.changed(before);
+            QMap<QString, Rows> there;
+            for (const QString &list : lists) {
+                there[list] = random.chance(60) ? random.changed(mine.before[list], list) : mine.before[list];
+                if (!there[list].isEmpty() || at(theirs, list).isArray())
+                    Random::setAt(theirs, list, arrayOf(there[list]));
+            }
 
-        // Nothing of theirs is gone or altered, but for the paths checked below.
-        const QStringList texts{"name", "notes", "folderId", "favorite", "login.username", "login.password", "login.totp"};
-        const QStringList lists{"login.uris", "fields"};
-        for (const QString &part : {QString(), QString("login.")}) {
-            const QJsonObject from = part.isEmpty() ? theirs : own(theirs), to = part.isEmpty() ? result : own(result);
-            for (auto it = from.begin(); it != from.end(); ++it) {
-                QVERIFY2(to.contains(it.key()), where);
-                const QString path = part + it.key();
-                if (path != "login" && !texts.contains(path) && !lists.contains(path))
-                    QVERIFY2(to[it.key()] == it.value(), where);
+            QStringList differing, kept;
+            QMap<QString, Expected> outcome;
+            for (const QString &path : texts) {
+                const QString b = plain(at(before, path)), m = mine.values[path], t = plain(at(theirs, path));
+                if (m != b && t != b && m != t)
+                    differing << path;
             }
-        }
-        for (const QString &path : texts) {
-            const QString b = plain(at(before, path)), m = plain(at(mine, path)), t = plain(at(theirs, path));
-            const bool differs = m != b && t != b && m != t;
-            QVERIFY2(differing.contains(path) == differs, where + ' ' + path.toUtf8());
-            const QString expected = differs ? (kept.contains(path) ? m : t) : m != b ? m : t;
-            QVERIFY2(plain(at(result, path)) == expected, where + ' ' + path.toUtf8());
-        }
-        for (const QString &path : lists) {
-            const auto b = counted(at(before, path)), m = counted(at(mine, path)), t = counted(at(theirs, path)),
-                       r = counted(at(result, path));
-            const QByteArray what = where + ' ' + path.toUtf8();
-            if (differing.contains(path)) {
-                ++clashes;
-                QVERIFY2(at(kept.contains(path) ? mine : theirs, path).toArray() == at(result, path).toArray(), what);
-                continue;
+            for (const QString &list : lists) {
+                outcome[list] = expected(mine.before[list], mine.rows[list], there[list], list);
+                if (outcome[list].clash)
+                    differing << list;
+                QVERIFY2(outcome[list].clash || !mustAsk(mine.before[list], mine.rows[list], there[list], list), where + "model");
+                ++(outcome[list].clash ? clashes : merges);
             }
-            if (m != b && t != b)
-                ++merges;
-            // Every row is whole one of the three's, and a row either side
-            // made or changed is there. One that is gone, a side took away.
-            for (auto it = r.begin(); it != r.end(); ++it)
-                QVERIFY2(m.contains(it.key()) || t.contains(it.key()), what);
-            for (const auto &side : {m, t})
-                for (auto it = side.begin(); it != side.end(); ++it)
-                    if (it.value() > b.value(it.key()))
-                        QVERIFY2(r.value(it.key()) > 0, what);
-            for (auto it = b.begin(); it != b.end(); ++it)
-                if (m.value(it.key()) >= it.value() && t.value(it.key()) >= it.value())
-                    QVERIFY2(r.value(it.key()) >= it.value(), what);
+            const auto comparison = draft->compare(theirs);
+            QVERIFY2(comparison, where);
+            QStringList found = paths(comparison);
+            found.sort();
+            differing.sort();
+            QVERIFY2(found == differing, where + "found " + found.join(' ').toUtf8() + ", expected " + differing.join(' ').toUtf8());
+            for (const QString &path : differing)
+                if (random.chance(50))
+                    kept << path;
+            QVERIFY2(draft->rebase(*comparison, kept), where);
+            const QJsonObject result = draft->toJson();
+
+            for (const QString &path : texts) {
+                const QString b = plain(at(before, path)), m = mine.values[path], t = plain(at(theirs, path));
+                mine.values[path] = differing.contains(path) ? (kept.contains(path) ? m : t) : m != b ? m : t;
+                QVERIFY2(plain(at(result, path)) == mine.values[path], where + path.toUtf8());
+            }
+            for (const QString &list : lists) {
+                Rows rows = outcome[list].rows;
+                if (outcome[list].clash && kept.contains(list)) {
+                    const QList<int> seen = recognised(mine.before[list], there[list], list);
+                    rows = mine.rows[list];
+                    for (Known &row : rows)
+                        row.id = row.id < 0 ? -1 : int(seen.indexOf(row.id));
+                } else if (outcome[list].clash) {
+                    rows = numbered(at(theirs, list).toArray());
+                }
+                // Every row, how often, and in what order.
+                QVERIFY2(shown(numbered(at(result, list).toArray())) == shown(rows), where + list.toUtf8());
+                mine.before[list] = numbered(at(theirs, list).toArray());
+                mine.rows[list] = rows;
+                mine.settle(list);
+            }
+            // Nothing else of theirs is gone or altered.
+            for (const QString &part : {QString(), QString("login.")}) {
+                const QJsonObject from = part.isEmpty() ? theirs : own(theirs), to = part.isEmpty() ? result : own(result);
+                for (auto it = from.begin(); it != from.end(); ++it) {
+                    QVERIFY2(to.contains(it.key()), where + it.key().toUtf8());
+                    const QString path = part + it.key();
+                    if (path != "login" && !texts.contains(path) && !lists.contains(path))
+                        QVERIFY2(to[it.key()] == it.value(), where + path.toUtf8());
+                }
+            }
+            QVERIFY2(draft->dirty() == (result != theirs), where);
+            before = theirs;
         }
     }
-    QVERIFY2(merges > 100 && clashes > 100, "The random edits say too little.");
+    QVERIFY2(merges > int(rounds) && clashes > int(rounds) / 10, "The random edits say too little.");
 }
 
 QTEST_GUILESS_MAIN(DraftTests)

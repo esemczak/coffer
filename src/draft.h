@@ -7,6 +7,7 @@
 #include <QVariant>
 
 #include <array>
+#include <optional>
 
 #include "item.h"
 #include "rowmerge.h"
@@ -27,6 +28,11 @@ public:
     // Null for a type that can't be made here. The caller owns the draft.
     static Draft *create(int type, const QString &folderId);
 
+    // The path of what Item::fields() shows under `key`, as the rows are now:
+    // "folderId" for "folder", "fields.1.value" for "fields.1", or its
+    // "linkedId" if it is a linked field. Empty if there is none.
+    QString pathOf(const QString &key) const;
+
     // Text is a QString and never null, "favorite" a bool, a field's type an
     // int, and "match" and "linkedId" an int or, if unset, invalid. For a list,
     // "login.uris" or "fields", it is the number of rows. Invalid if there is
@@ -34,9 +40,9 @@ public:
     QVariant value(const QString &path) const;
     // These change nothing and return false if they can't do it: there is no
     // such path, it can't hold that value, or it is an SSH key's.
-    bool set(const QString &path, const QVariant &value);
-    bool addRow(const QString &list); // at the end
-    bool removeRow(const QString &list, int index);
+    [[nodiscard]] bool set(const QString &path, const QVariant &value);
+    [[nodiscard]] bool addRow(const QString &list); // at the end
+    [[nodiscard]] bool removeRow(const QString &list, int index);
 
     bool dirty() const;
     bool isNew() const { return m_new; }
@@ -45,18 +51,57 @@ public:
     // What must be put right before saving, as sentences to show.
     QStringList problems() const;
 
-    // What both sides changed, and not in the same way. The path may be a whole
-    // list, with a line for each row. The folder's is its id.
+    // One website or custom field, in words.
+    struct ListRow {
+        QString label, value; // a website has no value
+        QString note;         // such as "hidden", or how a website is matched
+        bool secret = false;  // the value is
+    };
+
+    // What both sides changed, and not in the same way. The folder's is its id.
+    //
+    // A list that can't be merged for certain is one difference: `mine` and
+    // `theirs` have a line for each row, and choosing a side takes all its rows
+    // and none of the other's, those no one disagrees about too. The form must
+    // say so, and show the rows that each choice loses.
     struct Difference {
         QString path, label, mine, theirs;
-        bool secret = false;
+        bool secret = false; // for a list, if any of its values is
+        bool wholeList = false;
+        QList<ListRow> lostKeepingMine;   // rows of theirs
+        QList<ListRow> lostKeepingTheirs; // rows of mine
     };
-    // `theirs` is the server's version of the same item. Empty for any other.
-    QList<Difference> compare(const QJsonObject &theirs) const;
-    // Makes `theirs` the original and keeps what was changed only here, and of
-    // the differences those in `keepMine`. The rest is theirs. For another item
-    // this changes nothing and returns false.
-    bool rebase(const QJsonObject &theirs, const QStringList &keepMine);
+
+    // The draft as it was then against one version of the server's.
+    class Comparison {
+    public:
+        // Empty if the two can be merged without asking.
+        QList<Difference> differences() const { return m_differences; }
+        QJsonObject theirs() const { return m_theirs; }
+
+    private:
+        friend class Draft;
+        QList<Difference> m_differences;
+        QJsonObject m_theirs;
+        quint64 m_state = 0; // the draft's
+        // My rows as they go into theirs, for each list that has any.
+        std::array<std::optional<QList<Row>>, 2> m_rows;
+    };
+
+    // Null if `theirs` can't be compared: it is another item or type, has no
+    // revisionDate, or holds something other than it should where this could
+    // change it. That is not "no conflict": nothing may be saved then. A draft
+    // from create() takes any item of its type, for one that turns out to have
+    // been saved.
+    [[nodiscard]] std::optional<Comparison> compare(const QJsonObject &theirs) const;
+    // Makes the compared version the original and keeps what was changed only
+    // here, and of the differences those in `keepMine`. The rest is theirs.
+    // Changes nothing and returns false if the draft was changed or rebased
+    // since, or it is another draft's: compare again, and ask again.
+    //
+    // It also takes a version that is now shared, in the trash or archived. Ask
+    // Item::canEdit() of toJson() before saving.
+    [[nodiscard]] bool rebase(const Comparison &comparison, const QStringList &keepMine);
 
 private:
     struct List {
@@ -65,7 +110,6 @@ private:
         bool changed = false;
     };
     struct Target;
-    enum class Outcome { Theirs, Mine, Merged, Differs };
 
     Draft(QJsonObject original, bool isNew);
 
@@ -73,13 +117,16 @@ private:
     Target find(const QString &path) const;
     const List *list(const QString &path) const;
     void settle(List &list);
-    Outcome outcome(const List &list, const QJsonObject &theirs, QList<Row> *merged) const;
-    QString text(const List &list, const QJsonArray &rows) const;
+    // Null if theirs will do as it is.
+    std::optional<QList<Row>> myRows(const List &list, const QJsonObject &theirs, bool *differs) const;
+    ListRow inWords(const List &list, const QJsonValue &row) const;
+    Difference listDifference(const List &list, const QString &label, const QJsonObject &theirs) const;
     bool isSameItem(const QJsonObject &theirs) const;
 
     QJsonObject m_original;
     int m_type = 0;
     bool m_new = false;
+    quint64 m_state = 0; // never the same twice, in any draft
     QMap<QString, QJsonValue> m_changes; // by path, all but the lists
     std::array<List, 2> m_lists;
 };

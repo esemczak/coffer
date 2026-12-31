@@ -9,8 +9,10 @@
 // Lists inside an item, its websites and custom fields, compared and merged row
 // by row. The rows have no ids, so what can't be told for certain is not merged.
 
-// Whether both say the same: missing, null, an empty text and an empty list or
-// object are all nothing.
+// What a value says, however it is said: equal for two that say the same.
+// Missing, null, an empty text and an empty list or object are all nothing, and
+// a number is the same as its text. Holds secrets if the value does.
+QString meaning(const QJsonValue &value);
 bool sameJson(const QJsonValue &a, const QJsonValue &b);
 
 struct Row {

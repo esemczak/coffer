@@ -1,7 +1,12 @@
 #include "draft.h"
 
 #include <QJsonArray>
+#include <QHash>
 #include <QRegularExpression>
+#include <QSet>
+
+#include <algorithm>
+#include <atomic>
 
 namespace {
 
@@ -45,6 +50,18 @@ bool sameValue(const QJsonValue &a, const QJsonValue &b) {
     if (a.isBool() || b.isBool()) // "favorite", where missing is false
         return a.toBool() == b.toBool();
     return textOf(a) == textOf(b);
+}
+
+// A website's match or a field's type, also if it came as text.
+std::optional<int> numberOf(const QJsonValue &value) {
+    bool ok = false;
+    const int number = textOf(value).toInt(&ok);
+    return ok ? std::optional(number) : std::nullopt;
+}
+
+quint64 nextState() {
+    static std::atomic<quint64> last = 0;
+    return ++last;
 }
 
 // QML sends a whole number as either kind.
@@ -111,9 +128,9 @@ struct Draft::Target {
             return json.toBool();
         case Match:
         case LinkedId:
-            return json.isDouble() ? QVariant(json.toInt()) : QVariant();
+            return numberOf(json) ? QVariant(*numberOf(json)) : QVariant();
         case FieldType:
-            return json.toInt();
+            return numberOf(json).value_or(::Text);
         case None:
             break;
         }
@@ -161,6 +178,7 @@ Draft *Draft::create(int type, const QString &folderId) {
 }
 
 void Draft::setOriginal(const QJsonObject &original) {
+    m_state = nextState();
     m_original = original;
     m_type = original.value("type").toInt();
     m_changes.clear();
@@ -202,9 +220,8 @@ Draft::Target Draft::find(const QString &path) const {
         target.row = row;
         target.key = rest[1];
         target.now = list.rows[row].json.toObject().value(target.key);
-        if (target.kind == Target::Text && !isText(target.now))
-            return {};
-        return target;
+        const bool readable = target.kind == Target::Text ? isText(target.now) : isUnset(target.now) || numberOf(target.now);
+        return readable ? target : Target();
     }
 
     if (path == "favorite") {
@@ -229,6 +246,18 @@ Draft::Target Draft::find(const QString &path) const {
     return target;
 }
 
+QString Draft::pathOf(const QString &key) const {
+    if (key == "folder")
+        return "folderId";
+    if (find(key).kind != Target::None && key != "folderId" && key != "favorite")
+        return key;
+    if (find(key + ".uri").kind != Target::None)
+        return key + ".uri";
+    if (find(key + ".value").kind == Target::None)
+        return {};
+    return key + (value(key + ".type").toInt() == Linked ? ".linkedId" : ".value");
+}
+
 QVariant Draft::value(const QString &path) const {
     if (const List *const rows = list(path))
         return int(rows->rows.size());
@@ -247,6 +276,7 @@ bool Draft::set(const QString &path, const QVariant &value) {
             m_changes.remove(path);
         else
             m_changes.insert(path, *json);
+        m_state = nextState();
         return true;
     }
 
@@ -287,6 +317,7 @@ bool Draft::removeRow(const QString &path, int index) {
 
 // Back to the original's own rows once they say the same.
 void Draft::settle(List &list) {
+    m_state = nextState();
     const QJsonValue original = at(m_original, list.path);
     list.changed = !sameJson(listOf(list.rows), original);
     if (!list.changed)
@@ -320,9 +351,12 @@ QStringList Draft::problems() const {
 }
 
 // Whether it can be compared: this item, or a new one's saved self, with
-// everything that can be changed here in its usual form.
+// a revision to save against and everything that can be changed here in its
+// usual form.
 bool Draft::isSameItem(const QJsonObject &theirs) const {
     if (theirs.value("type") != m_original.value("type") || (!m_new && theirs.value("id") != m_original.value("id")))
+        return false;
+    if (theirs.value("revisionDate").toString().isEmpty())
         return false;
     const Draft other(theirs, false);
     if (!other.list("fields") || (m_type == Item::Login && !other.list("login.uris")))
@@ -334,60 +368,131 @@ bool Draft::isSameItem(const QJsonObject &theirs) const {
                        [&](const QString &path) { return other.find(path).kind != Target::None; });
 }
 
-Draft::Outcome Draft::outcome(const List &list, const QJsonObject &theirs, QList<Row> *merged) const {
-    const QJsonValue before = at(m_original, list.path), after = at(theirs, list.path);
-    if (!list.changed || sameJson(listOf(list.rows), after))
-        return Outcome::Theirs;
-    if (sameJson(before, after))
-        return Outcome::Mine;
-    if (const auto rows = mergeRows(before.toArray(), list.rows, after.toArray(), list.key)) {
-        *merged = *rows;
-        return Outcome::Merged;
+std::optional<QList<Row>> Draft::myRows(const List &list, const QJsonObject &theirs, bool *differs) const {
+    const QJsonValue there = at(theirs, list.path);
+    if (!list.changed || sameJson(listOf(list.rows), there))
+        return std::nullopt;
+    const QJsonArray before = at(m_original, list.path).toArray(), after = there.toArray();
+    QList<Row> rows = list.rows;
+    if (sameJson(before, after)) {
+        for (Row &row : rows)
+            if (row.from >= 0)
+                row.json = withMyChanges(after[row.from], before[row.from], row.json);
+        return rows;
     }
-    return Outcome::Differs;
+    if (const auto merged = mergeRows(before, rows, after, list.key))
+        return merged;
+    *differs = true;
+    const QList<int> pairs = pairRows(before, after, list.key);
+    for (Row &row : rows)
+        row.from = row.from < 0 ? -1 : pairs[row.from];
+    return rows;
 }
 
-// A line for each row, with all that can be changed in it.
-QString Draft::text(const List &list, const QJsonArray &rows) const {
-    QStringList lines;
-    for (const QJsonValue &value : rows) {
-        const QJsonObject row = value.toObject();
-        QString line, note;
-        if (list.path == "fields") {
-            const QString name = row.value("name").toString();
-            line = (name.isEmpty() ? tr("Custom field") : name) + ": ";
-            switch (row.value("type").toInt()) {
-            case Linked: {
-                const auto shown = Item({{"type", m_type}, {"fields", QJsonArray{row}}}).fields();
-                line += shown.isEmpty() ? QString() : shown[0].value;
-                note = tr("linked");
-                break;
+Draft::ListRow Draft::inWords(const List &list, const QJsonValue &json) const {
+    const QJsonObject row = json.toObject();
+    if (list.path != "fields") {
+        const QStringList matches{tr("Base domain"), tr("Host"), tr("Starts with"),
+                                  tr("Exact"), tr("Regular expression"), tr("Never")};
+        return {textOf(row.value("uri")), {}, matches.value(numberOf(row.value("match")).value_or(-1))};
+    }
+    const QString name = textOf(row.value("name"));
+    ListRow words{name.isEmpty() ? tr("Custom field") : name, textOf(row.value("value")), {}};
+    switch (numberOf(row.value("type")).value_or(Text)) {
+    case Hidden:
+        words.note = tr("hidden");
+        break;
+    case Checkbox:
+        words.note = tr("checkbox");
+        break;
+    case Linked: {
+        const QJsonObject link{{"type", Linked}, {"linkedId", numberOf(row.value("linkedId")).value_or(0)}};
+        const auto shown = Item({{"type", m_type}, {"fields", QJsonArray{link}}}).fields();
+        words.value = shown.isEmpty() ? QString() : shown[0].value;
+        words.note = tr("linked");
+    }
+    }
+    return words;
+}
+
+Draft::Difference Draft::listDifference(const List &list, const QString &label, const QJsonObject &theirs) const {
+    const bool fields = list.path == "fields", asks = Item(m_original).reprompt() || Item(theirs).reprompt();
+    const QJsonArray before = at(m_original, list.path).toArray(), mine = listOf(list.rows),
+                     after = at(theirs, list.path).toArray();
+    const auto typeOf = [](const QJsonValue &row) { return numberOf(row.toObject().value("type")).value_or(Text); };
+
+    // What is hidden anywhere is secret on both sides, by its name or its value.
+    QSet<QString> hiddenNames, hiddenValues;
+    bool anyHidden = false;
+    if (fields) {
+        for (const QJsonArray &rows : {before, mine, after}) {
+            for (const QJsonValue &row : rows) {
+                if (typeOf(row) != Hidden)
+                    continue;
+                anyHidden = true;
+                hiddenNames << textOf(row.toObject().value("name"));
+                hiddenValues << textOf(row.toObject().value("value"));
             }
-            case Hidden:
-                note = tr("hidden");
-                [[fallthrough]];
-            default:
-                line += textOf(row.value("value"));
-                if (row.value("type").toInt() == Checkbox)
-                    note = tr("checkbox");
-            }
-        } else {
-            const QStringList matches{tr("Base domain"), tr("Host"), tr("Starts with"),
-                                      tr("Exact"), tr("Regular expression"), tr("Never")};
-            line = textOf(row.value("uri"));
-            note = matches.value(row.value("match").toInt(-1));
         }
-        lines << (note.isEmpty() ? line : line + " (" + note + ')');
+        hiddenValues.remove({});
     }
-    return lines.join('\n');
+    struct Side {
+        QList<ListRow> rows;
+        QStringList lines, meanings;
+        QHash<QString, int> left; // how many of each row the other hasn't matched
+    };
+    const auto read = [&](const QJsonArray &rows) {
+        Side side;
+        for (const QJsonValue &json : rows) {
+            ListRow row = inWords(list, json);
+            row.secret = fields && typeOf(json) != Linked
+                         && (asks || typeOf(json) == Hidden || hiddenNames.contains(textOf(json.toObject().value("name")))
+                             || hiddenValues.contains(row.value));
+            side.lines << row.label + (fields ? ": " + row.value : QString()) + (row.note.isEmpty() ? QString() : " (" + row.note + ')');
+            side.meanings << meaning(json);
+            ++side.left[side.meanings.last()];
+            side.rows << row;
+        }
+        return side;
+    };
+    const Side ours = read(mine), others = read(after);
+
+    // The rows of `from` that `to` lacks. One that reads the same there differs
+    // in something the words don't say.
+    bool unsaid = ours.lines == others.lines;
+    const auto lost = [&](const Side &from, const Side &to) {
+        QHash<QString, int> left = to.left;
+        const QSet<QString> lines(to.lines.begin(), to.lines.end());
+        QList<ListRow> all;
+        for (qsizetype i = 0; i < from.rows.size(); ++i) {
+            if (int &count = left[from.meanings[i]]; count > 0) {
+                --count;
+                continue;
+            }
+            ListRow row = from.rows[i];
+            if (lines.contains(from.lines[i]) && !to.left.contains(from.meanings[i])) {
+                unsaid = true;
+                row.note += (row.note.isEmpty() ? "" : ", ") + tr("other details differ");
+            }
+            all << row;
+        }
+        return all;
+    };
+    Difference difference{list.path, label, {}, {}, fields && (asks || anyHidden), true, lost(others, ours), lost(ours, others)};
+    const QStringList more = unsaid ? QStringList{tr("Other details differ.")} : QStringList();
+    difference.mine = (ours.lines + more).join('\n');
+    difference.theirs = (others.lines + more).join('\n');
+    return difference;
 }
 
-QList<Draft::Difference> Draft::compare(const QJsonObject &theirs) const {
+std::optional<Draft::Comparison> Draft::compare(const QJsonObject &theirs) const {
     if (!isSameItem(theirs))
-        return {};
+        return std::nullopt;
+    Comparison result;
+    result.m_theirs = theirs;
+    result.m_state = m_state;
     const bool asks = Item(m_original).reprompt() || Item(theirs).reprompt();
 
-    QList<Difference> all;
     const auto compareValue = [&](const QString &path, const QString &label, bool secret) {
         const auto mine = m_changes.constFind(path);
         const QJsonValue before = at(m_original, path), after = at(theirs, path);
@@ -396,20 +501,16 @@ QList<Draft::Difference> Draft::compare(const QJsonObject &theirs) const {
         const auto shown = [&](const QJsonValue &value) {
             return path != "favorite" ? textOf(value) : value.toBool() ? tr("Yes") : tr("No");
         };
-        all << Difference{path, label, shown(*mine), shown(after), secret};
+        result.m_differences << Difference{path, label, shown(*mine), shown(after), secret, false, {}, {}};
     };
-    const auto compareList = [&](const List &list, const QString &label) {
-        QList<Row> merged;
-        if (list.path.isEmpty() || outcome(list, theirs, &merged) != Outcome::Differs)
+    const auto compareList = [&](size_t index, const QString &label) {
+        const List &list = m_lists[index];
+        if (list.path.isEmpty())
             return;
-        const QJsonArray before = at(m_original, list.path).toArray(), mine = listOf(list.rows),
-                         after = at(theirs, list.path).toArray();
-        const auto hidden = [](const QJsonValue &row) { return row.toObject().value("type").toInt() == Hidden; };
-        bool secret = false;
-        if (list.path == "fields")
-            for (const QJsonArray &rows : {before, mine, after})
-                secret = secret || asks || std::any_of(rows.begin(), rows.end(), hidden);
-        all << Difference{list.path, label, text(list, mine), text(list, after), secret};
+        bool differs = false;
+        result.m_rows[index] = myRows(list, theirs, &differs);
+        if (differs)
+            result.m_differences << listDifference(list, label, theirs);
     };
 
     compareValue("name", tr("Name"), false);
@@ -417,65 +518,33 @@ QList<Draft::Difference> Draft::compare(const QJsonObject &theirs) const {
     compareValue("favorite", tr("Favourite"), false);
     for (const Item::Field &field : Item::ownFields(m_type))
         compareValue(field.key, field.label, field.secret || field.key == "login.totp"); // here it is the key itself
-    compareList(m_lists[0], tr("Websites"));
-    compareList(m_lists[1], tr("Custom fields"));
+    compareList(0, tr("Websites"));
+    compareList(1, tr("Custom fields"));
     compareValue("notes", tr("Notes"), asks);
-    return all;
+    return result;
 }
 
-bool Draft::rebase(const QJsonObject &theirs, const QStringList &keepMine) {
-    if (!isSameItem(theirs))
+bool Draft::rebase(const Comparison &comparison, const QStringList &keepMine) {
+    if (comparison.m_state != m_state)
         return false;
-    QStringList dropped;
-    for (const Difference &difference : compare(theirs))
+    QSet<QString> dropped;
+    for (const Difference &difference : comparison.m_differences)
         if (!keepMine.contains(difference.path))
             dropped << difference.path;
 
     QMap<QString, QJsonValue> changes;
     for (auto it = m_changes.constBegin(); it != m_changes.constEnd(); ++it)
-        if (!dropped.contains(it.key()) && !sameValue(it.value(), at(theirs, it.key())))
+        if (!dropped.contains(it.key()) && !sameValue(it.value(), at(comparison.m_theirs, it.key())))
             changes.insert(it.key(), it.value());
 
-    std::array<std::optional<QList<Row>>, std::tuple_size_v<decltype(m_lists)>> kept;
-    for (size_t i = 0; i < m_lists.size(); ++i) {
-        const List &list = m_lists[i];
-        if (list.path.isEmpty())
-            continue;
-        const QJsonArray before = at(m_original, list.path).toArray(), after = at(theirs, list.path).toArray();
-        QList<Row> rows;
-        switch (outcome(list, theirs, &rows)) {
-        case Outcome::Theirs:
-            break;
-        case Outcome::Mine:
-            rows = list.rows;
-            for (Row &row : rows)
-                if (row.from >= 0)
-                    row.json = withMyChanges(after[row.from], before[row.from], row.json);
-            kept[i] = rows;
-            break;
-        case Outcome::Merged:
-            kept[i] = rows;
-            break;
-        case Outcome::Differs:
-            if (dropped.contains(list.path))
-                break;
-            rows = list.rows;
-            const QList<int> pairs = pairRows(before, after, list.key);
-            for (Row &row : rows)
-                row.from = row.from < 0 ? -1 : pairs[row.from];
-            kept[i] = rows;
-            break;
-        }
-    }
-
-    setOriginal(theirs);
+    setOriginal(comparison.m_theirs);
     m_changes = changes;
     for (size_t i = 0; i < m_lists.size(); ++i) {
-        if (kept[i]) {
-            m_lists[i].rows = *kept[i];
+        if (comparison.m_rows[i] && !dropped.contains(m_lists[i].path)) {
+            m_lists[i].rows = *comparison.m_rows[i];
             settle(m_lists[i]);
         }
     }
-    m_new = m_new && theirs.value("id").toString().isEmpty();
+    m_new = m_new && comparison.m_theirs.value("id").toString().isEmpty();
     return true;
 }
