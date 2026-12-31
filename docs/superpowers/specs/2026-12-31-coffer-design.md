@@ -124,7 +124,7 @@ It must work down to 360 wide. Selection, scroll position and an unsaved edit su
 | `t` / `T` | Show or hide the terminal strip / turn effects on or off |
 | `?` | All keys |
 
-**Search:** results filter while typing. `Enter` and `Esc` both leave the field, keep the results and put the keyboard in the item list. `Esc` in the list then clears the search. Search covers name, username, URLs and notes, never passwords or hidden fields.
+**Search:** results filter while typing. `Enter` and `Esc` both leave the field, keep the results and put the keyboard in the item list. `Esc` in the list then clears the search. Search covers name, username, URLs and notes, never passwords or hidden fields, nor the notes of an item with master password re-prompt.
 
 **Folders** (owner's request for search): `/` in the sidebar filters folders by name, ignoring case and accents, and shows a match's parent folders so its place is clear. `Enter` and `Esc` leave the field as in item search; `Enter` in the list then opens the folder, and `Esc` clears. The folder list in `m` filters the same way, starts in its text field, and offers "No folder" and, when nothing has that exact name, "Create". Bitwarden stores a subfolder only as a name such as `Work/Servers`, so renaming a folder also renames its subfolders, one save each. If one fails, the app stops, says which were renamed, and offers to continue.
 
@@ -184,7 +184,7 @@ Rules:
 
 ## Special items (builder's calls)
 
-- **Master password re-prompt:** honoured. Showing, copying a secret, editing or deleting such an item asks for the master password first, once each time the item is opened. The check is `POST /unlock` while unlocked: a wrong password is refused and the vault stays open. On such an item the notes and every custom field with a value are secrets too, like a password: dots until shown, asked for before showing or copying, and cleared from the clipboard. Its name, username and websites are not, nor is a linked field, which only names another. If the item changes or goes away elsewhere meanwhile, an open text or question about it ends.
+- **Master password re-prompt:** honoured. Showing, copying a secret, editing or deleting such an item asks for the master password first, once each time the item is opened. The check is `POST /unlock` while unlocked: a wrong password is refused and the vault stays open. On such an item the notes and every custom field with a value are secrets too, like a password: dots until shown, asked for before showing or copying, cleared from the clipboard, and left out of search. Its name, username and websites are not, nor is a linked field, which only names another. If the item changes or goes away elsewhere meanwhile, an open text or question about it ends. The question's panel then stays without its field, says why, and takes every key until Enter or Esc closes it, so the rest of a password never becomes commands.
 - **Archived items:** left out of All items and shown under an Archive entry, which appears only if there are any. They can be viewed and copied. Archiving is not in the first version.
 - **Nested folders:** Bitwarden stores nesting in the name (`Work/Servers`). They are shown indented, without collapsing. Renaming or deleting affects only that folder, and the app says so if it has subfolders.
 

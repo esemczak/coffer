@@ -81,6 +81,7 @@
   "Enter the client ID and the client secret.": "Enter the client ID and the client secret.",
   "Enter the code from your authenticator app, your email or your YubiKey.": "Enter the code from your authenticator app, your email or your YubiKey.",
   "Enter the server's address.": "Enter the server's address.",
+  "Enter or Esc to close": "Enter or Esc to close",
   "Enter to go on, Esc to leave it": "Enter to go on, Esc to leave it",
   "Enter your email and master password.": "Enter your email and master password.",
   "Expiry month": "Expiry month",

@@ -17,7 +17,7 @@ Item {
     // search field, tells the Browser, so the two agree.
     readonly property Item keyboardAt: {
         if (browser.asking)
-            return ask.input
+            return browser.askOver ? ask : ask.input
         if (browser.helping)
             return help
         if (browser.textKey !== "" && details.text)

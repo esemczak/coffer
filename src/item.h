@@ -44,7 +44,8 @@ public:
     // secret too.
     QList<Field> fields(const QString &folderName = {}) const;
 
-    // What a search looks in: name, username, websites and notes.
+    // What a search looks in: name, username, websites and notes. Never what is
+    // secret, as the notes are on an item that asks for the password again.
     QString searchText() const;
 
     const QJsonObject &json() const { return m_json; }

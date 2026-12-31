@@ -5,6 +5,7 @@ namespace {
 const auto Items = ListKeys::Items, Details = ListKeys::Details;
 const QString dots = QString::fromUtf8("••••••••••••");
 const QString gone = "The item is no longer here.";
+const QString again = "The item was changed. Try again.";
 const QString changed = "The item was changed, so its text was closed.";
 
 QJsonObject custom(const QString &name, const QString &value, int type) {
@@ -65,6 +66,41 @@ private:
         type("invented");
         press(Qt::Key_Return);
         settle();
+    }
+    // The panel says why the question ended, and takes every key, so the rest of
+    // a password being typed is no command. Then `key` closes it.
+    void endedSaying(const QString &why, int key = Qt::Key_Escape) {
+        const auto over = [&] {
+            QVERIFY(shown("askPanel"));
+            QVERIFY(!shown("askPassword"));
+            QCOMPARE(text("askMessage"), why);
+            QCOMPARE(text("askPassword"), QString());
+            QVERIFY(!item("askPasswordInput")->property("canUndo").toBool());
+            QVERIFY(item("askPanel")->hasActiveFocus());
+        };
+        over();
+        const QString id = browser()->item()->id();
+        const int unlocks = calls("/unlock");
+        clearClip();
+        type("yp/secretrest?Qj gfgX");
+        press(Qt::Key_Tab);
+        press(Qt::Key_Down);
+        press(Qt::Key_Backspace);
+        press(Qt::Key_Z, Qt::ControlModifier);
+        repeat(Qt::Key_Return, "\r"); // still down from before
+        settle();
+        over();
+        QVERIFY(!anywhere("secretrest") && !anywhere("abc"));
+        QCOMPARE(clip(), QString("before"));
+        QCOMPARE(browser()->search(), QString());
+        QCOMPARE(browser()->item()->id(), id);
+        QCOMPARE(calls("/unlock"), unlocks);
+        QVERIFY(m_window->isVisible() && !browser()->helping());
+        press(key);
+        QVERIFY(!shown("askPanel"));
+        QVERIFY(!browser()->asking());
+        QVERIFY(browser()->idle());
+        QCOMPARE(calls("/unlock"), unlocks);
     }
     // Nothing of the one item's or the other's was given away.
     void nothingOut() {
@@ -165,18 +201,72 @@ private slots:
         } else {
             type(keys);
             QVERIFY(browser()->asking());
-            type("invented");
+            type("abc");
             syncTo({other(asks)});
         }
-        QVERIFY(!browser()->asking());
-        QVERIFY(!shown("askPanel"));
-        QCOMPARE(text("askPassword"), QString());
-        QCOMPARE(message(), gone);
+        endedSaying(gone, sent ? Qt::Key_Return : Qt::Key_Escape);
         QCOMPARE(browser()->item()->id(), QString("b"));
         QVERIFY(browser()->item()->needsPassword());
-        type("invented"); // and is no answer now
         nothingOut();
         QVERIFY(!anywhere("note-B"));
+        QVERIFY(item("itemsPane")->hasActiveFocus());
+        // The next question is a new one.
+        type("yp");
+        QVERIFY(shown("askPassword"));
+        QCOMPARE(text("askMessage"), QString());
+        answer();
+        QCOMPARE(clip(), QString("pw-BBB"));
+    }
+
+    void lockClosesWhatIsLeftOfAQuestion() {
+        open({one(asks), other(asks)});
+        select("a");
+        type("yp");
+        type("abc");
+        syncTo({other(asks)});
+        QVERIFY(shown("askPanel"));
+        press(Qt::Key_L, Qt::ControlModifier);
+        QCOMPARE(m_backend->session()->state(), Session::Locked);
+        QVERIFY(!shown("askPanel"));
+        QVERIFY(!browser()->asking());
+        QVERIFY(!anywhere("no longer here"));
+    }
+
+    // All websites have the same label, so only the address tells them apart.
+    void questionEndsWithItsWebsite_data() {
+        QTest::addColumn<QStringList>("after");
+        QTest::addColumn<bool>("ends");
+        const QString first = "https://a.example", second = "https://second.example";
+        QTest::newRow("swapped") << QStringList{second, first} << true;
+        QTest::newRow("changed") << QStringList{first, "https://new.example"} << true;
+        QTest::newRow("removed") << QStringList{first} << true;
+        QTest::newRow("another one changed") << QStringList{"https://new.example", second} << false;
+    }
+
+    void questionEndsWithItsWebsite() {
+        QFETCH(QStringList, after);
+        QFETCH(bool, ends);
+        const auto with = [](const QStringList &sites) {
+            QJsonArray uris;
+            for (const QString &site : sites)
+                uris << Fake::site(site);
+            auto item = one(asks);
+            item["login"] = QJsonObject{{"password", "pw-AAA"}, {"uris", uris}};
+            return item;
+        };
+        open({with({"https://a.example", "https://second.example"}), other()});
+        selectField("a", "login.uris.1");
+        type("gX");
+        QVERIFY(browser()->asking());
+        syncTo({with(after), other()});
+        if (ends) {
+            endedSaying(again);
+            nothingOut();
+            QVERIFY(browser()->item()->needsPassword());
+        } else {
+            answer();
+            QCOMPARE(m_opened, QList<QUrl>{QUrl("https://second.example")});
+        }
     }
 
     // Whatever opened another item: permission is for the one asked about.
@@ -219,9 +309,7 @@ private slots:
         type("yy");
         QVERIFY(browser()->asking());
         syncTo({one({{"reprompt", 1}, {"fields", QJsonArray{key}}}), other()});
-        QVERIFY(!browser()->asking());
-        QVERIFY(browser()->refused());
-        QCOMPARE(clip(), QString("before"));
+        endedSaying(again);
         QVERIFY(browser()->item()->needsPassword());
     }
 
