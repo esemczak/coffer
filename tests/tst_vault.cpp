@@ -320,6 +320,21 @@ private slots:
         QCOMPARE(v.vault.visibleIds(), QStringList{"a"});
     }
 
+    void anEmptiedArchiveLeavesItsFilter() {
+        const QJsonObject archived{{"archivedDate", "2026-01-01"}};
+        Loaded v({{login("a", "A"), thing(Item::Card, "b", "B")}, {}, {},
+                  {login("r", "R", archived), login("s", "S", archived)}});
+        v.vault.setFilter({Filter::Archive, {}, Item::Login});
+        answer(v.api, {{login("a", "A"), thing(Item::Card, "b", "B")}, {}, {}, {thing(Item::Card, "s", "S", archived)}});
+        QVERIFY(v.load());
+        // One is left, if not of this type, so the sidebar still has the entry.
+        QVERIFY(v.vault.filter() == Filter({Filter::Archive, {}, Item::Login}));
+        answer(v.api, {{login("a", "A"), thing(Item::Card, "b", "B")}});
+        QVERIFY(v.load());
+        QVERIFY(v.vault.filter() == Filter({Filter::All, {}, Item::Login}));
+        QCOMPARE(v.vault.visibleIds(), QStringList{"a"});
+    }
+
     // Search
 
     void searchMatchesNameUserUrlNotes() {
@@ -365,13 +380,20 @@ private slots:
 
     void wholeVaultIgnoresFilter() {
         Loaded v({{login("a", "Acme one", {{"folderId", "f"}}), login("b", "Acme two")}, {folder("f", "Work")},
-                  {login("t", "Acme old", {{"deletedDate", "2026-01-01"}})}});
+                  {login("t", "Acme old", {{"deletedDate", "2026-01-01"}}),
+                   thing(Item::Card, "u", "Acme card", {{"deletedDate", "2026-01-01"}})},
+                  {login("r", "Acme kept", {{"archivedDate", "2026-01-01"}})}});
         v.vault.setFilter({Filter::Folder, "f"});
         QCOMPARE(v.found("acme"), QStringList{"a"});
-        QCOMPARE(v.found("acme", true), QStringList({"a", "b", "t"}));
-        QCOMPARE(v.shown(v.vault.items(), "t", "trashed"), QVariant(true));
+        QCOMPARE(v.found("acme", true), QStringList({"a", "b", "r"}));
+        QCOMPARE(v.shown(v.vault.items(), "r", "archived"), QVariant(true));
         // With nothing to look for, the filter counts again.
         QCOMPARE(v.found("", true), QStringList{"a"});
+        // The trash is apart: searched only from within, and then alone.
+        v.vault.setFilter({Filter::Trash, {}, Item::Login});
+        QCOMPARE(v.found("acme"), QStringList{"t"});
+        QCOMPARE(v.found("acme", true), QStringList({"t", "u"}));
+        QCOMPARE(v.shown(v.vault.items(), "t", "trashed"), QVariant(true));
     }
 
     void searchIsFast() {
@@ -479,15 +501,20 @@ private slots:
         QRandomGenerator random(7);
         for (int round = 0; round < 300; ++round) {
             QList<RowModel::Row> rows;
-            QStringList wanted;
+            QStringList wanted, wantedKeys, actual;
             for (int i = 0; i < 12; ++i)
                 if (random.bounded(3))
                     rows.insert(random.bounded(rows.size() + 1), {QString(QChar('a' + i)), {random.bounded(2)}});
-            for (const auto &row : std::as_const(rows))
+            for (const auto &row : std::as_const(rows)) {
                 wanted << row.key + row.values.first().toString();
+                wantedKeys << row.key;
+            }
             model.update(rows);
             QCOMPARE(copy, wanted);
-            QCOMPARE(model.keys().size(), wanted.size());
+            for (int row = 0; row < model.rowCount(); ++row)
+                actual << text(row);
+            QCOMPARE(actual, wanted);
+            QCOMPARE(model.keys(), wantedKeys);
         }
     }
 
@@ -628,7 +655,9 @@ private slots:
                                     {"login", QJsonObject{{"username", "sam"}, {"password", "pw"}, {"totp", "SEED"},
                                                           {"uris", QJsonArray{QJsonObject{{"uri", "one.test"}},
                                                                               QJsonObject{{"uri", QJsonValue::Null}},
-                                                                              QJsonObject{{"uri", "two.test"}}}}}},
+                                                                              QJsonObject{{"uri", "two.test"}, {"match", QJsonValue::Null}},
+                                                                              QJsonObject{{"uri", "^three"}, {"match", 4}},
+                                                                              QJsonObject{{"uri", "four.test"}, {"match", 0}}}}}},
                                     {"fields", QJsonArray{QJsonObject{{"name", "Plain"}, {"value", "v0"}, {"type", 0}},
                                                           QJsonObject{{"name", "Empty"}, {"value", QJsonValue::Null}, {"type", 0}},
                                                           QJsonObject{{"name", "Hidden"}, {"value", "v2"}, {"type", 1}},
@@ -638,7 +667,8 @@ private slots:
                   {folder("f", "Work/Servers")}});
         const auto fields = v.vault.fields("a");
         QCOMPARE(summary(fields), QStringList({"login.username=sam", "login.password*=pw", "login.totp=",
-                                               "login.uris.0@=one.test", "login.uris.2@=two.test", "fields.0=v0",
+                                               "login.uris.0@=one.test", "login.uris.2@=two.test",
+                                               "login.uris.3=^three", "login.uris.4@=four.test", "fields.0=v0",
                                                "fields.2*=v2", "fields.3=true", "fields.4=Password", "folder=Work/Servers",
                                                "notes=one\ntwo"}));
         QCOMPARE(labelOf(fields, "login.password"), QString("Password"));
@@ -677,7 +707,7 @@ private slots:
     }
 
     void linkedFieldNamesItsTarget() {
-        const auto linked = [](int type, int id) {
+        const auto linked = [](int type, const QJsonValue &id) {
             const auto fields = Item(thing(type, "a", "A", {{"fields", QJsonArray{QJsonObject{{"name", "L"}, {"type", 3},
                                                                                               {"linkedId", id}}}}})).fields();
             return fields.value(0).value;
@@ -687,6 +717,10 @@ private slots:
         QCOMPARE(linked(Item::Identity, 418), QString("Full name"));
         QCOMPARE(linked(Item::Identity, 416), QString("First name"));
         QCOMPARE(linked(Item::Login, 999), QString("Another field"));
+        for (const QJsonValue &id : {QJsonValue(QJsonValue::Undefined), QJsonValue(), QJsonValue("100"), QJsonValue(0)}) {
+            QCOMPARE(linked(Item::Login, id), QString("Another field"));
+            QCOMPARE(linked(Item::SshKey, id), QString("Another field"));
+        }
     }
 
     void itemKeepsItsJson() {

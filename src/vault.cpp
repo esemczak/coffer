@@ -104,7 +104,9 @@ void Vault::finish(const Loading &loading) {
         setItems(loading.lists.first(itemLists.size()));
         setFolders(loading.lists.last());
         setPlaces();
-        if (m_filter.place == Filter::Folder && !m_folderNames.contains(m_filter.folderId))
+        // The sidebar has no such entry any more.
+        if ((m_filter.place == Filter::Folder && !m_folderNames.contains(m_filter.folderId))
+            || (m_filter.place == Filter::Archive && count({Filter::Archive}) == 0))
             m_filter = {Filter::All, {}, m_filter.type};
         showItems();
         showSidebar();
@@ -278,9 +280,10 @@ void Vault::setFolderSearch(const QString &text) {
 
 void Vault::showItems() {
     const bool everywhere = m_wholeVault && !m_words.isEmpty();
+    const bool inTrash = m_filter.place == Filter::Trash;
     QList<RowModel::Row> rows;
     for (const Entry &entry : std::as_const(m_entries))
-        if ((everywhere || matches(entry.item, m_filter)) && hasAll(entry.folded, m_words))
+        if ((everywhere ? entry.item.trashed() == inTrash : matches(entry.item, m_filter)) && hasAll(entry.folded, m_words))
             rows << entry.row;
     m_items.update(rows);
 }

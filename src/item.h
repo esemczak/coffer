@@ -17,7 +17,7 @@ public:
         QString label;
         QString value;
         bool secret = false;
-        bool url = false; // a login's website, which can also be a rule to match one, see its "match"
+        bool url = false; // a login's website, unless it is a regular expression to match one
     };
 
     explicit Item(QJsonObject json);

@@ -50,8 +50,9 @@ public:
 
     Filter filter() const { return m_filter; }
     void setFilter(Filter filter);
-    // Shows only what has every word of `text`. `wholeVault` looks past the
-    // filter, in the archive and the trash too, for as long as there is a text.
+    // Shows only what has every word of `text`. While there is a text,
+    // `wholeVault` looks past the filter, in the archive too. The trash stays
+    // apart: with Trash selected that searches all of it and nothing else.
     void setSearch(const QString &text, bool wholeVault = false);
     // Shows only the folders with every word of `text`, and their parents.
     void setFolderSearch(const QString &text);

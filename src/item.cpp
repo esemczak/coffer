@@ -8,7 +8,7 @@ struct OwnField {
     const char *name; // in the type's own part of the JSON
     QString label;
     bool secret = false;
-    int linkedId = 0; // what a linked custom field calls it
+    int linkedId = 0; // what a linked custom field calls it; 0 if none can link to it
 };
 
 // The part of the JSON a type keeps its own fields in.
@@ -66,7 +66,7 @@ QList<OwnField> ownFields(int type) {
 
 QString linkedLabel(int type, int linkedId) {
     for (const OwnField &field : ownFields(type))
-        if (field.linkedId == linkedId)
+        if (linkedId != 0 && field.linkedId == linkedId)
             return field.label;
     return type == Item::Identity && linkedId == 418 ? Item::tr("Full name") : Item::tr("Another field");
 }
@@ -148,8 +148,12 @@ QList<Item::Field> Item::fields(const QString &folderName) const {
     }
     if (m_type == Login) {
         const QJsonArray uris = own["uris"].toArray();
-        for (qsizetype i = 0; i < uris.size(); ++i)
-            add({QString("login.uris.%1").arg(i), tr("Website"), uris[i].toObject().value("uri").toString(), false, true});
+        constexpr int regularExpression = 4;
+        for (qsizetype i = 0; i < uris.size(); ++i) {
+            const QJsonObject uri = uris[i].toObject();
+            add({QString("login.uris.%1").arg(i), tr("Website"), uri["uri"].toString(), false,
+                 uri["match"].toInt(-1) != regularExpression});
+        }
     }
 
     enum { Hidden = 1, Linked = 3 };
