@@ -35,7 +35,7 @@ Mono {
         }
         let shown = value.slice(0, settled)
         for (let i = settled; i < value.length; ++i)
-            shown += value[i] === " " ? " " : glyphs[Math.floor(Math.random() * glyphs.length)]
+            shown += value[i] === " " || value[i] === "\n" ? value[i] : glyphs[Math.floor(Math.random() * glyphs.length)]
         text = shown
     }
 

@@ -62,13 +62,20 @@ public:
     const Item *item(const QString &id) const;
     // The item's fields, its folder's name among them.
     QList<Item::Field> fields(const QString &id) const;
+    // What the sidebar calls this place or type, whatever the search.
+    QString name(const Filter &filter) const;
+    // Whether this row of the sidebar is one the folder search found, and not
+    // only the parent of one.
+    bool foundFolder(const QString &key) const;
     // Whatever the search.
     int count(Filter filter) const;
 
     // Roles: key (the item's id), name, subtitle, type, favourite, shared, archived, trashed.
     RowModel *items() { return &m_items; }
+    const RowModel *items() const { return &m_items; }
     // Roles: key, name, depth, filter, count.
     RowModel *sidebar() { return &m_sidebar; }
+    const RowModel *sidebar() const { return &m_sidebar; }
 
 signals:
     void changed();

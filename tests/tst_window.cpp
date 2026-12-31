@@ -35,6 +35,16 @@ QQuickItem *find(QQuickItem *from, const QString &name) {
     return nullptr;
 }
 
+ApiReply listOf(int count) {
+    QJsonArray all;
+    for (int i = 0; i < count; ++i)
+        all << QJsonObject{{"id", QString::number(i)}, {"type", 1}, {"name", QString("Item %1").arg(i)}};
+    return {ApiReply::Ok, QJsonObject{{"object", "list"}, {"data", all}}, {}};
+}
+
+const QStringList reading{"GET /list/object/items", "GET /list/object/items?archived", "GET /list/object/items?trash",
+                          "GET /list/object/items?trash&archived", "GET /list/object/folders"};
+
 class FakeIdle : public IdleWatch {
 public:
     void watch(int ms) override { watched << ms; }
@@ -136,8 +146,9 @@ private slots:
         m_theme = std::make_unique<Theme>(m_dir->path());
         m_settings = std::make_unique<Settings>(m_dir->filePath("settings.ini"));
         m_engine = std::make_unique<FakeEngine>();
-        m_engine->vault.replies["GET /list/object/items"] = {
-            ApiReply::Ok, QJsonObject{{"object", "list"}, {"data", QJsonArray{1, 2, 3}}}, {}};
+        for (const QString &list : reading)
+            m_engine->vault.replies[list] = listOf(0);
+        m_engine->vault.replies["GET /list/object/items"] = listOf(3);
         LockSignals::Sources sources;
         sources.idle = m_idle = new FakeIdle;
         sources.minuteMs = 1;
@@ -175,20 +186,25 @@ private slots:
             QVERIFY(!shown("vault"));
         }
         m_engine->vault.release(); // unlocked; the sync may take its time
-        QCOMPARE(m_engine->log.mid(2), (QStringList{"POST /unlock", "GET /list/object/items", "POST /sync"}));
+        QCOMPARE(m_engine->log.mid(2), QStringList{"POST /unlock"} + reading + QStringList{"POST /sync"});
         QTRY_COMPARE(scene(), QString("granted"));
         QVERIFY(shown("granted"));
         QVERIFY(!shown("vault"));
         QTRY_COMPARE(scene(), QString("open"));
         QVERIFY(shown("vault"));
-        m_engine->vault.release();
-        QCOMPARE(text("itemCount"), QString("3 items"));
+        const auto release = [this](int answers) {
+            while (answers--)
+                m_engine->vault.release();
+        };
+        const auto *items = m_backend->browser()->items();
+        release(5);
+        QCOMPARE(items->rowCount(), 3);
         // A sync that worked may have brought more.
-        m_engine->vault.replies["GET /list/object/items"].data = QJsonObject{{"data", QJsonArray{1, 2, 3, 4}}};
-        m_engine->vault.release();
-        QCOMPARE(m_engine->log.last(), QString("GET /list/object/items"));
-        m_engine->vault.release();
-        QCOMPARE(text("itemCount"), QString("4 items"));
+        m_engine->vault.replies["GET /list/object/items"] = listOf(4);
+        release(1);
+        QCOMPARE(m_engine->log.last(), reading.last());
+        release(5);
+        QCOMPARE(items->rowCount(), 4);
     }
 
     // The answer comes before most cells have locked.
@@ -316,7 +332,7 @@ private slots:
         // At once, before `bw` has answered; the effect is only on top.
         QCOMPARE(m_engine->log, QStringList{"POST /lock"});
         QCOMPARE(m_backend->session()->state(), Session::Locked);
-        QCOMPARE(m_backend->itemCount(), -1);
+        QCOMPARE(m_backend->browser()->items()->rowCount(), 0);
         QVERIFY(!shown("vault"));
         QVERIFY(shown("lockEffect"));
         type("n"); // already into the field
@@ -360,9 +376,8 @@ private slots:
         m_engine->vault.release();
         m_settings->setIdleMinutes(9);
         QCOMPARE(m_idle->watched, (QList<int>{7, 9}));
-        m_engine->vault.release();
-        m_engine->vault.release();
-        m_engine->vault.release();
+        while (!m_engine->vault.waiting.isEmpty())
+            m_engine->vault.release();
         m_engine->log.clear();
         emit m_idle->idle();
         QCOMPARE(m_backend->session()->state(), Session::Locked);

@@ -1,16 +1,11 @@
 #include "backend.h"
 
-#include <QJsonArray>
-#include <QJsonObject>
-#include <QPointer>
-
 #include <utility>
 
 #include "locksignals.h"
-#include "vaultapi.h"
 
 Backend::Backend(Engine *engine, LockSignals *signalsToLock, Settings *settings, QObject *parent)
-    : QObject(parent), m_engine(engine), m_settings(settings), m_session(engine) {
+    : QObject(parent), m_settings(settings), m_session(engine), m_browser(engine->api(), &m_session, settings) {
     m_quitLimit.setSingleShot(true);
     m_quitLimit.setInterval(3000);
     connect(&m_quitLimit, &QTimer::timeout, this, &Backend::finish);
@@ -26,20 +21,6 @@ Backend::Backend(Engine *engine, LockSignals *signalsToLock, Settings *settings,
         settings->setServer(server);
         settings->setEmail(email);
     });
-    connect(&m_session, &Session::aboutToLock, this, [this] { setItemCount(-1); });
-    connect(&m_session, &Session::stateChanged, this, [this] {
-        if (m_session.state() == Session::Unlocked)
-            countItems();
-    });
-    connect(&m_session, &Session::synced, this, &Backend::countItems);
-}
-
-void Backend::countItems() {
-    m_engine->api()->call("GET", "/list/object/items", std::nullopt,
-                          [self = QPointer<Backend>(this)](const ApiReply &reply) {
-                              if (self && self->m_session.state() == Session::Unlocked && reply.kind == ApiReply::Ok)
-                                  self->setItemCount(int(reply.data["data"].toArray().size()));
-                          });
 }
 
 void Backend::lock(bool calmly) {
@@ -47,13 +28,6 @@ void Backend::lock(bool calmly) {
     m_session.lock();
     if (open)
         emit locked(calmly);
-}
-
-void Backend::setItemCount(int count) {
-    if (m_itemCount == count)
-        return;
-    m_itemCount = count;
-    emit itemCountChanged();
 }
 
 void Backend::quit() {

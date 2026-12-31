@@ -201,18 +201,18 @@ void VimField::press(int key, Qt::KeyboardModifiers modifiers, const QString &te
     // Last: whoever hears it may close this.
     switch (event) {
     case VimText::NextField:
-        emit left(1);
+        emit leaving(1);
         break;
     case VimText::PrevField:
-        emit left(-1);
+        emit leaving(-1);
         break;
     case VimText::Close:
     case VimText::Discard:
-        emit left(0);
+        emit leaving(0);
         break;
     case VimText::Unhandled:
         if (key == Qt::Key_Escape)
-            emit left(0);
+            emit leaving(0);
         break;
     default:
         break;

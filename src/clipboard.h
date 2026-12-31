@@ -20,6 +20,9 @@ class Clipboard : public QObject {
 public:
     explicit Clipboard(int delay = 30000, QObject *parent = nullptr); // in ms
 
+    // For tests: how long a secret copied from now on stays, in ms.
+    void setDelay(int delay) { m_delay = delay; }
+
     // Both copy the text exactly as it is, and do nothing if it is empty.
     void copySecret(const QString &text);
     void copyPlain(const QString &text);
@@ -36,7 +39,7 @@ private:
     void tick();
     void setSecondsLeft(int seconds);
 
-    const int m_delay;
+    int m_delay;
     QPointer<QMimeData> m_secret;
     QDeadlineTimer m_deadline;
     QTimer m_timer;

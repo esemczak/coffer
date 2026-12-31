@@ -1,0 +1,112 @@
+import QtQuick
+
+// The last line of the window: what the last key did, what is wrong, or which
+// keys there are; and how long a copied secret stays on the clipboard.
+Rectangle {
+    id: bar
+
+    property Item text: null // the open text, or null
+    property bool narrow
+    readonly property var browser: backend.browser
+    readonly property int seconds: browser.clipboard.secondsLeft
+    readonly property string said: text && text.message !== "" ? text.message : browser.message
+
+    implicitHeight: Math.max(26, middle.height + 10)
+    color: theme.deep
+
+    function modeName(mode) {
+        switch (mode) {
+        case "insert": return qsTr("INSERT")
+        case "visual": return qsTr("VISUAL")
+        case "visualLine": return qsTr("VISUAL LINE")
+        case "command": return qsTr("COMMAND")
+        default: return qsTr("NORMAL")
+        }
+    }
+
+    Rectangle {
+        width: parent.width
+        height: 1
+        color: theme.line
+    }
+    Mono {
+        id: mode
+        objectName: "barMode"
+        anchors { left: parent.left; leftMargin: 14; top: middle.top }
+        visible: bar.text !== null
+        text: bar.text ? bar.modeName(bar.text.mode) : ""
+        color: theme.ink
+        font { pixelSize: 11; bold: true }
+    }
+    Item {
+        id: middle
+        anchors {
+            left: parent.left; leftMargin: 14 + (mode.visible ? mode.implicitWidth + 14 : 0)
+            right: parent.right; rightMargin: 14 + (aside.visible ? aside.implicitWidth + 12 : 0)
+            verticalCenter: parent.verticalCenter
+        }
+        height: childrenRect.height
+
+        component Line: Mono {
+            width: middle.width
+            font.pixelSize: 11
+            wrapMode: Text.Wrap
+            maximumLineCount: 3
+            elide: Text.ElideRight
+        }
+        Line {
+            objectName: "barPending"
+            visible: bar.browser.pending !== ""
+            text: bar.browser.pending + "…"
+            color: theme.ink
+        }
+        Line {
+            id: message
+            objectName: "barMessage"
+            visible: bar.browser.pending === "" && bar.said !== ""
+            text: bar.said
+            color: bar.browser.refused || (bar.text && bar.text.message !== "" && bar.text.mode !== "command")
+                   ? theme.alarm : theme.foreground
+            Accessible.role: Accessible.StatusBar
+        }
+        Line {
+            id: problem
+            objectName: "problem"
+            visible: bar.browser.pending === "" && bar.said === "" && text !== ""
+            text: bar.browser.problem
+            color: theme.alarm
+            Accessible.role: Accessible.AlertMessage
+        }
+        Line {
+            objectName: "barHints"
+            visible: bar.browser.pending === "" && bar.said === "" && bar.browser.problem === "" && bar.text === null
+            maximumLineCount: 1
+            wrapMode: Text.NoWrap
+            text: bar.narrow ? qsTr("? keys   / search   gf folders")
+                             : qsTr("? keys   / search   yy copy   yp password   gr show   gx open   gs sync   Ctrl+L lock")
+            color: theme.dim
+            TapHandler { onTapped: bar.browser.help(true) }
+        }
+    }
+    Mono {
+        id: aside
+        objectName: "countdown"
+        anchors { right: parent.right; rightMargin: 14; top: middle.top }
+        visible: bar.seconds > 0
+        text: {
+            const name = bar.browser.secretCopied
+            const most = bar.narrow ? 12 : 30
+            return qsTr("%1: %2 s left").arg(name.length > most ? name.slice(0, most) + "…" : name).arg(bar.seconds)
+        }
+        color: bar.seconds <= 5 ? theme.alarm : theme.ink
+        font { pixelSize: 11; bold: true }
+    }
+    Mono {
+        objectName: "syncing"
+        anchors { right: parent.right; rightMargin: 14; top: middle.top }
+        visible: bar.browser.syncing && bar.seconds === 0 && !bar.narrow && bar.said === ""
+        text: qsTr("Syncing…")
+        color: theme.dim
+        font.pixelSize: 11
+    }
+}

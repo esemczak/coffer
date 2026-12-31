@@ -42,7 +42,7 @@ private slots:
         m_window = std::make_unique<QQuickWindow>();
         m_field = new VimField(m_window->contentItem());
         connect(m_field, &VimField::yanked, this, [this](const QString &text) { m_yanked << text; });
-        connect(m_field, &VimField::left, this, [this](int towards) { m_left << towards; });
+        connect(m_field, &VimField::leaving, this, [this](int towards) { m_left << towards; });
         connect(m_field, &VimField::passwordWanted, this, [this] { ++m_passwords; });
         m_window->show();
         m_window->requestActivate();

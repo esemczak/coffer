@@ -1,0 +1,725 @@
+#include "browsefixture.h"
+
+namespace {
+
+constexpr int widths[] = {1420, 700, 460, 360};
+const auto Folders = ListKeys::Sidebar, Items = ListKeys::Items, Details = ListKeys::Details;
+
+} // namespace
+
+// Getting around: layouts, keys, searches and the mouse.
+class BrowseTests : public BrowseFixture {
+    Q_OBJECT
+
+private:
+    QStringList placeKeys() { return browser()->places()->keys(); }
+    QString place() { return placeKeys().value(browser()->placeRow()); }
+    QStringList names(RowModel *model) {
+        QStringList all;
+        for (int row = 0; row < model->rowCount(); ++row)
+            all << model->index(row).data(model->roleNames().key("name")).toString();
+        return all;
+    }
+    QStringList folderNames() { return names(browser()->places()); }
+    void wheel(const QString &over, int steps) {
+        const QPointF at = middle(item(over));
+        QWheelEvent event(at, m_window->mapToGlobal(at), {}, {0, steps * 120}, Qt::NoButton, Qt::NoModifier,
+                          Qt::NoScrollPhase, false);
+        event.setTimestamp(m_wheelTime += 1000); // without one, a list takes it for a repeat
+        QCoreApplication::sendEvent(m_window, &event);
+    }
+    qreal scroll(const QString &list) { return item(list)->property("contentY").toReal(); }
+    void serveMany() {
+        QJsonArray items;
+        for (int i = 0; i < 80; ++i)
+            items << Fake::login(QString("n%1").arg(i, 2, 10, QChar('0')), QString("Number %1").arg(i, 2, 10, QChar('0')),
+                                 {{"username", "user"}});
+        serve(items);
+    }
+
+    ulong m_wheelTime = 1000000; // later than any click
+
+private slots:
+    void initTestCase() { QQuickStyle::setStyle("Material"); }
+    void init() { start(); }
+    void cleanup() { stop(); }
+
+    void readsBeforeTheSyncAndAfter() {
+        serve(Fake::items());
+        openVault();
+        QByteArrayList paths;
+        for (const auto &call : api().calls)
+            paths << call.path;
+        const QByteArrayList reading{"/list/object/items", "/list/object/items?archived", "/list/object/items?trash",
+                                     "/list/object/items?trash&archived", "/list/object/folders"};
+        QCOMPARE(paths, QByteArrayList{"/unlock"} + reading + QByteArrayList{"/sync"} + reading);
+        QCOMPARE(browser()->items()->rowCount(), 10);
+        QCOMPARE(browser()->itemRow(), 0);
+        QCOMPARE(browser()->pane(), int(Items));
+        QVERIFY(shown("item:alpha"));
+        QVERIFY(!browser()->syncing());
+    }
+
+    void syncKeepsThePlace() {
+        serveMany();
+        openVault();
+        m_window->resize(1420, 600);
+        press(Qt::Key_Slash);
+        type("number\r");
+        type("40Gkk");
+        press(Qt::Key_L);
+        type("j");
+        const auto before = std::make_tuple(browser()->item()->id(), currentField(), browser()->pane(), browser()->search());
+        QCOMPARE(std::get<0>(before), QString("n37"));
+        const qreal at = item("item:n37")->mapToScene({0, 0}).y();
+        QVERIFY(scroll("itemsList") > 0);
+
+        QJsonArray items;
+        for (int i = 0; i < 5; ++i)
+            items << Fake::login(QString("a%1").arg(i), QString("A number %1").arg(i), {{"username", "new"}});
+        for (int i = 0; i < 80; ++i)
+            if (i != 20)
+                items << Fake::login(QString("n%1").arg(i, 2, 10, QChar('0')),
+                                     QString("Number %1").arg(i, 2, 10, QChar('0')), {{"username", "newer"}});
+        serve(items);
+        type("gs");
+        settle();
+        QCOMPARE(calls("/sync"), 2);
+        QVERIFY(!browser()->syncing());
+        QCOMPARE(browser()->items()->rowCount(), 84);
+        QCOMPARE(std::make_tuple(browser()->item()->id(), currentField(), browser()->pane(), browser()->search()), before);
+        QCOMPARE(browser()->itemRow(), 41);
+        QCOMPARE(value("login.username"), QString("newer"));
+        QCOMPARE(item("item:n37")->mapToScene({0, 0}).y(), at);
+    }
+
+    void failureSaysSoAndTriesAgain() {
+        const ApiReply no{ApiReply::Refused, {}, "raw text of bw"};
+        for (const char *path : {"items", "items?archived", "items?trash", "items?trash&archived", "folders"}) {
+            api().reply(QByteArray("GET /list/object/") + path, no); // the first reading and the second
+            api().reply(QByteArray("GET /list/object/") + path, no);
+        }
+        serve(Fake::items());
+        openVault();
+        QVERIFY(browser()->problem().contains("could not be read"));
+        QVERIFY(browser()->problem().contains("gs"));
+        QVERIFY(shown("problem"));
+        QCOMPARE(text("problem"), browser()->problem());
+        QVERIFY(shown("itemsNote"));
+        QVERIFY(!anywhere("raw text"));
+        type("gs");
+        settle();
+        QCOMPARE(browser()->items()->rowCount(), 10);
+        QCOMPARE(browser()->problem(), QString());
+        QVERIFY(!shown("problem"));
+        QVERIFY(!shown("itemsNote"));
+    }
+
+    void failedSyncKeepsWhatThereIs() {
+        serve(Fake::items());
+        openWindow();
+        api().reply("POST /sync", {ApiReply::Refused, {}, "raw"}); // after the unlock's own
+        unlock();
+        QCOMPARE(browser()->problem(), QString());
+        type("gs");
+        settle();
+        QVERIFY(browser()->problem().contains("out of date"));
+        QCOMPARE(browser()->items()->rowCount(), 10);
+        QCOMPARE(browser()->item()->id(), QString("alpha"));
+        // Only what `bw` has here can be read, but that must work without the network.
+        QCOMPARE(calls("/list/object/items"), 3);
+    }
+
+    void threeLayouts_data() {
+        QTest::addColumn<int>("width");
+        for (const int width : widths)
+            QTest::addRow("%d", width) << width;
+    }
+
+    void threeLayouts() {
+        QFETCH(int, width);
+        serve(Fake::items());
+        openVault();
+        m_window->resize(width, 700);
+        const auto visible = [&] {
+            settle();
+            return QList<bool>{shown("placesPane"), shown("itemsPane"), shown("detailsPane")};
+        };
+        const auto reach = [&](const char *name) {
+            return item(name)->mapRectToScene(QRectF(0, 0, item(name)->width(), item(name)->height()));
+        };
+        const bool wide = width >= 980, narrow = width < 580;
+        for (const int pane : {Folders, Items, Details}) {
+            browser()->goTo(pane);
+            const QList<bool> now = visible();
+            if (wide)
+                QCOMPARE(now, (QList<bool>{true, true, true}));
+            else if (narrow)
+                QCOMPARE(now, (QList<bool>{pane == Folders, pane == Items, pane == Details}));
+            else
+                QCOMPARE(now, (QList<bool>{pane == Folders, true, true}));
+            const char *names[] = {"placesPane", "itemsPane", "detailsPane"};
+            for (int i = 0; i < 3; ++i) {
+                if (!now[i])
+                    continue;
+                const QRectF at = reach(names[i]);
+                QVERIFY2(at.left() >= 0 && at.right() <= width && at.top() >= 0 && at.bottom() <= 700, names[i]);
+                QVERIFY2(at.width() >= 200 && at.height() > 500, names[i]);
+            }
+            if (narrow)
+                QCOMPARE(reach(names[pane]).width(), qreal(width));
+            checkInside(QString("%1, pane %2").arg(width).arg(pane));
+        }
+        if (!narrow)
+            QCOMPARE(reach("itemsPane").right(), reach("detailsPane").left());
+        if (wide)
+            QCOMPARE(reach("placesPane").right(), reach("itemsPane").left());
+    }
+
+    void resizeKeepsSelection() {
+        serveMany();
+        openVault();
+        m_window->resize(1420, 600);
+        type("gfG");
+        const QString trash = place();
+        QCOMPARE(trash, QString("trash"));
+        type("l");
+        type("50Glj");
+        const qreal at = scroll("itemsList");
+        for (const int width : {700, 460, 360, 460, 700, 1420}) {
+            m_window->resize(width, 600);
+            settle();
+            QCOMPARE(browser()->item()->id(), QString("n49"));
+            QCOMPARE(currentField(), QString("login.username"));
+            QCOMPARE(browser()->pane(), int(Details));
+            QCOMPARE(place(), trash);
+            QCOMPARE(scroll("itemsList"), at);
+            QVERIFY(shown("field:login.username"));
+            type("l"); // the keyboard is still there, and works
+            QCOMPARE(currentField(), QString("login.username"));
+        }
+        // An open text stays open too, with its cursor.
+        type("\rll");
+        for (const int width : {360, 700, 1420}) {
+            m_window->resize(width, 600);
+            settle();
+            QCOMPARE(browser()->textKey(), QString("login.username"));
+            QCOMPARE(item("openText")->property("cursorStart").toInt(), 2);
+            QVERIFY(item("openText")->hasActiveFocus());
+        }
+    }
+
+    void movesAndCounts() {
+        serveMany();
+        openVault();
+        m_window->resize(1420, 600);
+        type("5j");
+        QCOMPARE(browser()->itemRow(), 5);
+        type("12G");
+        QCOMPARE(browser()->itemRow(), 11);
+        type("G");
+        QCOMPARE(browser()->itemRow(), 79);
+        QTRY_VERIFY(shown("item:n79"));
+        const QRectF last = item("item:n79")->mapRectToItem(item("itemsList"), {0, 0, 10, item("item:n79")->height()});
+        QVERIFY(last.top() >= 0 && last.bottom() <= item("itemsList")->height());
+        type("jk200k");
+        QCOMPARE(browser()->itemRow(), 0);
+        press(Qt::Key_D, Qt::ControlModifier);
+        const int half = browser()->itemRow();
+        QVERIFY(half >= 3 && half < 10);
+        press(Qt::Key_PageDown);
+        QCOMPARE(browser()->itemRow(), 2 * half);
+        press(Qt::Key_U, Qt::ControlModifier);
+        QCOMPARE(browser()->itemRow(), half);
+        type("gg");
+        QCOMPARE(browser()->itemRow(), 0);
+        type("h");
+        QCOMPARE(browser()->pane(), int(Folders));
+        type("h2j");
+        QCOMPARE(browser()->placeRow(), 2);
+        type("2l");
+        QCOMPARE(browser()->pane(), int(Details));
+        type("lG");
+        QCOMPARE(currentField(), QString("login.username"));
+        press(Qt::Key_Escape);
+        QCOMPARE(browser()->pane(), int(Items));
+    }
+
+    void longNotesScroll() {
+        QStringList lines;
+        for (int i = 0; i < 200; ++i)
+            lines << QString("line %1").arg(i);
+        serve({Fake::login("one", "One", {{"username", "u"}}, {{"notes", lines.join('\n')}})});
+        openVault();
+        m_window->resize(700, 500);
+        type("lG");
+        QCOMPARE(currentField(), QString("notes"));
+        settle();
+        const qreal top = scroll("fieldsList");
+        press(Qt::Key_D, Qt::ControlModifier);
+        const qreal half = scroll("fieldsList") - top;
+        QVERIFY2(half > 100 && half < 500, qPrintable(QString::number(half)));
+        type("2");
+        press(Qt::Key_D, Qt::ControlModifier);
+        QCOMPARE(scroll("fieldsList"), top + 3 * half);
+        QCOMPARE(currentField(), QString("notes"));
+        for (int i = 0; i < 40; ++i)
+            press(Qt::Key_D, Qt::ControlModifier);
+        const qreal end = item("fieldsList")->property("contentHeight").toReal() - item("fieldsList")->height();
+        QCOMPARE(scroll("fieldsList"), end);
+        for (int i = 0; i < 60; ++i)
+            press(Qt::Key_U, Qt::ControlModifier);
+        QCOMPARE(scroll("fieldsList"), 0.0);
+        QCOMPARE(currentField(), QString("name"));
+        // Inside the text the view follows the cursor.
+        type("G\r");
+        type("G");
+        settle();
+        QCOMPARE(scroll("fieldsList"), end);
+        type("gg");
+        settle();
+        QVERIFY(scroll("fieldsList") < 200);
+    }
+
+    void searchEnterAndEscLeaveField_data() {
+        QTest::addColumn<int>("key");
+        QTest::newRow("Enter") << int(Qt::Key_Return);
+        QTest::newRow("Esc") << int(Qt::Key_Escape);
+    }
+
+    void searchEnterAndEscLeaveField() {
+        QFETCH(int, key);
+        serve(Fake::items());
+        openVault();
+        type("jj");
+        press(Qt::Key_Slash);
+        QVERIFY(browser()->searching());
+        QVERIFY(item("itemSearch")->hasActiveFocus());
+        type("e"); // filters while typing, and is no key of the lists
+        const int some = browser()->items()->rowCount();
+        QVERIFY(some < 10 && some > 1);
+        type("xamp");
+        QCOMPARE(browser()->items()->rowCount(), 4);
+        QCOMPARE(browser()->itemRow(), 0);
+        press(key);
+        QVERIFY(!browser()->searching());
+        QCOMPARE(browser()->pane(), int(Items));
+        QCOMPARE(browser()->items()->rowCount(), 4);
+        QCOMPARE(text("itemSearch"), QString("examp"));
+        type("n");
+        QCOMPARE(browser()->itemRow(), 1);
+        type("NN"); // round the end
+        QCOMPARE(browser()->itemRow(), 3);
+        const QString id = browser()->item()->id();
+        // Again, over what was typed before.
+        press(Qt::Key_Slash);
+        type("zzz");
+        QCOMPARE(browser()->items()->rowCount(), 0);
+        QVERIFY(shown("itemsNote"));
+        QCOMPARE(text("itemsNote"), QString("Nothing found."));
+        QCOMPARE(browser()->item()->id(), QString());
+        press(key);
+        press(Qt::Key_Slash);
+        type("examp");
+        press(key);
+        type("N");
+        QCOMPARE(browser()->item()->id(), id);
+        press(Qt::Key_Escape);
+        QCOMPARE(browser()->search(), QString());
+        QCOMPARE(text("itemSearch"), QString());
+        QCOMPARE(browser()->items()->rowCount(), 10);
+        QCOMPARE(browser()->item()->id(), id);
+        type("n");
+        QCOMPARE(browser()->item()->id(), id);
+        QVERIFY(browser()->refused());
+    }
+
+    void searchHereAndEverywhere() {
+        serve(Fake::items());
+        openVault();
+        type("gf");
+        for (int i = 0; i < 20 && place() != "folder:f-work"; ++i)
+            type("j");
+        type("\r");
+        QCOMPARE(browser()->pane(), int(Items));
+        QCOMPARE(browser()->openPlace(), QString("folder:f-work"));
+        QCOMPARE(browser()->items()->keys(), (QStringList{"alpha", "guarded"}));
+        press(Qt::Key_Slash);
+        type("example\r");
+        QCOMPARE(browser()->items()->keys(), (QStringList{"alpha", "guarded"}));
+        QVERIFY(!browser()->wholeVault());
+        type("lg/");
+        QVERIFY(browser()->wholeVault());
+        QVERIFY(item("itemSearch")->hasActiveFocus());
+        QCOMPARE(browser()->items()->rowCount(), 4);
+        type("me\r");
+        QVERIFY(browser()->items()->keys().contains("me"));
+        press(Qt::Key_Escape);
+        QVERIFY(!browser()->wholeVault());
+        QCOMPARE(browser()->items()->keys(), (QStringList{"alpha", "guarded"}));
+    }
+
+    void folderSearch() {
+        serve(Fake::items());
+        openVault();
+        type("gf");
+        press(Qt::Key_Slash);
+        QVERIFY(item("folderSearch")->hasActiveFocus());
+        type("serv");
+        QCOMPARE(folderNames(), (QStringList{"Work", "Servers"}));
+        QCOMPARE(place(), QString("folder:f-servers")); // and not its parent
+        QCOMPARE(browser()->openPlace(), QString("all")); // nothing is opened yet
+        press(Qt::Key_Escape);
+        QCOMPARE(browser()->pane(), int(Folders));
+        QCOMPARE(folderNames(), (QStringList{"Work", "Servers"}));
+        type("\r");
+        QCOMPARE(browser()->openPlace(), QString("folder:f-servers"));
+        QCOMPARE(browser()->items()->keys(), QStringList{"diary"});
+        type("h");
+        press(Qt::Key_Escape);
+        QVERIFY(folderNames().size() > 5);
+        QCOMPARE(place(), QString("folder:f-servers"));
+        QCOMPARE(browser()->pane(), int(Folders));
+        press(Qt::Key_Slash);
+        type("nothing like it\r");
+        QCOMPARE(browser()->placeRow(), -1);
+        QVERIFY(shown("placesNote"));
+        type("\rjGyy"); // with nothing there
+        QCOMPARE(browser()->openPlace(), QString("folder:f-servers"));
+        QCOMPARE(clip(), QString("before"));
+        press(Qt::Key_Slash);
+        type("OR\r"); // Work, and Servers under it by its full name
+        type("n");
+        QCOMPARE(place(), QString("folder:f-servers"));
+        type("n");
+        QCOMPARE(place(), QString("folder:f-work"));
+    }
+
+    void folderAndTypeTogether() {
+        serve(Fake::items(), Fake::folders(), {Fake::thing(2, "old", "Old note", {{"deletedDate", "2026-01-01"}}),
+                                              Fake::login("gone", "Gone", {}, {{"deletedDate", "2026-01-01"}})});
+        openVault();
+        const auto open = [&](const QString &key) {
+            browser()->goTo(Folders);
+            browser()->clickPlace(browser()->places()->rowOf(key));
+        };
+        open("folder:f-servers");
+        QCOMPARE(browser()->heading(), QString("Servers"));
+        open("type:1");
+        QCOMPARE(browser()->openPlace(), QString("folder:f-servers"));
+        QCOMPARE(browser()->openType(), QString("type:1"));
+        QCOMPARE(browser()->heading(), QString("Servers · Logins"));
+        QVERIFY(browser()->items()->keys().isEmpty());
+        QCOMPARE(browser()->item()->id(), QString());
+        open("type:2");
+        QCOMPARE(browser()->items()->keys(), QStringList{"diary"});
+        open("type:2"); // once more lets it go
+        QCOMPARE(browser()->openType(), QString());
+        open("type:3");
+        open("trash");
+        QCOMPARE(browser()->openType(), QString());
+        QCOMPARE(browser()->items()->keys(), (QStringList{"gone", "old"}));
+        open("type:2");
+        QCOMPARE(browser()->items()->keys(), QStringList{"old"});
+        open("all");
+        QCOMPARE(browser()->items()->rowCount(), 10);
+        QCOMPARE(browser()->heading(), QString("All items"));
+    }
+
+    void emptyPlacesSaySo() {
+        serve({});
+        openVault();
+        QCOMPARE(text("itemsNote"), QString("The vault is empty."));
+        QVERIFY(shown("detailsNote"));
+        type("lyyypgxgr\r"); // nothing to do any of it to
+        QCOMPARE(browser()->pane(), int(Items));
+        QCOMPARE(clip(), QString("before"));
+        browser()->goTo(Folders);
+        browser()->clickPlace(browser()->places()->rowOf("folder:f-home"));
+        QCOMPARE(text("itemsNote"), QString("This folder is empty."));
+        browser()->clickPlace(browser()->places()->rowOf("trash"));
+        QCOMPARE(text("itemsNote"), QString("The trash is empty."));
+        browser()->clickPlace(browser()->places()->rowOf("favourites"));
+        QCOMPARE(text("itemsNote"), QString("No items here."));
+    }
+
+    void folderDrawer() {
+        serve(Fake::items());
+        openVault();
+        m_window->resize(700, 600);
+        settle();
+        QVERIFY(!shown("placesPane"));
+        type("gf");
+        settle();
+        QVERIFY(shown("placesPane"));
+        QVERIFY(item("placesPane")->hasActiveFocus());
+        // Outside it.
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, {600, 300});
+        settle();
+        QVERIFY(!shown("placesPane"));
+        QCOMPARE(browser()->pane(), int(Items));
+        QCOMPARE(browser()->item()->id(), QString("alpha"));
+        type("gfgf");
+        QCOMPARE(browser()->pane(), int(Items));
+        type("gf");
+        press(Qt::Key_Escape);
+        QCOMPARE(browser()->pane(), int(Items));
+        click("openFoldersBack");
+        QCOMPARE(browser()->pane(), int(Folders));
+        click("place:trash");
+        QCOMPARE(browser()->pane(), int(Items));
+        QCOMPARE(browser()->openPlace(), QString("trash"));
+    }
+
+    void helpFitsSmallWindows() {
+        serve(Fake::items());
+        openVault();
+        m_window->resize(360, 420);
+        type("?");
+        settle();
+        QVERIFY(shown("help"));
+        const auto *box = item("helpBox");
+        QVERIFY(box->y() >= 0);
+        QVERIFY(box->y() + box->height() <= 420);
+        QCOMPARE(scroll("helpList"), 0.0);
+        type("jjj");
+        QVERIFY(scroll("helpList") > 0);
+        QCOMPARE(browser()->itemRow(), 0); // the list behind it waits
+        press(Qt::Key_Escape);
+        QVERIFY(!shown("help"));
+        QVERIFY(browser()->idle());
+    }
+
+    void mouseWorks() {
+        serveMany();
+        openVault();
+        m_window->resize(1420, 600);
+        click("item:n03");
+        QCOMPARE(browser()->item()->id(), QString("n03"));
+        QCOMPARE(browser()->pane(), int(Items));
+        type("j"); // and the keyboard goes on from there
+        QCOMPARE(browser()->item()->id(), QString("n04"));
+        wheel("itemsList", -3);
+        QTRY_VERIFY(scroll("itemsList") > 0);
+        QCOMPARE(browser()->item()->id(), QString("n04"));
+        wheel("itemsList", 9);
+        QTRY_COMPARE(scroll("itemsList"), 0.0);
+        settle();
+        QTest::mouseDClick(m_window, Qt::LeftButton, {}, middle(item("item:n05")));
+        QCOMPARE(browser()->item()->id(), QString("n05"));
+        QCOMPARE(browser()->pane(), int(Details));
+        click("field:login.username");
+        QCOMPARE(currentField(), QString("login.username"));
+        settle();
+        QTest::mouseDClick(m_window, Qt::LeftButton, {}, middle(item("field:login.username")));
+        QCOMPARE(browser()->textKey(), QString("login.username"));
+        // Dragging over the text selects.
+        settle();
+        auto *open = item("openText");
+        const QPoint from = open->mapToScene({1, open->height() / 2}).toPoint();
+        QTest::mousePress(m_window, Qt::LeftButton, {}, from);
+        QTest::mouseMove(m_window, from + QPoint(12, 0));
+        QTest::mouseMove(m_window, from + QPoint(20, 0));
+        QTest::mouseRelease(m_window, Qt::LeftButton, {}, from + QPoint(20, 0));
+        QCOMPARE(open->property("mode").toString(), QString("visual"));
+        QCOMPARE(open->property("selectionStart").toInt(), 0);
+        QVERIFY(open->property("selectionEnd").toInt() >= 2);
+        click("item:n06"); // closes it
+        QCOMPARE(browser()->textKey(), QString());
+        QCOMPARE(browser()->item()->id(), QString("n06"));
+        click("itemSearch");
+        QVERIFY(browser()->searching());
+        type("77");
+        QCOMPARE(browser()->items()->keys(), QStringList{"n77"});
+        click("item:n77");
+        QVERIFY(!browser()->searching());
+        type("k");
+        QCOMPARE(browser()->search(), QString("77"));
+        click("folderSearch");
+        QVERIFY(browser()->searching());
+        QCOMPARE(browser()->pane(), int(Folders));
+        click("place:type:1");
+        QCOMPARE(browser()->openType(), QString("type:1"));
+    }
+
+    // An unfinished command must not go on somewhere else.
+    void commandsEndWhenInterrupted() {
+        serve(Fake::items());
+        openVault();
+        const auto check = [&](const char *how) {
+            QCOMPARE(browser()->pending(), QString());
+            type("y");
+            QVERIFY2(clip() == "before", how);
+            press(Qt::Key_Escape);
+        };
+        type("y");
+        QCOMPARE(browser()->pending(), QString("y"));
+        click("itemsPane");
+        check("click");
+        type("y");
+        click("field:name");
+        check("click in another pane");
+        type("y");
+        QWindow other;
+        other.show();
+        other.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&other));
+        m_window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(m_window));
+        check("another window");
+        type("y");
+        m_backend->lock();
+        settle();
+        unlock();
+        check("lock");
+    }
+
+    void heldKeysOnlyMove() {
+        serve(Fake::items());
+        openVault();
+        type("j");
+        repeat(Qt::Key_J, "j");
+        repeat(Qt::Key_Down, {});
+        QCOMPARE(browser()->itemRow(), 3);
+        type("y");
+        repeat(Qt::Key_Y, "y");
+        QCOMPARE(clip(), QString("before"));
+        press(Qt::Key_Escape);
+        type("g");
+        repeat(Qt::Key_G, "g");
+        QCOMPARE(browser()->itemRow(), 3);
+        press(Qt::Key_Escape);
+        repeat(Qt::Key_Return, "\r");
+        repeat(Qt::Key_Slash, "/");
+        QCOMPARE(browser()->pane(), int(Items));
+        QVERIFY(!browser()->searching());
+    }
+
+    void editingIsNotThereYet() {
+        serve(Fake::items(), Fake::folders(), {Fake::login("gone", "Gone", {}, {{"deletedDate", "2026-01-01"}})});
+        openVault();
+        const auto say = [&](const QString &keys, const QString &expected) {
+            type("gg"); // empties the message
+            QCOMPARE(message(), QString());
+            type(keys);
+            QVERIFY2(message() == expected, qPrintable(keys + ": " + message()));
+            QVERIFY(browser()->refused());
+        };
+        const QString notYet = "Editing is not available yet.";
+        for (const int pane : {Items, Details, Folders}) {
+            browser()->goTo(pane);
+            for (const char *keys : {"o", "i", "m", "s", "dd", "u"})
+                say(keys, notYet);
+        }
+        for (const char *keys : {"O", "cw"})
+            say(keys, notYet);
+        browser()->clickPlace(browser()->places()->rowOf("trash"));
+        for (const int pane : {Items, Details}) {
+            browser()->goTo(pane);
+            say("r", notYet);
+            say("D", notYet);
+        }
+        browser()->goTo(Folders);
+        for (const char *keys : {"r", "D"})
+            say(keys, "This works on items. Press l to go to them.");
+        say("dd", notYet);
+        settle();
+        QCOMPARE(writes(), QStringList());
+        QCOMPARE(browser()->items()->keys(), QStringList{"gone"});
+    }
+
+    void helpListsTheKeys() {
+        serve(Fake::items());
+        openVault();
+        for (const int width : widths) {
+            m_window->resize(width, 460);
+            type("?");
+            settle();
+            QVERIFY(shown("help"));
+            checkInside(QString("help at %1").arg(width));
+            type("jyy"); // not for the panes behind it
+            QCOMPARE(clip(), QString("before"));
+            QCOMPARE(browser()->itemRow(), 0);
+            QVERIFY(m_window->isVisible());
+            press(Qt::Key_Escape);
+            QVERIFY(!shown("help"));
+            type("j");
+            QCOMPARE(browser()->itemRow(), 1);
+            type("k");
+        }
+    }
+
+    void effectsKeyAndQuit() {
+        serve(Fake::items());
+        openVault();
+        type("T");
+        QVERIFY(m_settings->effects());
+        type("T");
+        QVERIFY(!m_settings->effects());
+        type("yq"); // a slip, no wish to quit
+        QVERIFY(m_window->isVisible());
+        press(Qt::Key_Slash);
+        type("q");
+        QVERIFY(m_window->isVisible());
+        QCOMPARE(browser()->search(), QString("q"));
+        press(Qt::Key_Return);
+        type("q");
+        QVERIFY(!m_window->isVisible());
+    }
+
+    // Names may hold anything.
+    void oddNamesStayOnTheirLine() {
+        const QString hebrew = QString::fromUtf8("שלום עולם");
+        const QString longName = QString("long name ").repeated(1000);
+        serve({Fake::login("breaks", "\nfirst\r\nsecond\nthird", {{"username", "a\nb"}, {"password", "p\nq"}}),
+               Fake::login("hebrew", hebrew, {{"username", hebrew}}), Fake::login("long", longName, {{"username", longName}}),
+               Fake::login("markup", "<b>bold</b><img src='http://example.invalid/x'>", {{"username", "<i>x</i>"}}),
+               Fake::login("none", "", {})},
+              {Fake::folder("f1", longName), Fake::folder("f2", "a\nb"), Fake::folder("f3", hebrew)});
+        openVault();
+        for (const int width : widths) {
+            m_window->resize(width, 700);
+            for (const QString &id : browser()->items()->keys()) {
+                select(id);
+                if (width == 1420 || width == 700)
+                    checkInside(id + " " + QString::number(width));
+                auto *name = part("item:" + id, "name");
+                QCOMPARE(name->property("lineCount").toInt(), 1);
+                QVERIFY(name->height() < 30);
+                QVERIFY(!name->property("text").toString().contains('\n'));
+                QCOMPARE(item("item:" + id)->height(), item("item:hebrew")->height());
+                browser()->goTo(Details);
+                checkInside(id + " details " + QString::number(width));
+                type("yy");
+                checkInside(id + " copied " + QString::number(width));
+            }
+            browser()->goTo(Folders);
+            checkInside("folders");
+        }
+        m_window->resize(1420, 700);
+        QCOMPARE(part("item:breaks", "name")->property("text").toString(), QString("first second third"));
+        QCOMPARE(part("item:none", "name")->property("text").toString(), QString("No name"));
+        for (auto *object : everything())
+            if (object->inherits("QQuickText"))
+                QCOMPARE(object->property("textFormat").toInt(), int(Qt::PlainText));
+    }
+
+    void rowsAreSpokenOf() {
+        QAccessible::setActive(true);
+        serve(Fake::items());
+        openVault();
+        const auto name = [&](const QString &row) {
+            auto *found = QAccessible::queryAccessibleInterface(item(row));
+            return found ? found->text(QAccessible::Name) : QString("nothing");
+        };
+        QCOMPARE(name("item:alpha"), QString("Alpha, ann@example.com"));
+        QCOMPARE(name("place:folder:f-work"), QString("Work, 2"));
+        QCOMPARE(name("field:login.username"), QString("Username: ann@example.com"));
+        QAccessible::setActive(false);
+    }
+};
+
+static const bool offscreen = qputenv("QT_QPA_PLATFORM", "offscreen");
+
+QTEST_MAIN(BrowseTests)
+#include "tst_browse.moc"

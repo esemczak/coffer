@@ -1,0 +1,114 @@
+import QtQuick
+
+// The open item's fields, one under the other.
+Item {
+    id: pane
+
+    readonly property var browser: backend.browser
+    readonly property bool active: browser.pane === 2
+    property bool alone // the list is out of sight, so there is a way back
+    // The open text, or null.
+    property Item text: null
+
+    function rowAt(index) {
+        return index >= 0 ? rows.itemAt(index) : null
+    }
+
+    function scrollTo(y) {
+        list.contentY = Math.max(0, Math.min(list.contentHeight - list.height, y))
+    }
+
+    // What is higher than the pane shows its start, or as much as it can.
+    function show(top, bottom) {
+        const high = bottom - top > list.height
+        if (high ? top > list.contentY : top < list.contentY)
+            scrollTo(top)
+        else if (high ? bottom < list.contentY + list.height : bottom > list.contentY + list.height)
+            scrollTo(bottom - list.height)
+    }
+
+    function showField() {
+        const row = rowAt(browser.fieldRow)
+        if (row)
+            show(row.y, row.y + row.height)
+    }
+
+    function scrollHalf(count) {
+        scrollTo(list.contentY + count * Math.floor(list.height / 2))
+        const down = count > 0
+        const atEnd = down ? list.contentY >= list.contentHeight - list.height : list.contentY <= 0
+        if (atEnd) {
+            browser.reachField(down ? rows.count - 1 : 0)
+            return
+        }
+        // The cursor stays in sight.
+        let row = rowAt(browser.fieldRow)
+        for (let i = 0; i < rows.count && !(row && row.y < list.contentY + list.height && row.y + row.height > list.contentY); ++i) {
+            row = rowAt(i)
+            browser.reachField(i)
+        }
+    }
+
+    Keys.onPressed: event => {
+        event.accepted = activeFocus
+        if (activeFocus)
+            browser.press(event.key, event.modifiers, event.text, event.isAutoRepeat, 0)
+    }
+    Connections {
+        target: pane.browser
+        function onMoved(where) {
+            if (where > 0)
+                Qt.callLater(pane.showField) // once the rows have their places
+        }
+        function onScrolled(halfPages) { pane.scrollHalf(halfPages) }
+    }
+
+    PaneHead {
+        id: head
+        objectName: "backToItems"
+        width: parent.width
+        label: pane.browser.item.type
+        on: pane.active
+        note: pane.browser.item.note
+        back: pane.alone ? "‹" : ""
+        backName: qsTr("Back to the items")
+        onBackClicked: pane.browser.goTo(1)
+    }
+    Flickable {
+        id: list
+        objectName: "fieldsList"
+        anchors { top: head.bottom; bottom: parent.bottom; left: parent.left; right: parent.right }
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        contentHeight: column.height
+
+        Column {
+            id: column
+            width: list.width
+            Repeater {
+                id: rows
+                model: pane.browser.item.fields
+                delegate: FieldRow {
+                    id: field
+                    width: column.width
+                    onTextChanged: {
+                        if (text)
+                            pane.text = text
+                        else if (inside === false)
+                            pane.text = null
+                    }
+                    onCursorMoved: at => pane.show(y + at.y - 24, y + at.y + at.height + 24)
+                }
+            }
+        }
+    }
+    ScrollMark { of: list }
+    Mono {
+        objectName: "detailsNote"
+        anchors { top: list.top; topMargin: 18; left: parent.left; right: parent.right; margins: 20 }
+        visible: rows.count === 0
+        text: qsTr("Nothing is selected.")
+        color: theme.dim
+        wrapMode: Text.Wrap
+    }
+}

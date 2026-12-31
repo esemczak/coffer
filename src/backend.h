@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QTimer>
 
+#include "browser.h"
 #include "session.h"
 #include "settings.h"
 
@@ -13,7 +14,7 @@ class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(Session *session READ session CONSTANT)
     Q_PROPERTY(Settings *settings READ settings CONSTANT)
-    Q_PROPERTY(int itemCount READ itemCount NOTIFY itemCountChanged) // -1 while not known
+    Q_PROPERTY(Browser *browser READ browser CONSTANT)
 
 public:
     // All three must outlive this.
@@ -24,7 +25,7 @@ public:
 
     Session *session() { return &m_session; }
     Settings *settings() { return m_settings; }
-    int itemCount() const { return m_itemCount; }
+    Browser *browser() { return &m_browser; }
 
     void begin() { m_session.begin(); }
     Q_INVOKABLE void lock() { lock(true); }
@@ -32,21 +33,17 @@ public:
     Q_INVOKABLE void quit();
 
 signals:
-    void itemCountChanged();
     // The open vault was just locked. `calmly` if somebody may be watching.
     void locked(bool calmly);
     void finished();
 
 private:
     void lock(bool calmly);
-    void countItems();
-    void setItemCount(int count);
     void finish();
 
-    Engine *const m_engine;
     Settings *const m_settings;
     Session m_session;
-    int m_itemCount = -1;
+    Browser m_browser;
     QTimer m_quitLimit;
     bool m_finished = false;
 };

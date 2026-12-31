@@ -317,3 +317,16 @@ int Vault::count(Filter filter) const {
     return int(std::count_if(m_entries.begin(), m_entries.end(),
                              [&](const Entry &entry) { return matches(entry.item, filter); }));
 }
+
+QString Vault::name(const Filter &filter) const {
+    for (const Place &place : m_places)
+        if (place.row.values[2].value<Filter>() == filter)
+            return place.row.values[0].toString();
+    return {};
+}
+
+bool Vault::foundFolder(const QString &key) const {
+    return std::any_of(m_places.begin(), m_places.end(), [&](const Place &place) {
+        return place.row.key == key && place.folder && hasAll(place.folded, m_folderWords);
+    });
+}

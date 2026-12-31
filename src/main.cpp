@@ -1,5 +1,6 @@
 // Coffer: Bitwarden vault, driven from the keyboard.
 
+#include <QDesktopServices>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeyEvent>
@@ -55,10 +56,12 @@ void lookAt(QQuickWindow *window) {
                 }
             }
             // No shortcut: a key for whatever has the keyboard, or text for it.
-            const auto key = name.size() > 1 && sequence.count() == 1 ? sequence[0].key() : Qt::Key_unknown;
+            const bool named = name.size() > 1 && sequence.count() == 1;
+            const auto key = named ? sequence[0].key() : Qt::Key_unknown;
+            const auto modifiers = named ? sequence[0].keyboardModifiers() : Qt::NoModifier;
             const QString text = key == Qt::Key_unknown ? name : QString();
             for (const auto type : {QEvent::KeyPress, QEvent::KeyRelease}) {
-                QKeyEvent event(type, key, Qt::NoModifier, text);
+                QKeyEvent event(type, key, modifiers, text);
                 QCoreApplication::sendEvent(window, &event);
             }
         });
@@ -116,6 +119,7 @@ int main(int argc, char *argv[]) {
     }
     LockSignals lockSignals(demo ? LockSignals::Sources() : LockSignals::system());
     Backend backend(bw.get(), &lockSignals, &settings);
+    backend.browser()->setOpener(&QDesktopServices::openUrl);
     // The window goes first, and `bw` a moment later.
     app.setQuitOnLastWindowClosed(false);
     // exit(), as quit() would ask the window first, which refuses to close.

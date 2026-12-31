@@ -51,7 +51,7 @@ signals:
     void yanked(const QString &text);
     void flashed(int start, int end); // where that is
     void passwordWanted(); // yp, in a text that can't be changed
-    void left(int towards); // 1 to the next field, -1 to the previous, 0 to neither
+    void leaving(int towards); // 1 to the next field, -1 to the previous, 0 to neither
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;

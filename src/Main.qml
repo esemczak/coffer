@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
-import QtQuick.Layouts
 
 ApplicationWindow {
     id: win
@@ -23,23 +22,22 @@ ApplicationWindow {
     readonly property bool unlocked: backend.session.stage === "unlocked"
     readonly property bool open: unlocked && gate.scene === "open"
 
-    // Out of sight at once; the rest takes a moment, and ends the app.
+    // Another window may get the rest of a command.
+    onActiveChanged: if (!active) backend.browser.interrupt()
+
+    // Out of sight at once; the rest takes a moment, and ends the app. The
+    // clipboard goes first: a window without the keyboard may not clear it.
     onClosing: close => {
         close.accepted = false
+        backend.browser.forget()
         win.hide()
         backend.quit()
     }
 
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
-    Shortcut { sequence: "Q"; enabled: win.open; onActivated: win.close() }
+    Shortcut { sequence: "Q"; enabled: win.open && backend.browser.idle; onActivated: win.close() }
     // Also in the middle of the unlock effect.
     Shortcut { sequence: "Ctrl+L"; enabled: win.unlocking || win.unlocked; onActivated: backend.lock() }
-    Shortcut {
-        sequence: "Shift+T"
-        enabled: win.open
-        onActivated: backend.settings.effects = !backend.settings.effects
-    }
-
     Connections {
         target: backend
         function onLocked(calmly) {
@@ -55,42 +53,10 @@ ApplicationWindow {
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
 
-        // Holds the place of the vault's panes.
-        ColumnLayout {
+        VaultView {
             objectName: "vault"
-            anchors.centerIn: parent
-            width: Math.min(440, parent.width - 32)
+            anchors.fill: parent
             visible: win.open
-            spacing: 12
-
-            Decrypt {
-                Layout.fillWidth: true
-                value: win.open ? qsTr("The vault is open") : ""
-                effects: backend.settings.effects
-                font.pixelSize: 20
-                color: theme.ink
-            }
-            Mono {
-                objectName: "itemCount"
-                Layout.fillWidth: true
-                visible: backend.itemCount >= 0
-                text: qsTr("%Ln items", "", backend.itemCount)
-            }
-            Mono {
-                objectName: "offline"
-                Layout.fillWidth: true
-                visible: backend.session.offline
-                text: qsTr("Syncing failed, so this may be out of date.")
-                color: theme.alarm
-                wrapMode: Text.Wrap
-            }
-            Mono {
-                Layout.fillWidth: true
-                text: backend.settings.effects ? qsTr("Ctrl+L lock   T effects off   Q quit")
-                                               : qsTr("Ctrl+L lock   T effects on   Q quit")
-                color: theme.dim
-                wrapMode: Text.Wrap
-            }
         }
 
         Gate {

@@ -600,6 +600,13 @@ private slots:
         QCOMPARE(v.vault.sidebar()->keys(), QStringList{"folder:h"});
         v.vault.setFolderSearch("nowhere");
         QCOMPARE(v.vault.sidebar()->rowCount(), 0);
+        v.vault.setFolderSearch("serv");
+        QVERIFY(v.vault.foundFolder("folder:s"));
+        QVERIFY(!v.vault.foundFolder("folder:w")); // only its parent
+        // What a place is called, though the search hides it.
+        QCOMPARE(v.vault.name({Filter::Folder, "o"}), QString("Office"));
+        QCOMPARE(v.vault.name({Filter::Trash}), QString("Trash"));
+        QCOMPARE(v.vault.name({Filter::Folder, "gone"}), QString());
         // It outlasts a load, and clearing it brings everything back.
         v.vault.setFolderSearch("office");
         QVERIFY(v.load());

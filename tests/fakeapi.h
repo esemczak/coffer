@@ -39,7 +39,20 @@ public:
             reply = it->list.at(at);
         }
         m_pending.enqueue({std::move(done), reply});
-        QMetaObject::invokeMethod(this, [this] { answerFirst(false); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this] {
+            if (hold)
+                ++m_held;
+            else
+                answerFirst(false);
+        }, Qt::QueuedConnection);
+    }
+
+    // While set, no answer comes until release().
+    bool hold = false;
+    void release() {
+        hold = false;
+        for (; m_held > 0; --m_held)
+            answerFirst(false);
     }
 
     QList<Call> calls;
@@ -59,4 +72,5 @@ private:
 
     QHash<QByteArray, Replies> m_replies;
     QQueue<std::pair<Done, ApiReply>> m_pending;
+    int m_held = 0;
 };
