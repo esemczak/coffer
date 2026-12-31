@@ -83,6 +83,7 @@ private:
 
     void open() {
         m_backend = std::make_unique<Backend>(m_engine.get(), m_signals.get(), m_settings.get());
+        m_backend->browser()->sealed()->setWork(1024);
         m_qml = std::make_unique<QQmlApplicationEngine>();
         connect(m_qml.get(), &QQmlEngine::warnings, this, [this](const QList<QQmlError> &errors) {
             for (const auto &error : errors)

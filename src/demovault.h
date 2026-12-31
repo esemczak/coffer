@@ -24,6 +24,8 @@ public:
     void changeElsewhere(const QString &id, const QJsonObject &fields);
     // For tests: carries out the next change, and then answers Unknown.
     void loseNextAnswer() { m_losing = true; }
+    // For tests: answers Unknown to the next change, and doesn't carry it out.
+    void loseNextChange() { m_dropping = true; }
 
 private:
     struct Contents {
@@ -45,5 +47,5 @@ private:
     QTimer m_timer;
     QQueue<Request> m_waiting;
     Contents m_server, m_here;
-    bool m_open = false, m_losing = false;
+    bool m_open = false, m_losing = false, m_dropping = false;
 };

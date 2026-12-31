@@ -82,6 +82,15 @@ public:
     void leave(Then then);
     // The draft was rebased, other than during a save: its rows are others now.
     void rebased();
+    // The form as it has to come back after a lock, readable: the draft, the
+    // row, the cursor's place in its text, and what is known of each row. A
+    // save under way must be over, or it counts as failed.
+    QJsonObject store();
+    // Opens that form again, in normal mode and with the secrets hidden. Null
+    // if a form is open, or this isn't one.
+    Draft *restore(const QJsonObject &stored);
+    // Shown until something is changed or saved.
+    void setProblem(const QString &problem);
     // Without asking, for locking and quitting.
     void forget();
 
@@ -141,7 +150,7 @@ private:
         QVariant link;       // what it was linked to, before it became another kind
     };
 
-    void open(std::shared_ptr<Draft> draft, const QString &path);
+    void open(std::shared_ptr<Draft> draft, const QString &path, const QJsonObject &stored = {});
     void close();
     void closeAndGoOn(); // with what waited for that
     void update();

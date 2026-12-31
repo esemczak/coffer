@@ -28,6 +28,10 @@ public:
     // For tests: how long `bw` may take to confirm a lock before it is ended.
     void setLockLimit(int ms) { m_lockLimitMs = ms; }
 
+    // Gets the master password of each unlock as it is sent, for a key made from
+    // it. It must not keep it. Not a signal, as QML could listen to that.
+    void setPasswordUse(std::function<void(const QString &)> use) { m_passwordUse = std::move(use); }
+
     State state() const { return m_state; }
     QString stage() const; // the state's name, for QML
     // What went wrong, in plain words fit to show; or empty.
@@ -124,5 +128,6 @@ private:
     QTimer m_lockLimit;
     int m_lockLimitMs = 1500;
     std::function<void()> m_quitDone;
+    std::function<void(const QString &)> m_passwordUse;
     bool m_quitting = false;
 };

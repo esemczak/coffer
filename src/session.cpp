@@ -224,6 +224,8 @@ void Session::unlock(const QString &password) {
     // Not if a listener locks right away: that lock would go first, and this
     // would open the vault after it.
     const auto stillWanted = current([this, password] {
+        if (m_passwordUse)
+            m_passwordUse(password);
         m_engine->api()->call("POST", "/unlock", QJsonObject{{"password", password}},
                               current([this](const ApiReply &reply) { unlocked(reply); }));
     });

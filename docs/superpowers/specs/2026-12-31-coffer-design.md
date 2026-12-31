@@ -64,7 +64,7 @@ Findings the build must respect:
 
 ## How it is built
 
-An Omarchy app from the `omarchy-make-app` scaffold: C++ and Qt Quick, in `~/Work/coffer`.
+An Omarchy app from the `omarchy-make-app` scaffold: C++ and Qt Quick, in `~/Work/coffer`. Besides Qt it uses the Wayland client library, for idling, and OpenSSL's libcrypto, for a draft kept over a lock.
 
 | Part | Job |
 |---|---|
@@ -72,6 +72,7 @@ An Omarchy app from the `omarchy-make-app` scaffold: C++ and Qt Quick, in `~/Wor
 | `BwClient` | One request at a time over that socket; asynchronous, typed results and errors |
 | `Vault` | Items, folders, filters, search, trash; the only part that saves |
 | `Draft` | One item being edited: original JSON, changes, whether it is unsaved |
+| `SealedDraft` | An unsaved draft while locked: encrypted, in memory only |
 | `Session` | Login, unlock, lock, idle timer |
 | `Clipboard` | Copies, marks secrets as passwords, clears them |
 | `VimText` | The text-editing state machine, with no user interface in it |
@@ -203,7 +204,8 @@ Rules:
 - First run: email, master password, server (Bitwarden US, EU or a custom address), and a two-step code from an authenticator app, email or YubiKey. Accounts using only passkeys or Duo, and any login `bw` refuses, use the API key route.
 - `bw` keeps its data in Coffer's own folder, separate from the official app and `rbw`.
 - The master password goes to `bw` over the private socket to unlock, and never on a command line. For `bw login`, pass it through an inherited pipe if that works, otherwise that one process's environment. It is never stored.
-- Locks after 15 minutes idle, on screen lock and on sleep, and on quit. The time is a setting. An unsaved draft is to survive that, encrypted, until unlock. Until this is built, locking loses it: a lock never waits or asks.
+- Locks after 15 minutes idle, on screen lock and on sleep, and on quit. The time is a setting. A lock takes effect at once: it never waits or asks, not even during a save.
+- An unsaved draft survives a lock, encrypted and only in memory, and its form comes back after the unlock as it was, with secrets hidden. A save cut off by the lock is in doubt, like any save without an answer. Encryption is OpenSSL's: AES-256-GCM, with a key made by scrypt from the master password and a new salt at each unlock, and wiped at the lock. This is the one thing Coffer encrypts itself; it never leaves the app. If it can't be encrypted, or not opened again, the draft is dropped and that is said. Logging out, `bw` breaking and quitting drop it too; closing the window asks first.
 - Secrets are hidden until shown, and hidden again on leaving the item.
 - Copied secrets carry `x-kde-passwordManagerHint: secret`, which Omarchy's clipboard history already honours, and are cleared after 30 seconds if still on the clipboard.
 - Core dumps are turned off for the app and `bw`. Qt cannot promise that every copy of a secret is wiped from memory; this is a known limit.

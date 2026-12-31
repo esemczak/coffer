@@ -159,6 +159,7 @@ protected:
 
     void openWindow(Engine *engine = nullptr) {
         m_backend = std::make_unique<Backend>(engine ? engine : m_engine.get(), m_signals.get(), m_settings.get());
+        browser()->sealed()->setWork(1024); // a moment, in place of the real one
         browser()->setOpener([this](const QUrl &url) {
             m_opened << url;
             return true;

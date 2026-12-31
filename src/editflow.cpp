@@ -1,6 +1,7 @@
 #include "editflow.h"
 
 #include <QDateTime>
+#include <QJsonArray>
 #include <QLocale>
 #include <utility>
 
@@ -22,6 +23,23 @@ void EditFlow::forget() {
     m_done = {};
     m_asking = false;
     m_conflict->forget();
+}
+
+QJsonValue EditFlow::doubt(const Draft *draft) const {
+    if (!m_doubt || !draft || m_doubt->draft != draft)
+        return {};
+    const Attempt &attempt = m_doubt->attempt;
+    return QJsonObject{{"known", QJsonArray::fromStringList(attempt.known)}, {"name", attempt.name}, {"type", attempt.type}};
+}
+
+void EditFlow::setDoubt(Draft *draft, const QJsonValue &doubt) {
+    m_doubt.reset();
+    if (!draft || !doubt.isObject())
+        return;
+    Attempt attempt{{}, doubt["name"].toString(), doubt["type"].toInt()};
+    for (const QJsonValue &id : doubt["known"].toArray())
+        attempt.known << id.toString();
+    m_doubt = Doubt{draft, attempt};
 }
 
 // Into the form

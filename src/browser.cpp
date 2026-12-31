@@ -1,5 +1,6 @@
 #include "browser.h"
 
+#include <QJsonDocument>
 #include <QQmlEngine>
 
 #include <algorithm>
@@ -152,7 +153,10 @@ Browser::Browser(VaultApi *api, Session *session, Settings *settings, QObject *p
         if (clipboard()->secondsLeft() == 0)
             m_terminal.clipboardCleared();
     });
-    connect(session, &Session::aboutToLock, this, &Browser::forget);
+    session->setPasswordUse([this](const QString &password) { m_sealed.makeKeys(password); });
+    connect(&m_sealed, &SealedDraft::made, this, &Browser::bringBack);
+    connect(session, &Session::aboutToLock, this, &Browser::lock);
+    connect(session, &Session::stateChanged, this, &Browser::followSession);
     // Session syncs by itself once, right after this.
     connect(session, &Session::stateChanged, this, [this] {
         const bool tried = std::exchange(m_unlocking, m_session->state() == Session::Unlocking);
@@ -176,7 +180,96 @@ Browser::Browser(VaultApi *api, Session *session, Settings *settings, QObject *p
     connect(session, &Session::synced, this, &Browser::load);
 }
 
+// A draft over a lock
+
+void Browser::lock() {
+    keepDraft(); // while it is still there, and the key too
+    m_sealed.dropKeys();
+    clear();
+}
+
+// Nothing to keep if nothing was changed. One that still waits from the lock
+// before goes on waiting: then no form is open.
+void Browser::keepDraft() {
+    if (!m_editor.isOpen())
+        return;
+    // A save ends here, and says whether anything of it was sent.
+    m_organiser.forget();
+    m_vault.changes()->clear();
+    const QJsonObject form = m_editor.store();
+    const QJsonValue doubt = m_flow.doubt(m_editor.draft());
+    if (!m_editor.dirty() && doubt.isNull())
+        return;
+    QByteArray plain = QJsonDocument(QJsonObject{{"form", form}, {"doubt", doubt}}).toJson(QJsonDocument::Compact);
+    m_draftLost = !m_sealed.seal(plain);
+}
+
+void Browser::followSession() {
+    const Session::State state = m_session->state();
+    if (state == Session::Unlocked)
+        m_draftLost = false; // it was said
+    if (state == Session::Unlocking || state == Session::Unlocked)
+        return;
+    m_sealed.dropKeys(); // the password was wrong, or the vault is locked
+    if ((state == Session::LoggedOut || state == Session::Broken) && m_sealed.waiting()) {
+        m_sealed.drop();
+        m_draftLost = state == Session::Broken; // nobody asked for that
+        m_questions.dismiss();
+    }
+    emit changed();
+}
+
+// Once the vault was read, or could not be, and the next lock could keep it
+// again.
+void Browser::bringBack() {
+    if (!m_sealed.waiting() || !m_sealed.ready() || m_session->state() != Session::Unlocked || !(m_loaded || m_failed))
+        return;
+    std::optional<QByteArray> plain = m_sealed.open();
+    const QJsonObject kept = QJsonDocument::fromJson(plain.value_or(QByteArray())).object();
+    if (plain)
+        SealedDraft::wipe(*plain);
+    m_questions.dismiss(); // whether to close all the same
+    m_actions.closeText();
+    interrupt();
+    const QJsonObject form = kept.value("form").toObject();
+    if (const QString id = form["draft"]["original"]["id"].toString(); items()->rowOf(id) >= 0)
+        showItem(id);
+    Draft *const draft = m_editor.restore(form);
+    if (!draft) {
+        m_failure = tr("The unsaved changes could not be brought back.");
+        refuse(m_failure);
+        return;
+    }
+    m_touched = true; // the keyboard stays in the form
+    m_flow.setDoubt(draft, kept.value("doubt"));
+    if (kept.value("doubt").isObject())
+        m_editor.setProblem(tr("The last save may or may not have arrived. Saving again first looks whether it did."));
+    say(tr("Your unsaved changes are back."));
+}
+
+// For that moment nothing else is begun: the form would come over it, and take
+// the keys that were meant for it.
+bool Browser::waitsForDraft() {
+    if (!m_sealed.waiting())
+        return false;
+    say(tr("Your unsaved changes are coming back. Wait a moment."));
+    return true;
+}
+
+QString Browser::keptNote() const {
+    if (m_sealed.waiting())
+        return tr("Unsaved changes are kept.");
+    return m_draftLost ? tr("Unsaved changes were lost.") : QString();
+}
+
 void Browser::forget() {
+    m_sealed.drop();
+    m_sealed.dropKeys();
+    m_draftLost = false;
+    clear();
+}
+
+void Browser::clear() {
     ++m_epoch;
     m_loaded = m_loading = m_failed = false;
     m_firstSync = m_syncing = m_closing = false;
@@ -214,6 +307,7 @@ void Browser::load() {
         if (m_saidEmpty) // it may no longer be so
             say({});
         choosePane();
+        bringBack();
         emit changed();
     });
 }
@@ -434,6 +528,8 @@ void Browser::interrupt() {
 }
 
 void Browser::act(ListKeys::Action action, int count, int rows) {
+    if (action != ListKeys::Lock && waitsForDraft())
+        return;
     const bool inSidebar = m_pane == ListKeys::Sidebar;
     const int half = qMax(1, rows / 2) * count;
     if (!m_organiser.running()) // or it would be taken for that one
@@ -836,6 +932,8 @@ void Browser::updateFields() {
 }
 
 void Browser::help(bool shown) {
+    if (shown && waitsForDraft())
+        return;
     interrupt();
     m_helping = shown;
     emit changed();
@@ -1002,7 +1100,7 @@ void Browser::showSaved(const QString &id, bool isNew) {
 // by itself, or never if the person stays.
 bool Browser::waitsForForm(std::function<void()> then) {
     if (!m_editor.isOpen())
-        return false;
+        return waitsForDraft();
     m_editor.leave(std::move(then));
     return true;
 }
@@ -1010,6 +1108,17 @@ bool Browser::waitsForForm(std::function<void()> then) {
 bool Browser::mayClose() {
     m_questions.dismiss();
     closePanels();
+    if (m_sealed.waiting()) {
+        m_questions.ask({tr("Unsaved changes"),
+                         tr("Unsaved changes are kept until you unlock. If you close Coffer now, they are lost."),
+                         {tr("Close and lose them"), tr("Stay")}, 1, [this](int answer) {
+                             if (answer != 0)
+                                 return;
+                             m_sealed.drop();
+                             emit closable();
+                         }});
+        return false;
+    }
     if (m_editor.dirty() || m_editor.saving()) {
         m_editor.leave([this] { emit closable(); });
         return false;
@@ -1156,6 +1265,8 @@ bool Browser::untouched() const {
 }
 
 void Browser::openSettings() {
+    if (waitsForDraft())
+        return;
     interrupt();
     m_settingsBox.show();
 }

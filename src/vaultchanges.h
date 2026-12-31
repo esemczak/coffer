@@ -127,6 +127,9 @@ public:
     // Its items stay, in no folder. Its subfolders stay too.
     void deleteFolder(const QString &id, Report report);
 
+    // Ends whatever is under way, as locking does; Vault::clear() does it too.
+    void clear();
+
 signals:
     void busyChanged();
 
@@ -135,8 +138,6 @@ private:
     struct Operation;
     using Op = std::shared_ptr<Operation>;
     enum Fetched { Found, Gone, Failed };
-
-    void clear(); // for locking
 
     // The draft can't be changed from hold() to release(), at the report.
     static void hold(const Op &op, Draft *draft);

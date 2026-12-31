@@ -86,12 +86,27 @@ ApplicationWindow {
             objectName: "gate"
             anchors.fill: parent
             focus: true
+            covered: gateQuestion.visible
         }
 
         LockEffect {
             id: lockEffect
             objectName: "lockEffect"
             anchors.fill: parent
+        }
+
+        // Before closing with an unsaved draft kept. In the open vault the same
+        // question has its panel there.
+        ChoicePanel {
+            id: gateQuestion
+            objectName: "gateQuestion"
+            choices: backend.browser.questions
+            anchors.fill: parent
+            visible: choices.open && !win.open
+            onVisibleChanged: if (visible) {
+                lockEffect.stop()
+                forceActiveFocus()
+            }
         }
 
         // Typing the password already ends the lock effect.

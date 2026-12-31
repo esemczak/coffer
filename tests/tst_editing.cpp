@@ -798,7 +798,9 @@ private slots:
         for (const char *text : {"their-notes", "Mine-name", "GitHub", "invented"})
             QVERIFY2(!anywhere(text), text);
         unlockDemo();
-        QVERIFY(!browser()->asking() && !editor()->busy());
+        QTRY_VERIFY(editor()->isOpen()); // as it was before the question
+        QVERIFY(!browser()->asking() && !editor()->saving() && !shown("conflict"));
+        QCOMPARE(draft("name"), QString("Mine-name"));
         QCOMPARE(onServer(github)["name"].toString(), QString("GitHub"));
     }
 
@@ -815,7 +817,9 @@ private slots:
         for (const char *text : {"their-pass", "mine-pass", "their-user", "mine-user", "GitHub"})
             QVERIFY2(!anywhere(text), text);
         unlockDemo();
-        QVERIFY(!editor()->busy() && !shown("conflict"));
+        QTRY_VERIFY(editor()->isOpen()); // the draft alone
+        QVERIFY(!shown("conflict") && !anywhere("their-pass") && !anywhere("mine-pass"));
+        command(":q!");
         QCOMPARE(loginOnServer(github, "username"), QString("their-user"));
 
         makeDoubt();
@@ -825,6 +829,9 @@ private slots:
         QVERIFY(!shown("questionPanel"));
         QVERIFY(!anywhere("Brand new") && !anywhere("somebody"));
         unlockDemo();
+        QTRY_VERIFY(editor()->isOpen());
+        QVERIFY(!shown("questionPanel"));
+        command(":q!");
 
         m_demo->setDelay(20);
         edit(vpn);
@@ -835,6 +842,9 @@ private slots:
         QTest::qWait(80);
         QVERIFY(!anywhere("Never told") && !anywhere("Saved."));
         unlockDemo();
+        QTRY_VERIFY(editor()->isOpen());
+        QVERIFY(!editor()->saving() && !anywhere("Saved."));
+        command(":q!");
         select(github);
         type("i");
         m_backend->lock();

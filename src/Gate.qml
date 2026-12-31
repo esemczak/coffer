@@ -58,7 +58,13 @@ FocusScope {
         focusScene()
     }
 
+    // A question is over it, and has the keyboard.
+    property bool covered: false
+    onCoveredChanged: focusScene()
+
     function focusScene() {
+        if (covered)
+            return
         if (busy)
             keys.forceActiveFocus()
         else if (loginView.visible)

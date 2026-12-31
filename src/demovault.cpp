@@ -139,6 +139,8 @@ ApiReply DemoVault::answer(const Request &request) {
         return at < 0 ? refused("Not found.") : ok(rows[at]);
     }
     if ((kind == "item" || kind == "folder") && (path[0] == "object" || path[0] == "restore")) {
+        if (std::exchange(m_dropping, false))
+            return {};
         const ApiReply reply = change(request, kind, id, query.queryItemValue("permanent") == "true");
         return std::exchange(m_losing, false) ? ApiReply{} : reply;
     }

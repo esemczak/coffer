@@ -11,6 +11,7 @@
 #include "listkeys.h"
 #include "namebox.h"
 #include "organiser.h"
+#include "sealeddraft.h"
 #include "session.h"
 #include "settings.h"
 #include "settingsbox.h"
@@ -21,7 +22,8 @@
 // what the keys and the mouse do; what is done with the open item is up to
 // ItemActions. QML draws this and moves the keyboard where
 // it says. Everything from the vault that a pane shows is held here, so
-// forget() takes it out of the window too.
+// clear() takes it out of the window too. At a lock only an unsaved draft
+// stays, encrypted, until the next unlock.
 class Browser : public QObject {
     Q_OBJECT
     Q_PROPERTY(RowModel *places READ places CONSTANT)
@@ -81,6 +83,10 @@ class Browser : public QObject {
     Q_PROPERTY(bool askOver READ askOver NOTIFY changed) // the panel only says why it asks no more
     Q_PROPERTY(bool checking READ checking NOTIFY changed) // the master password
     Q_PROPERTY(QString askMessage READ askMessage NOTIFY changed)
+    // For the unlock screen: an unsaved draft waits for the unlock, or what
+    // became of it. Never what it is.
+    Q_PROPERTY(bool keeping READ keeping NOTIFY changed)
+    Q_PROPERTY(QString keptNote READ keptNote NOTIFY changed)
 
 public:
     // All three must outlive this.
@@ -90,8 +96,8 @@ public:
     // browser by mistake.
     void setOpener(ItemActions::Opener opener) { m_actions.setOpener(std::move(opener)); }
 
-    // Forgets all that came from the vault, and clears a secret from the
-    // clipboard: for locking and quitting.
+    // Forgets all that came from the vault, a draft kept over a lock too, and
+    // clears a secret from the clipboard: for quitting.
     Q_INVOKABLE void forget();
 
     // A key in the pane with the keyboard, which has `rows` rows in sight.
@@ -141,6 +147,7 @@ public:
     NameBox *names() { return &m_names; }
     FolderPicker *picker() { return &m_picker; }
     SettingsBox *settingsBox() { return &m_settingsBox; }
+    SealedDraft *sealed() { return &m_sealed; }
     bool inSight() { return item()->inSight(); }
     void setInSight(bool inSight) { item()->setInSight(inSight); }
     bool foldersBeside() const { return m_foldersBeside; }
@@ -176,6 +183,8 @@ public:
     bool askOver() const { return m_actions.askOver(); }
     bool checking() const { return m_actions.checking(); }
     QString askMessage() const { return m_actions.askMessage(); }
+    bool keeping() const { return m_sealed.waiting(); }
+    QString keptNote() const;
 
 signals:
     void changed();
@@ -194,6 +203,14 @@ signals:
     void forgotten();
 
 private:
+    // The unsaved draft over a lock
+    void lock();
+    void keepDraft();
+    void bringBack();
+    void followSession();
+    bool waitsForDraft();
+
+    void clear();
     void load();
     void sync();
     void refresh();
@@ -255,10 +272,12 @@ private:
     FolderPicker m_picker;
     SettingsBox m_settingsBox;
     EditFlow m_flow;
+    SealedDraft m_sealed;
     Organiser m_organiser;
     ListKeys m_keys;
 
-    int m_epoch = 0; // raised by forget()
+    int m_epoch = 0; // raised by clear()
+    bool m_draftLost = false; // at the last lock, or while it was kept
     bool m_unlocking = false;
     bool m_loaded = false, m_loading = false, m_failed = false;
     bool m_firstSync = false, m_syncing = false;
