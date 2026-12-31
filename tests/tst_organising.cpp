@@ -58,7 +58,9 @@ private slots:
         place("all");
         select(github);
         type("m");
-        enter("no fold");
+        type("no folder");
+        press(Qt::Key_Return);
+        done();
         QCOMPARE(folderOf(github), QString());
         QCOMPARE(message(), QString("Moved out of its folder."));
         QCOMPARE(browser()->item()->id(), github);
@@ -115,6 +117,48 @@ private slots:
         picker()->setText("càfé");
         QCOMPARE(choices(), (QStringList{madeFolder("Cafe"), "create"}));
         picker()->close();
+    }
+
+    // "No folder" never gets ahead of a folder that was meant.
+    void pickerStartsOnWhatWasMeant() {
+        const QJsonArray folders{Fake::folder("f-bold", "Bold"), Fake::folder("f-notes", "Notes"), Fake::folder("f-old", "Old"),
+                                 Fake::folder("f-work", "Work")};
+        QJsonArray items = Fake::items();
+        for (qsizetype i = 0; i < items.size(); ++i)
+            if (items[i].toObject()["id"] == "alpha")
+                items[i] = Fake::with(items[i].toObject(), {{"folderId", "f-work"}});
+        serve(items, folders);
+        openVault();
+        select("alpha");
+        type("m");
+        const auto at = [&](const QString &text) {
+            press(Qt::Key_A, Qt::ControlModifier);
+            press(Qt::Key_Backspace);
+            type(text);
+            return choices().value(picker()->row());
+        };
+        QCOMPARE(at("no"), QString("f-notes"));
+        QCOMPARE(choices(), (QStringList{"f-notes", "none", "create"}));
+        QCOMPARE(at("o"), QString("f-bold"));
+        QCOMPARE(choices(), (QStringList{"f-bold", "f-notes", "f-old", "f-work", "none", "create"}));
+        QCOMPARE(at("Old"), QString("f-old")); // the exact one, below Bold
+        QCOMPARE(at("old"), QString("f-old")); // whatever its case
+        QCOMPARE(at(""), QString("f-work"));   // nothing typed: where it is
+        QCOMPARE(choices().first(), QString("none"));
+
+        // Only "No folder" and "Create" are left: neither, until one is chosen.
+        QCOMPARE(at("no f"), QString());
+        QCOMPARE(choices(), (QStringList{"none", "create"}));
+        press(Qt::Key_Return);
+        settle();
+        QVERIFY(shown("picker") && !text("pickerProblem").isEmpty());
+        QCOMPARE(writes(), QStringList());
+        press(Qt::Key_Down);
+        QCOMPARE(choices().value(picker()->row()), QString("none"));
+        QCOMPARE(text("pickerProblem"), QString());
+        QCOMPARE(at("no folder"), QString("none")); // its whole name is clear
+        QCOMPARE(at("Fresh"), QString("create"));
+        press(Qt::Key_Escape);
     }
 
     void pickerByMouseAtEveryWidth() {

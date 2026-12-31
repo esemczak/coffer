@@ -86,26 +86,28 @@ void EditFlow::save(Draft *draft, Done done) {
         return;
     }
     m_doubt.reset();
+    send();
+}
+
+void EditFlow::send() {
+    if (!m_draft)
+        return;
     if (!m_vault->offline()) {
-        send();
+        m_vault->changes()->save(m_draft, report(false));
         return;
     }
     // The connection may be back.
     m_vault->sync([self = QPointer<EditFlow>(this), save = ++m_saves](bool ok) {
         if (!self || self->m_saves != save || !self->m_draft)
             return;
-        const QString why = self->m_vault->changes()->refusal();
+        // Not VaultChanges' words, which say to sync: that can't be done from a form.
         if (ok)
             self->send();
         else
-            self->finish(false, (why.isEmpty() ? tr("The vault could not be read, so nothing was saved.") : why) + ' '
-                                    + tr("Your changes are kept here, unsaved."));
+            self->finish(false, (self->m_vault->offline() ? tr("You are offline, so nothing was saved.")
+                                                          : tr("The vault could not be read, so nothing was saved."))
+                                    + ' ' + tr("Saving again tries the connection. Your changes are kept here, unsaved."));
     });
-}
-
-void EditFlow::send() {
-    if (m_draft)
-        m_vault->changes()->save(m_draft, report(false));
 }
 
 VaultChanges::Report EditFlow::report(bool again) {

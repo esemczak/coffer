@@ -59,6 +59,7 @@ signals:
 
 private:
     void list();
+    int startRow() const;
     void moveTo(int row);
     void choose();
 
