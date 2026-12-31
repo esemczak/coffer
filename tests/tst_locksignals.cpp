@@ -391,5 +391,8 @@ private slots:
     }
 };
 
+// Also when run by hand: never on the desktop of whoever is working here.
+static const bool offscreen = qputenv("QT_QPA_PLATFORM", "offscreen");
+
 QTEST_MAIN(LockSignalsTests)
 #include "tst_locksignals.moc"

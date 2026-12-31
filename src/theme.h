@@ -17,6 +17,13 @@ class Theme : public QObject {
     Q_PROPERTY(QColor accentForeground READ accentForeground NOTIFY changed)
     Q_PROPERTY(QColor background READ background NOTIFY changed)
     Q_PROPERTY(QColor foreground READ foreground NOTIFY changed)
+    // For text in the accent color, for less important text, and for text that
+    // warns: the theme's own, moved towards the foreground if hard to read.
+    Q_PROPERTY(QColor ink READ ink NOTIFY changed)
+    Q_PROPERTY(QColor dim READ dim NOTIFY changed)
+    Q_PROPERTY(QColor alarm READ alarm NOTIFY changed)
+    Q_PROPERTY(QColor deep READ deep NOTIFY changed) // the ground of boxes and bars
+    Q_PROPERTY(QColor line READ line NOTIFY changed) // thin separating lines
     Q_PROPERTY(QVariantMap colors READ colors NOTIFY changed)
     Q_PROPERTY(bool light READ light NOTIFY changed)
     Q_PROPERTY(int radius READ radius NOTIFY changed)
@@ -31,6 +38,11 @@ public:
     QColor accentForeground() const;
     QColor background() const { return color("background"); }
     QColor foreground() const { return color("foreground"); }
+    QColor ink() const { return readable(accent()); }
+    QColor dim() const { return readable(color("muted")); }
+    QColor alarm() const { return readable(color("red")); }
+    QColor deep() const;
+    QColor line() const;
     QVariantMap colors() const;
     bool light() const { return m_light; }
     int radius() const { return m_radius; }
@@ -40,12 +52,15 @@ public:
         bool light = false;
     };
     static Palette readThemeColors(const QString &path);
+    // WCAG's contrast ratio, from 1 to 21.
+    static double contrast(const QColor &a, const QColor &b);
 
 signals:
     void changed();
 
 private:
     QColor color(const QString &key) const;
+    QColor readable(const QColor &text) const;
     void reload();
     void refreshRounding();
 

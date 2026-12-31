@@ -5,6 +5,7 @@
 
 #include <memory>
 
+#include "bwengine.h"
 #include "fakeengine.h"
 #include "session.h"
 #include "settings.h"
@@ -394,6 +395,29 @@ private slots:
         m_session.reset();
         m_engine->drop();
         m_engine.reset();
+    }
+
+    // Everything but `bw` itself is real here.
+    void drivesTheRealEngine() {
+        QTemporaryDir dir;
+        const QString data = dir.filePath("bw");
+        BwEngine engine(data, QFINDTESTDATA("fake-bw"));
+        Session session(&engine);
+        session.begin();
+        QTRY_COMPARE(session.state(), Session::LoggedOut);
+        session.logIn({}, "a@example.com", password, {});
+        QTRY_COMPARE(session.state(), Session::Locked);
+        session.unlock(password);
+        QTRY_COMPARE(session.state(), Session::Unlocked);
+        session.lock();
+        QTRY_VERIFY(!session.exposed());
+        QCOMPARE(session.state(), Session::Locked);
+        session.logOut();
+        QTRY_COMPARE(session.state(), Session::LoggedOut);
+        session.retry();
+        bool ended = false;
+        session.quit([&] { ended = true; });
+        QTRY_VERIFY(ended);
     }
 
     void settingsKeepTheirValues() {

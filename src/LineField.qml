@@ -1,0 +1,76 @@
+import QtQuick
+
+// A labelled text field on one thin line.
+FocusScope {
+    id: field
+
+    property string label
+    property bool secret: false
+    property alias text: input.text
+    signal accepted()
+    signal typed() // any key, before it does anything
+
+    function clear() {
+        input.clear()
+    }
+
+    implicitHeight: 46
+    activeFocusOnTab: false // the input is
+
+    Mono {
+        id: caption
+        width: parent.width
+        text: field.label
+        font.pixelSize: 11
+        color: theme.dim
+        elide: Text.ElideRight
+    }
+
+    TextInput {
+        id: input
+        objectName: field.objectName + "Input"
+        anchors { left: parent.left; right: parent.right; top: caption.bottom; topMargin: 5 }
+        focus: true
+        activeFocusOnTab: true
+        clip: true
+        selectByMouse: true
+        color: theme.foreground
+        selectionColor: theme.accent
+        selectedTextColor: theme.accentForeground
+        font { family: "monospace"; pixelSize: 14; features: { "calt": 0 } }
+        echoMode: field.secret ? TextInput.Password : TextInput.Normal
+        passwordCharacter: "█"
+        inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+                          | (field.secret ? Qt.ImhHiddenText | Qt.ImhSensitiveData : 0)
+        Keys.onPressed: event => {
+            field.typed()
+            event.accepted = false
+        }
+        onAccepted: field.accepted()
+
+        cursorDelegate: Rectangle {
+            id: cursor
+            width: 8
+            color: theme.ink
+            visible: input.activeFocus
+            SequentialAnimation on opacity {
+                running: cursor.visible && field.Window.active
+                loops: Animation.Infinite
+                PropertyAction { value: 1 }
+                PauseAnimation { duration: 500 }
+                PropertyAction { value: 0 }
+                PauseAnimation { duration: 400 }
+            }
+        }
+    }
+
+    Rectangle {
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        height: 1
+        color: input.activeFocus ? theme.ink : theme.line
+    }
+
+    TapHandler {
+        onTapped: input.forceActiveFocus()
+    }
+}

@@ -4,16 +4,10 @@
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
-#include <QQmlApplicationEngine>
-#include <QQmlContext>
-#include <QQuickItem>
-#include <QQuickStyle>
-#include <QQuickWindow>
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QtTest>
 
-#include "backend.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -27,19 +21,6 @@ bool write(const QString &path, const QByteArray &contents) {
 int lines(const QString &path) {
     QFile file(path);
     return file.open(QIODevice::ReadOnly) ? file.readAll().count('\n') : 0;
-}
-
-// The window's item with this objectName. What a Repeater, ListView or Loader
-// makes isn't a QObject child of the window, so findChild never finds it; walk
-// the items instead. Popups aren't items: find those with findChild.
-QQuickItem *item(QQuickItem *from, const QString &name) {
-    for (auto *child : from->childItems()) {
-        if (child->objectName() == name)
-            return child;
-        if (auto *found = item(child, name))
-            return found;
-    }
-    return nullptr;
 }
 
 // A hyprctl that answers with response.json beside it and counts its calls.
@@ -167,14 +148,6 @@ class CofferTests : public QObject {
     Q_OBJECT
 
 private slots:
-    void initTestCase() { QQuickStyle::setStyle("Material"); }
-
-    void primaryActionCounts() {
-        Backend backend;
-        backend.primaryAction();
-        QCOMPARE(backend.count(), 1);
-    }
-
     void themeFallsBack() {
         QTemporaryDir dir;
         Theme theme(dir.path());
@@ -201,6 +174,26 @@ private slots:
         QCOMPARE(theme.foreground(), QColor("#202020"));
         QCOMPARE(theme.colors().value("red").value<QColor>(), QColor("#aa0000"));
         QVERIFY(theme.light());
+    }
+
+    void themeKeepsTextReadable_data() {
+        QTest::addColumn<QByteArray>("palette");
+        QTest::newRow("dark") << QByteArray("accent=#7aa2f7\nmuted=#414868\nbackground=#1a1b26\n"
+                                            "darker_background=#0e0e14\nforeground=#a9b1d6\nred=#f7768e\n");
+        QTest::newRow("light") << QByteArray("accent=#1e66f5\nmuted=#acb0be\nbackground=#eff1f5\n"
+                                             "darker_background=#d7d8dc\nforeground=#4c4f69\nred=#d20f39\n");
+        QTest::newRow("light, bare") << QByteArray("accent=#ffd60a\nbackground=#ffffff\nforeground=#000000\n");
+    }
+
+    void themeKeepsTextReadable() {
+        QFETCH(QByteArray, palette);
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml", palette));
+        Theme theme(dir.path());
+        for (const QColor &text : {theme.ink(), theme.dim(), theme.alarm()})
+            for (const QColor &ground : {theme.background(), theme.deep()})
+                QVERIFY2(Theme::contrast(text, ground) >= 4.5, qPrintable(text.name() + " on " + ground.name()));
     }
 
     void themeAsksHyprlandAgainOnlyWhenItReloads() {
@@ -361,57 +354,10 @@ private slots:
         }
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
     }
-
-    void windowLoadsAndAnswersTheKeyboard() {
-        // A temp language and theme, so the test never depends on the desktop's.
-        QTemporaryDir dir;
-        Translator translator(dir.path() + "/language");
-        QCoreApplication::installTranslator(&translator);
-        Theme theme(dir.path());
-        Backend backend;
-
-        QQmlApplicationEngine engine;
-        QStringList warnings;
-        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
-            for (const auto &error : errors)
-                warnings << error.toString();
-        });
-        engine.rootContext()->setContextProperty("translator", &translator);
-        engine.rootContext()->setContextProperty("theme", &theme);
-        engine.rootContext()->setContextProperty("backend", &backend);
-        engine.load(QUrl("qrc:/Main.qml"));
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
-        QVERIFY(window);
-        QVERIFY(QTest::qWaitForWindowExposed(window));
-        window->requestActivate();
-        QVERIFY(QTest::qWaitForWindowActive(window));
-
-        auto *count = item(window->contentItem(), "count");
-        QVERIFY(count);
-        QTest::keyClick(window, Qt::Key_Space);
-        QCOMPARE(count->property("text").toString(), QString("1 press"));
-        QTest::keyClick(window, Qt::Key_Space);
-        QCOMPARE(count->property("text").toString(), QString("2 presses"));
-        QCOMPARE(backend.count(), 2);
-
-        // The caption reads on the accent: black on the fallback yellow.
-        auto *button = item(window->contentItem(), "countButton");
-        QVERIFY(button);
-        QCOMPARE(button->property("contentItem").value<QQuickItem *>()->property("color").value<QColor>(),
-                 theme.accentForeground());
-
-        auto *help = window->findChild<QObject *>("help");
-        QTest::keyClick(window, '?');
-        QTRY_VERIFY(help->property("opened").toBool());
-        // A Material popup animates out: `opened` drops at once, `visible` after.
-        QTest::keyClick(window, Qt::Key_Escape);
-        QTRY_VERIFY(!help->property("visible").toBool());
-
-        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
-        QCoreApplication::removeTranslator(&translator);
-    }
 };
+
+// Also when run by hand: never on the desktop of whoever is working here.
+static const bool offscreen = qputenv("QT_QPA_PLATFORM", "offscreen");
 
 QTEST_MAIN(CofferTests)
 #include "tst_app.moc"

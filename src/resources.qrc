@@ -1,7 +1,24 @@
 <RCC>
     <qresource prefix="/">
+        <file alias="Banner.qml">Banner.qml</file>
+        <file alias="Breach.qml">Breach.qml</file>
+        <file alias="Decrypt.qml">Decrypt.qml</file>
+        <file alias="Gate.qml">Gate.qml</file>
+        <file alias="GatePanel.qml">GatePanel.qml</file>
+        <file alias="Globe.qml">Globe.qml</file>
+        <file alias="LineButton.qml">LineButton.qml</file>
+        <file alias="LineChoice.qml">LineChoice.qml</file>
+        <file alias="LineField.qml">LineField.qml</file>
+        <file alias="LockEffect.qml">LockEffect.qml</file>
+        <file alias="LoginView.qml">LoginView.qml</file>
         <file alias="Main.qml">Main.qml</file>
+        <file alias="Mono.qml">Mono.qml</file>
+        <file alias="Rain.qml">Rain.qml</file>
+        <file alias="Scanlines.qml">Scanlines.qml</file>
+        <file alias="StatusView.qml">StatusView.qml</file>
+        <file alias="UnlockView.qml">UnlockView.qml</file>
         <file alias="coffer.svg">../share/coffer.svg</file>
+        <file alias="demo/vault.json">demo/vault.json</file>
         <file alias="i18n/en.json">i18n/en.json</file>
     </qresource>
 </RCC>

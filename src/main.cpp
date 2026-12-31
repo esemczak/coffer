@@ -2,19 +2,75 @@
 
 #include <QGuiApplication>
 #include <QIcon>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
+
+#include <memory>
 
 #include <sys/prctl.h>
 
 #include "backend.h"
+#include "bwengine.h"
+#include "demoengine.h"
+#include "locksignals.h"
 #include "theme.h"
 #include "translator.h"
+
+namespace {
+
+// `omarchy agent look app` runs the app offscreen with these variables set, to
+// see the window without a display: it is sized to OMARCHY_LOOK_SIZE when
+// given, gets the keys in OMARCHY_LOOK_KEYS, is saved once it has settled, and
+// the app quits. Only in the demo, or anything able to set a variable could
+// have a real vault drawn into a file.
+void lookAt(QQuickWindow *window) {
+    const QString shot = qEnvironmentVariable("OMARCHY_LOOK_SCREENSHOT");
+    if (shot.isEmpty())
+        return;
+    const QStringList size = qEnvironmentVariable("OMARCHY_LOOK_SIZE").split('x');
+    if (size.size() == 2)
+        window->resize(size[0].toInt(), size[1].toInt());
+    // Offscreen, nothing else gives it the keyboard.
+    window->requestActivate();
+
+    const QStringList keys = qEnvironmentVariable("OMARCHY_LOOK_KEYS").split(' ', Qt::SkipEmptyParts);
+    for (int i = 0; i < keys.size(); ++i) {
+        QTimer::singleShot(800 + i * 300, window, [window, name = keys[i]] {
+            const QKeySequence sequence(name);
+            for (QObject *shortcut : window->findChildren<QObject *>()) {
+                if (qstrcmp(shortcut->metaObject()->className(), "QQuickShortcut") == 0
+                    && shortcut->property("enabled").toBool()
+                    && QKeySequence(shortcut->property("sequence").toString()) == sequence) {
+                    QMetaObject::invokeMethod(shortcut, "activated");
+                    return;
+                }
+            }
+            // No shortcut: a key for whatever has the keyboard, or text for it.
+            const auto key = name.size() > 1 && sequence.count() == 1 ? sequence[0].key() : Qt::Key_unknown;
+            const QString text = key == Qt::Key_unknown ? name : QString();
+            for (const auto type : {QEvent::KeyPress, QEvent::KeyRelease}) {
+                QKeyEvent event(type, key, Qt::NoModifier, text);
+                QCoreApplication::sendEvent(window, &event);
+            }
+        });
+    }
+    const int delay = qEnvironmentVariableIsSet("OMARCHY_LOOK_DELAY_MS")
+                          ? qEnvironmentVariableIntValue("OMARCHY_LOOK_DELAY_MS") : 1500;
+    QTimer::singleShot(800 + keys.size() * 300 + delay, window, [window, shot] {
+        window->grabWindow().save(shot);
+        QCoreApplication::exit();
+    });
+}
+
+} // namespace
 
 int main(int argc, char *argv[]) {
     // Secrets pass through this process: no core dumps, and no other program
@@ -38,8 +94,29 @@ int main(int argc, char *argv[]) {
     Translator translator;
     app.installTranslator(&translator);
 
+    // `--demo` shows an invented vault, and touches neither `bw` nor this
+    // user's settings. `--demo=login` and `--demo=broken` begin elsewhere.
+    const QString option = app.arguments().value(1);
+    const bool demo = option == "--demo" || option.startsWith("--demo=");
+    const QTemporaryDir demoFolder;
+
     Theme theme;
-    Backend backend;
+    Settings settings(demo ? demoFolder.filePath("settings.ini") : QString());
+    std::unique_ptr<Engine> bw;
+    if (demo) {
+        settings.setEmail(option.endsWith("=login") ? QString() : "me@example.com");
+        bw = std::make_unique<DemoEngine>(option.endsWith("=login")    ? DemoEngine::AtLogin
+                                          : option.endsWith("=broken") ? DemoEngine::WithoutBw
+                                                                       : DemoEngine::AtUnlock);
+    } else {
+        bw = std::make_unique<BwEngine>(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/bw");
+    }
+    LockSignals lockSignals(demo ? LockSignals::Sources() : LockSignals::system());
+    Backend backend(bw.get(), &lockSignals, &settings);
+    // The window goes first, and `bw` a moment later.
+    app.setQuitOnLastWindowClosed(false);
+    // exit(), as quit() would ask the window first, which refuses to close.
+    QObject::connect(&backend, &Backend::finished, &app, [] { QCoreApplication::exit(); }, Qt::QueuedConnection);
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
@@ -50,34 +127,9 @@ int main(int argc, char *argv[]) {
     if (engine.rootObjects().isEmpty())
         return 1;
 
-    // `omarchy agent look app` runs the app offscreen with these set, to see
-    // the window without a display: size it to OMARCHY_LOOK_SIZE when given,
-    // press the keys in OMARCHY_LOOK_KEYS through the window's Shortcuts,
-    // save it once it has settled, and quit.
-    if (const QString shot = qEnvironmentVariable("OMARCHY_LOOK_SCREENSHOT"); !shot.isEmpty()) {
-        const QStringList size = qEnvironmentVariable("OMARCHY_LOOK_SIZE").split('x');
-        if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()); window && size.size() == 2)
-            window->resize(size[0].toInt(), size[1].toInt());
-        const QStringList keys = qEnvironmentVariable("OMARCHY_LOOK_KEYS").split(' ', Qt::SkipEmptyParts);
-        for (int i = 0; i < keys.size(); ++i) {
-            QTimer::singleShot(800 + i * 300, &app, [&engine, key = QKeySequence(keys[i])] {
-                for (QObject *shortcut : engine.rootObjects().constFirst()->findChildren<QObject *>()) {
-                    if (qstrcmp(shortcut->metaObject()->className(), "QQuickShortcut") == 0
-                        && shortcut->property("enabled").toBool()
-                        && QKeySequence(shortcut->property("sequence").toString()) == key) {
-                        QMetaObject::invokeMethod(shortcut, "activated");
-                        break;
-                    }
-                }
-            });
-        }
-        const int delay = qEnvironmentVariableIsSet("OMARCHY_LOOK_DELAY_MS") ? qEnvironmentVariableIntValue("OMARCHY_LOOK_DELAY_MS") : 1500;
-        QTimer::singleShot(800 + keys.size() * 300 + delay, &app, [&engine, shot] {
-            if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()))
-                window->grabWindow().save(shot);
-            QCoreApplication::quit();
-        });
-    }
+    backend.begin();
+    if (demo)
+        lookAt(qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()));
 
     return app.exec();
 }

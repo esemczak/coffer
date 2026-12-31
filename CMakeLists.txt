@@ -66,6 +66,9 @@ coffer_test(httpframe)
 coffer_test(locksignals)
 target_link_libraries(tst_locksignals PRIVATE PkgConfig::WaylandServer)
 coffer_test(session)
+coffer_test(window RESOURCES)
+target_compile_definitions(tst_window PRIVATE COFFER_BINARY="$<TARGET_FILE:coffer>")
+add_dependencies(tst_window coffer)
 
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.

@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -39,6 +40,12 @@ const QList<QStringList> &aliases() {
 double luminance(const QColor &c) {
     auto linear = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
     return .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) + .0722 * linear(c.blueF());
+}
+
+QColor mix(const QColor &from, const QColor &to, double part) {
+    const auto channel = [part](float a, float b) { return float(a + (b - a) * part); };
+    return QColor::fromRgbF(channel(from.redF(), to.redF()), channel(from.greenF(), to.greenF()),
+                            channel(from.blueF(), to.blueF()));
 }
 
 } // namespace
@@ -179,6 +186,30 @@ QVariantMap Theme::colors() const {
     for (auto it = m_colors.begin(); it != m_colors.end(); ++it)
         colors.insert(it.key(), it.value());
     return colors;
+}
+
+double Theme::contrast(const QColor &a, const QColor &b) {
+    const double x = luminance(a), y = luminance(b);
+    return (std::max(x, y) + .05) / (std::min(x, y) + .05);
+}
+
+QColor Theme::deep() const {
+    if (m_colors.contains("darker_background"))
+        return color("darker_background");
+    return light() ? mix(background(), foreground(), .08) : background().darker(160);
+}
+
+QColor Theme::line() const {
+    return mix(deep(), foreground(), .22); // so that it shows on both grounds
+}
+
+// Themes pick such colors for other uses too, so some are too faint for text.
+QColor Theme::readable(const QColor &text) const {
+    for (double part = 0; part < 1; part += .1)
+        if (const QColor candidate = mix(text, foreground(), part);
+            contrast(candidate, background()) >= 4.5 && contrast(candidate, deep()) >= 4.5)
+            return candidate;
+    return foreground();
 }
 
 // Black or white, whichever reads on the accent (WCAG relative luminance).

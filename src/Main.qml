@@ -19,10 +19,31 @@ ApplicationWindow {
     Material.foreground: theme.foreground
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
+    readonly property bool open: backend.session.stage === "unlocked" && gate.scene === "open"
 
-    Shortcut { sequence: "?"; onActivated: help.opened ? help.close() : help.open() }
-    Shortcut { sequence: "Q"; onActivated: Qt.quit() }
-    Shortcut { sequence: "Space"; onActivated: backend.primaryAction() }
+    // Out of sight at once; the rest takes a moment, and ends the app.
+    onClosing: close => {
+        close.accepted = false
+        win.hide()
+        backend.quit()
+    }
+
+    Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
+    Shortcut { sequence: "Q"; enabled: win.open; onActivated: win.close() }
+    Shortcut { sequence: "Ctrl+L"; enabled: win.open; onActivated: backend.lock() }
+    Shortcut {
+        sequence: "Shift+T"
+        enabled: win.open
+        onActivated: backend.settings.effects = !backend.settings.effects
+    }
+
+    Connections {
+        target: backend
+        function onLocked(calmly) {
+            if (calmly && backend.settings.effects)
+                lockEffect.start()
+        }
+    }
 
     // Right-to-left languages mirror the window; the Translator sets the
     // application's layout direction.
@@ -31,81 +52,67 @@ ApplicationWindow {
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
 
-        // The app's one job goes here.
+        // Holds the place of the vault's panes.
         ColumnLayout {
+            objectName: "vault"
             anchors.centerIn: parent
-            spacing: 24
+            width: Math.min(440, parent.width - 32)
+            visible: win.open
+            spacing: 12
 
-            Label {
-                objectName: "count"
-                Layout.alignment: Qt.AlignHCenter
-                text: qsTr("%Ln presses", "", backend.count)
-                font.pixelSize: 32
+            Decrypt {
+                Layout.fillWidth: true
+                value: win.open ? qsTr("The vault is open") : ""
+                effects: backend.settings.effects
+                font.pixelSize: 20
+                color: theme.ink
             }
-
-            Button {
-                id: countButton
-                objectName: "countButton"
-                Layout.alignment: Qt.AlignHCenter
-                text: qsTr("Count")
-                highlighted: true
-                // Material.roundedScale isn't inherited, and takes a binding,
-                // not a literal number.
-                Material.roundedScale: theme.radius
-                focusPolicy: Qt.NoFocus
-                onClicked: backend.primaryAction()
-                // A highlighted button colors its caption by Material's own
-                // rule, not Material.foreground, so it can't read on every accent.
-                contentItem: Label {
-                    text: countButton.text
-                    font: countButton.font
-                    color: theme.accentForeground
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
+            Mono {
+                objectName: "itemCount"
+                Layout.fillWidth: true
+                visible: backend.itemCount >= 0
+                text: qsTr("%Ln items", "", backend.itemCount)
+            }
+            Mono {
+                objectName: "offline"
+                Layout.fillWidth: true
+                visible: backend.session.offline
+                text: qsTr("Syncing failed, so this may be out of date.")
+                color: theme.alarm
+                wrapMode: Text.Wrap
+            }
+            Mono {
+                Layout.fillWidth: true
+                text: backend.settings.effects ? qsTr("Ctrl+L lock   T effects off   Q quit")
+                                               : qsTr("Ctrl+L lock   T effects on   Q quit")
+                color: theme.dim
+                wrapMode: Text.Wrap
             }
         }
-    }
 
-    Popup {
-        id: help
-        objectName: "help"
-        anchors.centerIn: Overlay.overlay
-        modal: true
-        focus: true
-        padding: 24
-        background: Rectangle {
-            color: theme.background
-            border.color: theme.colors.selection
-            radius: theme.radius
+        Gate {
+            id: gate
+            objectName: "gate"
+            anchors.fill: parent
+            focus: true
         }
 
-        ColumnLayout {
-            spacing: 8
-            // A popup is not an Item and doesn't inherit the window's
-            // mirroring, so its content opts in.
-            LayoutMirroring.enabled: win.rightToLeft
-            LayoutMirroring.childrenInherit: true
+        LockEffect {
+            id: lockEffect
+            objectName: "lockEffect"
+            anchors.fill: parent
+        }
 
-            Repeater {
-                model: [
-                    { keys: "Space", action: qsTr("Count one more") },
-                    { keys: "?", action: qsTr("Show or hide the shortcuts") },
-                    { keys: "Q", action: qsTr("Quit") }
-                ]
-                delegate: RowLayout {
-                    required property var modelData
-                    spacing: 24
+        // Typing the password already ends the lock effect.
+        Connections {
+            target: gate
+            function onTyped() { lockEffect.stop() }
+            function onSceneChanged() { if (gate.scene !== "prompt") lockEffect.stop() }
+        }
 
-                    Label {
-                        Layout.preferredWidth: 64
-                        text: modelData.keys
-                        color: theme.accent
-                        font.bold: true
-                    }
-                    Label { text: modelData.action }
-                }
-            }
+        Scanlines {
+            anchors.fill: parent
+            visible: backend.settings.effects
         }
     }
 }
