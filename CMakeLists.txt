@@ -73,6 +73,7 @@ add_dependencies(tst_window coffer)
 coffer_test(listkeys)
 coffer_test(vault)
 coffer_test(weblink)
+coffer_test(vimfield)
 coffer_test(vimtext)
 target_compile_definitions(tst_vimtext PRIVATE VIM_TABLE="${CMAKE_SOURCE_DIR}/tests/vim_table.txt")
 

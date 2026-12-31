@@ -43,6 +43,8 @@ public:
     // The other end of the selection; the cursor's place when there is none.
     int anchor() const { return m_mode == Visual || m_mode == VisualLine ? m_anchor : m_cursor; }
     Mode mode() const { return m_mode; }
+    // Whether a y waits for its motion, with nothing typed after it.
+    bool yanking() const { return m_operator == 'y' && m_prefix.isNull() && m_count == 0; }
     // `:` and what follows it in command mode; otherwise the message the last
     // key gave, if any.
     QString commandLine() const { return m_mode == Command ? ':' + m_command : m_message; }
