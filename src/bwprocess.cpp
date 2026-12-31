@@ -93,6 +93,9 @@ const QString twoStepPrompt = "? Two-step login code:";
 const QString newDevicePrompt = "? New device verification required. Enter OTP sent to login email:";
 const QString methodPrompt = "? Two-step login method:";
 
+const QString notLoggedIn = "You are not logged in.";
+constexpr int longestCode = 200;
+
 // Text without the escape sequences and other control characters around it.
 QString plain(const QByteArray &bytes) {
     static const QRegularExpression escapes("\\x1b(?:\\[[0-?]*[ -/]*[@-~]|[^\\[])|[\\x00-\\x09\\x0b-\\x1f\\x7f]");
@@ -116,6 +119,11 @@ struct BwProcess::Attempt {
     QTimer limit;
 };
 
+struct BwProcess::Command {
+    Done done;
+    QProcess *process = nullptr;
+};
+
 BwProcess::BwProcess(const QString &dataDir, const QString &program, QObject *parent)
     : QObject(parent), m_dataDir(dataDir), m_program(program) {
     m_startLimit.setSingleShot(true);
@@ -128,6 +136,7 @@ BwProcess::BwProcess(const QString &dataDir, const QString &program, QObject *pa
 BwProcess::~BwProcess() {
     m_ready = {};
     m_login.reset();
+    m_command.reset();
     m_probe.reset();
     // A killed process is gone in moments, and QProcess would wait for it (and
     // complain) in its own destructor anyway.
@@ -185,13 +194,27 @@ void BwProcess::cancelLogin() {
 }
 
 void BwProcess::logout(Done done) {
+    command({"logout"}, [done = std::move(done)](bool ok, const QString &error) {
+        if (ok || error == notLoggedIn)
+            done(true, {});
+        else
+            done(false, error.isEmpty() ? tr("bw could not log out.") : error);
+    });
+}
+
+void BwProcess::command(const QStringList &arguments, Done done) {
     const auto tellCutShort = endAll();
-    afterEnding([this, done = std::move(done)] {
-        runCommand({"logout"}, [done](bool ok, const QString &error) {
-            if (ok || error == "You are not logged in.")
-                done(true, {});
-            else
-                done(false, error.isEmpty() ? tr("bw could not log out.") : error);
+    const auto command = std::make_shared<Command>();
+    command->done = std::move(done);
+    m_command = command;
+    afterEnding([this, command, arguments] {
+        if (m_command != command)
+            return;
+        command->process = runCommand(arguments, [this, command](bool ok, const QString &error) {
+            if (m_command != command)
+                return;
+            m_command.reset();
+            command->done(ok, error);
         });
     });
     tellCutShort();
@@ -308,11 +331,16 @@ std::function<void()> BwProcess::endAll() {
     const auto login = std::exchange(m_login, {});
     if (login)
         end(login->process);
-    return [start, login] {
+    const auto command = std::exchange(m_command, {});
+    if (command)
+        end(command->process);
+    return [start, login, command] {
         if (start)
             start(-1, stopped());
         if (login)
             login->done(false, stopped());
+        if (command)
+            command->done(false, stopped());
     };
 }
 
@@ -519,7 +547,7 @@ void BwProcess::sendCode(const QString &code) {
         return;
     // `bw` would take a control character for a key press.
     const QString text = code.trimmed();
-    if (text.isEmpty() || !isOneLine(text) || !std::all_of(text.begin(), text.end(), [](QChar c) { return c.isPrint(); }))
+    if (text.isEmpty() || text.size() > longestCode || !isOneLine(text) || !std::all_of(text.begin(), text.end(), [](QChar c) { return c.isPrint(); }))
         return;
     m_login->state = Attempt::Answered;
     m_login->heard.clear();
@@ -538,8 +566,9 @@ void BwProcess::finishLogin(const std::shared_ptr<Attempt> &attempt, bool ok, co
 
     QString text = ok ? QString() : error;
     const QStringList secrets = QStringList{login->login.password, login->login.clientSecret} + login->codes;
+    // Looked for as it would stand in the text, which plain() has been over.
     for (const QString &secret : secrets)
-        if (!secret.isEmpty() && text.contains(secret))
+        if (const QString shown = plain(secret.toUtf8()).trimmed(); !shown.isEmpty() && text.contains(shown))
             text.clear();
     if (!ok && text.isEmpty())
         text = tr("bw could not log in.");

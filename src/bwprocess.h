@@ -21,7 +21,8 @@ class BwClient;
 //   code for a new device.)
 //
 // One `bw` at a time, as two would overwrite each other's data: start(),
-// login() and logout() each first end a running `bw serve` or `bw login`.
+// login() and logout() each first end whatever runs, and tell its caller that
+// it was stopped. A logout cut short this way may have left data behind.
 // Callbacks run once, possibly before the function returns, but not after this
 // object is gone. They may call it again or delete it.
 //
@@ -75,20 +76,23 @@ private:
     using Ready = std::function<void(int fd, QString error)>;
     using Done = std::function<void(bool ok, QString error)>;
     struct Attempt; // a login under way
+    struct Command; // a logout under way
 
     QProcess *newProcess(const QStringList &arguments, int inheritedFd = -1);
     bool makeDataDir() const;
 
     void launchServe();
     void startFailed(const QString &error);
-    // Ends what runs, and returns what tells the callers of a start or login
-    // this cut short, to be called last.
+    // Ends what runs, and returns what tells the callers this cut short, to be
+    // called last.
     std::function<void()> endAll();
     Ready endServe();
     void end(QProcess *process);
     void afterEnding(std::function<void()> next);
 
-    // Runs one short command. The error is the last line it wrote.
+    // Runs a short command as the one thing `bw` does.
+    void command(const QStringList &arguments, Done done);
+    // The error is the last line it wrote.
     QProcess *runCommand(const QStringList &arguments, Done done);
 
     void configureServer(const std::shared_ptr<Attempt> &attempt);
@@ -106,5 +110,6 @@ private:
     Ready m_ready; // set while a start is under way
     QTimer m_startLimit;
     std::shared_ptr<Attempt> m_login; // set while a login is under way
+    std::shared_ptr<Command> m_command; // set while a logout is under way
     std::unique_ptr<BwClient> m_probe;
 };

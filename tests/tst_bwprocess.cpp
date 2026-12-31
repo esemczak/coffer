@@ -308,7 +308,8 @@ private slots:
         beginLogin(m_account);
         m_bw->sendCode("222222"); // not asked yet
         QTRY_COMPARE(m_asked.size(), 1);
-        for (const QString &bad : {QString(), QString(" \n"), QString("12\n34"), QString("12\r34"), QString("12\x03")})
+        for (const QString &bad : {QString(), QString(" \n"), QString("12\n34"), QString("12\r34"), QString("12\x03"),
+                                   QString(201, '1')})
             m_bw->sendCode(bad);
         QTest::qWait(100);
         QCOMPARE(m_login.calls, 0);
@@ -347,6 +348,7 @@ private slots:
         m_bw->setTimeouts(10000, 500, 100);
         m_codes = {"123456"};
         const Outcome result = login(m_account);
+        QCOMPARE(m_asked, QList<Code>{Code::TwoStep});
         QVERIFY(!result.ok);
         QVERIFY(!result.error.contains("123456"));
     }
@@ -416,6 +418,18 @@ private slots:
         QVERIFY(!result.ok);
         QVERIFY(!result.error.isEmpty());
         QVERIFY(!result.error.contains(password));
+    }
+
+    // The filter has to find a password that lost its tab and outer spaces on
+    // the way through the error text.
+    void loginErrorHidesStrippedSecrets() {
+        tell("login", "Could not use  in\tvented ");
+        auto account = m_account;
+        account.password = " in\tvented ";
+        const Outcome result = login(account);
+        QVERIFY(!result.ok);
+        QVERIFY(!result.error.isEmpty());
+        QVERIFY2(!result.error.contains("vented"), qPrintable(result.error));
     }
 
     void loginRefusesBadInput_data() {
@@ -507,6 +521,32 @@ private slots:
         const Outcome result = logout();
         QCOMPARE(result.ok, ok);
         QCOMPARE(result.error.isEmpty(), ok);
+    }
+
+    void startCutsLogoutShort_data() {
+        QTest::addColumn<bool>("running");
+        QTest::newRow("before it runs") << false;
+        QTest::newRow("while it runs") << true;
+    }
+
+    // Two at a time would overwrite each other's data.
+    void startCutsLogoutShort() {
+        QFETCH(bool, running);
+        tell("logout", "hang");
+        close(start().fd);
+        Outcome result;
+        m_bw->logout([&](bool ok, const QString &error) { result = {result.calls + 1, ok, error}; });
+        if (running)
+            QTRY_COMPARE(calls().size(), 2);
+        const Started again = start();
+        QVERIFY(again.fd >= 0);
+        close(again.fd);
+        QCOMPARE(result.calls, 1);
+        QVERIFY(!result.ok);
+        const auto made = calls();
+        QCOMPARE(made.size(), running ? 3 : 2);
+        for (int i = 0; i < made.size() - 1; ++i)
+            QVERIFY(gone(made[i]["pid"].toInteger()));
     }
 
     void unusableDataFolder() {
