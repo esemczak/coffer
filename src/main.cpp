@@ -10,11 +10,17 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <sys/prctl.h>
+
 #include "backend.h"
 #include "theme.h"
 #include "translator.h"
 
 int main(int argc, char *argv[]) {
+    // Secrets pass through this process: no core dumps, and no other program
+    // of this user may read its memory.
+    prctl(PR_SET_DUMPABLE, 0);
+
     QGuiApplication app(argc, argv);
     app.setApplicationName("coffer");
     app.setApplicationVersion("0.1.0");

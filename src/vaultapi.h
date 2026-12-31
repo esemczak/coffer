@@ -1,0 +1,34 @@
+#pragma once
+
+#include <QJsonObject>
+#include <QJsonValue>
+#include <QObject>
+#include <functional>
+#include <optional>
+
+struct ApiReply {
+    enum Kind {
+        Ok,
+        Refused,  // certainly not carried out
+        Conflict, // not carried out: the item changed elsewhere since it was read
+        Locked,   // not carried out: the vault is locked
+        Unknown,  // sent, but no usable reply: it may have been carried out
+    };
+    Kind kind = Unknown;
+    QJsonValue data; // the reply's "data", for Ok
+    QString message; // what went wrong, otherwise
+};
+
+// Requests to the vault. `path` comes already encoded.
+class VaultApi : public QObject {
+    Q_OBJECT
+
+public:
+    using Done = std::function<void(const ApiReply &)>;
+    using QObject::QObject;
+
+    // `done` runs exactly once, possibly before call() returns, and at the
+    // latest when this object goes. It may make another call or delete this.
+    virtual void call(const QByteArray &method, const QByteArray &path, const std::optional<QJsonObject> &body,
+                      Done done) = 0;
+};

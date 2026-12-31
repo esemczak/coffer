@@ -39,6 +39,8 @@ function(coffer_test name)
 endfunction()
 
 coffer_test(app RESOURCES)
+coffer_test(bwclient)
+coffer_test(bwprocess)
 coffer_test(httpframe)
 
 # `cmake --install build --prefix ~/.local` puts the app in the launcher

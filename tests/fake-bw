@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Stands in for `bw` in tst_bwprocess.
+
+Each run appends a line of JSON to `calls` in its data folder: its arguments,
+the names of its environment variables, and so on. The test steers it through
+files there: `serve` and `login` hold what to do instead of working.
+"""
+import json, os, resource, signal, socket, stat, sys, time
+
+folder = os.environ["BITWARDENCLI_APPDATA_DIR"]
+args = sys.argv[1:]
+
+
+def told(name):
+    try:
+        with open(f"{folder}/{name}") as file:
+            return file.read()
+    except FileNotFoundError:
+        return ""
+
+
+def record(**more):
+    line = {"args": args, "env": sorted(os.environ), "pid": os.getpid(), "folder": folder,
+            "mode": stat.S_IMODE(os.stat(folder).st_mode), "core": resource.getrlimit(resource.RLIMIT_CORE)[0], **more}
+    with open(f"{folder}/calls", "a") as file:
+        file.write(json.dumps(line) + "\n")
+
+
+def fail(message):
+    print(message, file=sys.stderr)
+    sys.exit(1)
+
+
+def serve():
+    todo = told("serve")
+    if todo == "stubborn":
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    record()
+    if todo == "exit":
+        fail("You are not logged in.")
+    if todo == "silent":
+        time.sleep(60)
+    print("noise that must not reach the terminal", flush=True)
+    prefix = "fd+connected://"
+    if not args[2].startswith(prefix):
+        fail("a network port was asked for")
+    sock = socket.socket(fileno=int(args[2][len(prefix):]))
+    waiting = b""
+    while chunk := sock.recv(65536):
+        waiting += chunk
+        while b"\r\n\r\n" in waiting:
+            head, waiting = waiting.split(b"\r\n\r\n", 1)
+            if head.startswith(b"GET /die "):
+                os._exit(3)
+            body = b'{"success":true,"data":{"status":"locked"}}'
+            sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+    if todo == "stubborn":
+        time.sleep(60)
+
+
+def login():
+    more = {}
+    if "--passwordfile" in args:
+        with open(args[args.index("--passwordfile") + 1]) as file:
+            more["password"] = file.readline().rstrip("\n")
+    if "--apikey" in args:
+        more["key"] = [os.environ.get("BW_CLIENTID"), os.environ.get("BW_CLIENTSECRET")]
+    record(**more)
+    todo = told("login")
+    if todo == "hang":
+        time.sleep(60)
+    if todo:
+        fail(todo)
+    print("a session key that must not reach the terminal")
+
+
+if args[0] == "serve":
+    serve()
+elif args[0] == "login":
+    login()
+else:
+    record()
