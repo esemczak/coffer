@@ -1394,6 +1394,33 @@ private slots:
         m_answer(true, {});
     }
 
+    void aRebaseLeavesEmptyWebsitesAdded() {
+        openVault();
+        takeSaves();
+        edit("alpha");
+        reach("add:login.uris");
+        press(Qt::Key_Return);
+        settle();
+        QJsonObject theirs = Fake::items()[0].toObject();
+        theirs["revisionDate"] = "2026-12-31T00:00:00.000Z";
+        QJsonObject login = theirs["login"].toObject();
+        login["uris"] = QJsonArray{Fake::site("third.example"), Fake::site("github.com"), Fake::site("https://second.example/x")};
+        theirs["login"] = login;
+        auto *const mine = const_cast<Draft *>(editor()->draft());
+        const auto comparison = mine->compare(theirs);
+        QVERIFY(comparison && mine->rebase(*comparison, {}));
+        editor()->rebased();
+        settle();
+        QCOMPARE(open()->value("login.uris").toInt(), 4);
+        command(":w");
+        QCOMPARE(message(), QString("Nothing was changed."));
+        type("x"); // of the name
+        press(Qt::Key_S, Qt::ControlModifier);
+        QCOMPARE(m_saves, 1);
+        QCOMPARE(m_sent["login"].toObject()["uris"].toArray(), login["uris"].toArray());
+        m_answer(false, "Refused.");
+    }
+
     void aRebaseShowsNoHiddenValueOnTheWay() {
         QPointer<Draft> saving;
         openVault();

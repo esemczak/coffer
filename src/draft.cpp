@@ -356,6 +356,11 @@ bool Draft::removeRow(const QString &path, int index) {
     return false;
 }
 
+bool Draft::isAdded(const QString &path, int index) const {
+    const List *const rows = list(path);
+    return rows && index >= 0 && index < rows->rows.size() && rows->rows[index].from < 0;
+}
+
 // Back to the original's own rows once they say the same.
 void Draft::settle(List &list) {
     m_state = nextState();

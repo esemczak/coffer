@@ -121,8 +121,15 @@ void Editor::open(std::shared_ptr<Draft> draft, const QString &path, const QJson
 QJsonObject Editor::store() {
     if (!m_draft)
         return {};
-    if (std::exchange(m_saving, false))
-        putBackEmptySites();
+    if (std::exchange(m_saving, false)) {
+        if (revision() == m_savedFrom) {
+            putBackEmptySites();
+        } else { // merged by that save, so as in rebased()
+            dropText();
+            m_current = "name";
+            startRows();
+        }
+    }
     commitInput();
     QJsonArray customFields, added;
     for (const Custom &one : std::as_const(m_custom))
@@ -273,13 +280,17 @@ void Editor::save(bool closing) {
             all << form.m_draft->value(list);
         return all;
     };
-    const auto revision = [](const Draft &draft) { return draft.toJson().value("revisionDate").toString(); };
-    m_saver(m_draft.get(), [self = QPointer<Editor>(this), form = m_form, revision, before = revision(*m_draft), values,
+    m_savedFrom = revision();
+    m_saver(m_draft.get(), [self = QPointer<Editor>(this), form = m_form, values,
                             sent = values(*this)](bool worked, const QString &message) {
         if (!self || self->m_form != form || !self->m_saving)
             return;
-        self->saved(worked, message, worked ? values(*self) != sent : revision(*self->m_draft) != before);
+        self->saved(worked, message, worked ? values(*self) != sent : self->revision() != self->m_savedFrom);
     });
+}
+
+QString Editor::revision() const {
+    return m_draft->toJson().value("revisionDate").toString();
 }
 
 QJsonArray Editor::sitesNow() const {
@@ -394,14 +405,25 @@ void Editor::rebased() {
     endCommand();
     m_commands.setText({});
     m_revealed = false;
-    m_reprompt = Item(m_draft->toJson()).reprompt();
-    m_custom.fill({true, {}}, m_draft->value(customs).toInt());
-    m_ownSites = sitesNow();
-    m_added.fill(false, m_draft->value(sites).toInt());
-    for (qsizetype left = std::exchange(m_leftOut, {}).size(); left > 0; --left)
-        addSite();
+    startRows();
     startOn("name");
     emit moved();
+}
+
+// What is known of the rows of a draft that was rebased.
+void Editor::startRows() {
+    m_reprompt = Item(m_draft->toJson()).reprompt();
+    m_custom.fill({true, {}}, m_draft->value(customs).toInt());
+    const QJsonArray all = sitesNow();
+    m_ownSites = {};
+    m_added.clear();
+    for (int i = 0; i < all.size(); ++i) {
+        m_added << m_draft->isAdded(sites, i);
+        if (!m_added[i])
+            m_ownSites << all[i];
+    }
+    for (qsizetype left = std::exchange(m_leftOut, {}).size(); left > 0; --left)
+        addSite();
 }
 
 // The rows

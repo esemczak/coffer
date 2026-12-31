@@ -180,6 +180,8 @@ private:
     void saved(bool worked, const QString &message, bool merged);
     void showSaved();
     QJsonArray sitesNow() const;
+    QString revision() const; // of the draft
+    void startRows();
     bool addSite();
     void leaveOutEmptySites();
     void putBackEmptySites();
@@ -206,6 +208,7 @@ private:
     QList<bool> m_added;    // for each website, whether it was added here
     QJsonArray m_ownSites;  // the item's websites when it was opened or merged
     QList<int> m_leftOut;   // rows of websites that are not in the draft while it is saved
+    QString m_savedFrom;    // the revision the draft had when that save began
     int m_form = 0; // raised when one opens or closes, so a late answer finds none
 
     QString m_current;

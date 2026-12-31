@@ -167,6 +167,43 @@ private slots:
             QVERIFY(!site["uri"].toString().isEmpty() && site["uri"] != "one.example");
     }
 
+    // The lock comes while a second conflict is asked about, and the form was
+    // merged with the first: its rows are others than when the save began.
+    void lockAfterAMerge() {
+        openDemo();
+        edit(github);
+        reach("add:login.uris");
+        press(Qt::Key_Return);
+        put("name", "Mine");
+        const QJsonArray fields{QJsonObject{{"name", "Plain"}, {"value", "their-plain"}, {"type", 0}},
+                                QJsonObject{{"name", "Recovery"}, {"value", "their-hidden"}, {"type", 1}},
+                                QJsonObject{{"name", "Third"}, {"value", "their-third"}, {"type", 0}}};
+        QJsonObject theirs = signedIn("their-user", "their-pass"); // without a website
+        theirs.insert("fields", fields);
+        theirs.insert("name", "Theirs");
+        server()->changeElsewhere(github, theirs);
+        command(":w");
+        QVERIFY(shown("conflict"));
+        server()->changeElsewhere(github, {{"name", "Theirs again"}});
+        click("keepMine");
+        done();
+        QVERIFY(shown("conflict"));
+        lock();
+        unlockByKeys();
+        QVERIFY(isBack());
+        QCOMPARE(editor()->draft()->value("login.uris").toInt(), 1); // the empty one
+        for (const char *row : {"fields.0.value", "fields.1.value", "fields.2.value"})
+            QCOMPARE(drawn(row), dots); // which was hidden before is not known
+        command(":w");
+        click("keepMine");
+        done();
+        QVERIFY2(!editor()->dirty(), qPrintable(text("formProblem")));
+        const QJsonObject now = onServer(github);
+        QCOMPARE(now["name"].toString(), QString("Mine"));
+        QCOMPARE(now["fields"].toArray(), fields);
+        QCOMPARE(now["login"].toObject()["uris"].toArray(), QJsonArray());
+    }
+
     void whatIsBeingComposedIsKept() {
         openDemo();
         edit(github);

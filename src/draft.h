@@ -45,6 +45,7 @@ public:
     [[nodiscard]] bool set(const QString &path, const QVariant &value);
     [[nodiscard]] bool addRow(const QString &list); // at the end
     [[nodiscard]] bool removeRow(const QString &list, int index);
+    bool isAdded(const QString &list, int index) const; // here, and not a row of the original
 
     // The whole draft, readable, and that draft again: for keeping one while the
     // vault is locked. The caller owns the draft. Null if this isn't one.
