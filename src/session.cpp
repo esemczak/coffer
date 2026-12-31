@@ -71,13 +71,15 @@ void Session::retry() {
     check();
 }
 
-void Session::check() {
+void Session::check(const QString &ifLoggedOut) {
     ++m_epoch;
     setState(Starting);
-    m_engine->checkLogin(current([this](Engine::Account account, const QString &error) {
+    m_engine->checkLogin(current([this, ifLoggedOut](Engine::Account account, const QString &error) {
         if (account == Engine::Account::LoggedIn) {
             start();
         } else if (account == Engine::Account::LoggedOut) {
+            if (!ifLoggedOut.isEmpty())
+                m_message = ifLoggedOut;
             setState(LoggedOut);
         } else {
             m_message = error;
@@ -172,6 +174,10 @@ void Session::sendCode(const QString &code) {
 }
 
 void Session::cancelLogin() {
+    giveUpLogin({});
+}
+
+void Session::giveUpLogin(const QString &reason) {
     if (!m_loggingIn || m_quitting)
         return;
     ++m_epoch;
@@ -180,7 +186,7 @@ void Session::cancelLogin() {
     dropPassword();
     m_engine->cancelLogin();
     // It may have got through just before.
-    check();
+    check(reason);
 }
 
 void Session::logOut() {
@@ -215,9 +221,14 @@ void Session::unlock(const QString &password) {
     m_message.clear();
     setExposed(true);
     dropPassword(); // `password` is a copy
+    // Not if a listener locks right away: that lock would go first, and this
+    // would open the vault after it.
+    const auto stillWanted = current([this, password] {
+        m_engine->api()->call("POST", "/unlock", QJsonObject{{"password", password}},
+                              current([this](const ApiReply &reply) { unlocked(reply); }));
+    });
     setState(Unlocking);
-    m_engine->api()->call("POST", "/unlock", QJsonObject{{"password", password}},
-                          current([this](const ApiReply &reply) { unlocked(reply); }));
+    stillWanted();
 }
 
 void Session::unlocked(const ApiReply &reply) {
@@ -245,9 +256,12 @@ void Session::unlocked(const ApiReply &reply) {
         return;
     }
     // Only looked at here, never shown: it is `bw`'s own text.
-    m_message = reply.message.contains("master password", Qt::CaseInsensitive)
+    const auto says = [&reply](const char *text) {
+        return reply.message.contains(QLatin1String(text), Qt::CaseInsensitive);
+    };
+    m_message = says("decryption operation failed") || says("master password")
                     ? tr("Wrong master password.")
-                    : tr("The vault could not be unlocked.");
+                    : tr("The vault could not be unlocked. Check the password and try again.");
     if (!m_sealing)
         setExposed(false);
     setState(Locked);
@@ -258,7 +272,7 @@ void Session::lock() {
         return;
     dropPassword(); // a start after a login goes on, but unlocks nothing
     if (m_loggingIn) {
-        cancelLogin();
+        giveUpLogin(tr("The login was cancelled because the screen locked or you were away."));
         return;
     }
     if (m_state != Unlocking && m_state != Unlocked)
@@ -356,8 +370,17 @@ void Session::finishQuit() {
 
 // `bw` may still run, and hold the keys, but nobody can reach it any more.
 void Session::lost() {
-    if (m_quitting || m_state == Starting || !m_exposed)
-        return; // being dealt with, or nothing to lose: died() comes if it ended
+    // Otherwise being dealt with already, as in died().
+    if (m_quitting || (m_state != Locked && m_state != Unlocking && m_state != Unlocked))
+        return;
+    if (!m_exposed) {
+        // Nothing to lock, but no unlock would be answered either. Trying again
+        // is left to the person: by itself it could go on for ever.
+        ++m_epoch;
+        m_message = tr("bw stopped answering.");
+        setState(Broken);
+        return;
+    }
     if (m_state == Unlocked)
         m_message = tr("bw stopped answering, so the vault was locked.");
     else if (m_state == Unlocking)

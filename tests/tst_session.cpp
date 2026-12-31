@@ -1,10 +1,16 @@
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <csignal>
 #include <memory>
+
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #include "bwengine.h"
 #include "fakeengine.h"
@@ -15,9 +21,47 @@ namespace {
 
 const QString password = "invented password";
 // As `bw` words them; none of it may be shown.
-const ApiReply wrongPassword{ApiReply::Refused, {}, "Invalid master password."};
+const ApiReply wrongPassword{ApiReply::Refused, {}, "Cryptography error, The decryption operation failed"};
+const ApiReply wrongPasswordBefore{ApiReply::Refused, {}, "Invalid master password."};
 const ApiReply rawError{ApiReply::Refused, {}, "raw <b>server</b> text"};
 const ApiReply noAnswer{ApiReply::Unknown, {}, {}};
+
+// With the real client, and the test playing `bw` on the other end.
+class WireEngine : public FakeEngine {
+public:
+    ~WireEngine() override { hangUp(); }
+    void start(Done done) override {
+        log << "start";
+        hangUp();
+        int fds[2];
+        if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) != 0)
+            qFatal("socketpair failed");
+        bw = fds[1];
+        fcntl(bw, F_SETFL, O_NONBLOCK);
+        client.attach(fds[0]);
+        done(true, {});
+    }
+    void stop(std::function<void()> ended) override {
+        log << "stop";
+        client.detach();
+        ended();
+    }
+    VaultApi *api() override { return &client; }
+
+    void hangUp() {
+        if (bw >= 0)
+            close(bw);
+        bw = -1;
+    }
+    QByteArray heard() {
+        char buffer[4096];
+        const ssize_t n = read(bw, buffer, sizeof buffer);
+        return n > 0 ? QByteArray(buffer, n) : QByteArray();
+    }
+
+    int bw = -1;
+    BwClient client;
+};
 
 } // namespace
 
@@ -193,19 +237,148 @@ private slots:
         QCOMPARE(m_session->message().isEmpty(), locking);
     }
 
-    void lostWhileLockedIsNothing() {
+    // Nothing to lock, but nothing would answer the next unlock either.
+    void lostWhileLocked() {
         m_session->begin();
         m_engine->log.clear();
         m_engine->vault.lose();
-        QCOMPARE(m_engine->log, QStringList());
+        QCOMPARE(m_engine->log, QStringList()); // no restart unasked: it could loop
+        QCOMPARE(m_session->state(), Session::Broken);
+        QCOMPARE(m_session->message(), QString("bw stopped answering."));
+        m_session->retry();
+        QCOMPARE(m_engine->log, (QStringList{"check", "start"}));
         QCOMPARE(m_session->state(), Session::Locked);
+        QCOMPARE(m_session->message(), QString());
+    }
+
+    void lostWithTheLastReply_data() {
+        QTest::addColumn<bool>("locking");
+        QTest::addColumn<QByteArray>("extra"); // empty: hangs up instead
+        QTest::newRow("lock, hung up") << true << QByteArray();
+        QTest::newRow("lock, extra bytes") << true << QByteArray("stray");
+        QTest::newRow("refused unlock, hung up") << false << QByteArray();
+        QTest::newRow("refused unlock, extra bytes") << false << QByteArray("stray");
+    }
+
+    void lostWithTheLastReply() {
+        QFETCH(bool, locking);
+        QFETCH(QByteArray, extra);
+        WireEngine engine;
+        Session session(&engine);
+        session.begin();
+        session.unlock(password);
+        if (locking)
+            session.lock();
+        const auto say = [&](int status, const QByteArray &body, const QByteArray &after = {}) {
+            const QByteArray bytes = "HTTP/1.1 " + QByteArray::number(status) + " X\r\nContent-Length: "
+                                     + QByteArray::number(body.size()) + "\r\n\r\n" + body + after;
+            QCOMPARE(write(engine.bw, bytes.constData(), bytes.size()), bytes.size());
+        };
+        if (locking) {
+            say(200, R"({"success":true})");
+            QByteArray heard;
+            QTRY_VERIFY((heard += engine.heard()).contains("POST /lock "));
+            say(200, R"({"success":true})", extra);
+        } else {
+            say(400, R"({"success":false,"message":"Cryptography error, The decryption operation failed"})", extra);
+        }
+        if (extra.isEmpty())
+            engine.hangUp();
+        engine.log.clear();
+        QTRY_COMPARE(session.state(), Session::Broken);
+        QCOMPARE(session.message(), QString("bw stopped answering."));
+        QVERIFY(!session.exposed());
+        QTest::qWait(30);
+        QCOMPARE(engine.log, QStringList());
+        session.retry();
+        QCOMPARE(session.state(), Session::Locked);
+    }
+
+    // The old `bw` still runs, and has to go.
+    void retryEndsADeafBw() {
+        QTemporaryDir dir;
+        const QString data = dir.filePath("bw");
+        QVERIFY(QDir().mkpath(data));
+        for (const auto &[name, text] : {std::pair<QString, QByteArray>{"account", "in"}, {"stray", "/lock"}, {"serve", "stubborn"}}) {
+            QFile file(data + "/" + name);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(text);
+        }
+        const auto served = [&] {
+            QFile file(data + "/calls");
+            QList<int> pids;
+            if (file.open(QIODevice::ReadOnly))
+                for (const QByteArray &line : file.readAll().split('\n')) {
+                    const auto call = QJsonDocument::fromJson(line).object();
+                    if (call["args"][0].toString() == "serve")
+                        pids << call["pid"].toInt();
+                }
+            return pids;
+        };
+        BwEngine engine(data, QFINDTESTDATA("fake-bw"));
+        Session session(&engine);
+        session.begin();
+        QTRY_COMPARE(session.state(), Session::Locked);
+        session.unlock(password);
+        QTRY_COMPARE(session.state(), Session::Unlocked);
+        session.lock();
+        QTRY_COMPARE(session.state(), Session::Broken);
+        QTest::qWait(50);
+        QCOMPARE(served().size(), 1);
+        QCOMPARE(kill(served()[0], 0), 0);
+        session.retry();
+        QTRY_COMPARE(session.state(), Session::Locked);
+        QTRY_COMPARE(served().size(), 2);
+        QCOMPARE(kill(served()[0], 0), -1);
+        session.unlock(password);
+        QTRY_COMPARE(session.state(), Session::Unlocked);
+    }
+
+    // Otherwise the lock would go ahead of the unlock, and leave it open.
+    void lockedByAListenerIsNotUnlocked() {
+        connect(m_session.get(), &Session::stateChanged, this, [this] {
+            if (m_session->state() == Session::Unlocking)
+                m_session->lock();
+        });
+        m_session->begin();
+        m_session->unlock(password);
+        QCOMPARE(m_session->state(), Session::Locked);
+        QCOMPARE(m_engine->log, (QStringList{"check", "start", "POST /lock"}));
+        QVERIFY(!m_session->exposed());
+    }
+
+    void lockSaysWhyTheLoginEnded_data() {
+        QTest::addColumn<int>("account"); // as found afterwards
+        QTest::newRow("cancelled") << int(Engine::Account::LoggedOut);
+        QTest::newRow("got through just before") << int(Engine::Account::LoggedIn);
+        QTest::newRow("can't be told") << int(Engine::Account::Unknown);
+    }
+
+    void lockSaysWhyTheLoginEnded() {
+        QFETCH(int, account);
+        m_engine->account = Engine::Account::LoggedOut;
+        m_session->begin();
+        m_session->logIn({}, "a@example.com", password, {});
+        m_engine->account = Engine::Account(account);
+        m_session->lock();
+        if (m_engine->account == Engine::Account::LoggedOut) {
+            QCOMPARE(m_session->state(), Session::LoggedOut);
+            QCOMPARE(m_session->message(),
+                     QString("The login was cancelled because the screen locked or you were away."));
+            m_session->logIn({}, "a@example.com", password, {});
+            QCOMPARE(m_session->message(), QString());
+        } else {
+            QCOMPARE(m_session->message(), account == int(Engine::Account::Unknown) ? QString("No bw.") : QString());
+        }
     }
 
     void wrongPassword_data() {
         QTest::addColumn<ApiReply>("reply");
         QTest::addColumn<QString>("message");
         QTest::newRow("wrong") << ::wrongPassword << "Wrong master password.";
-        QTest::newRow("something else") << rawError << "The vault could not be unlocked.";
+        QTest::newRow("wrong, older wording") << wrongPasswordBefore << "Wrong master password.";
+        QTest::newRow("unknown wording") << rawError
+                                         << "The vault could not be unlocked. Check the password and try again.";
     }
 
     void wrongPassword() {
@@ -240,7 +413,15 @@ private slots:
         QVERIFY(m_session->message().contains("did not answer"));
     }
 
+    void checkPasswordKeepsVaultOpen_data() {
+        QTest::addColumn<ApiReply>("reply");
+        QTest::newRow("wrong") << ::wrongPassword;
+        QTest::newRow("wrong, older wording") << wrongPasswordBefore;
+        QTest::newRow("unknown wording") << rawError;
+    }
+
     void checkPasswordKeepsVaultOpen() {
+        QFETCH(ApiReply, reply);
         QList<bool> answers;
         const auto note = [&](bool right) { answers << right; };
         m_session->begin();
@@ -249,7 +430,7 @@ private slots:
         QVERIFY(!m_engine->log.contains("POST /unlock"));
         unlocked();
         m_session->checkPassword(password, note);
-        m_engine->vault.replies["POST /unlock"] = ::wrongPassword;
+        m_engine->vault.replies["POST /unlock"] = reply;
         m_session->checkPassword("other", note);
         QCOMPARE(answers, (QList<bool>{false, true, false}));
         QCOMPARE(m_session->state(), Session::Unlocked);
@@ -503,7 +684,10 @@ private slots:
         QCOMPARE(m_session->state(), gotThrough ? Session::Locked : Session::LoggedOut);
         QVERIFY(!m_session->loggingIn());
         QCOMPARE(m_session->codeAsked(), QString());
-        QCOMPARE(m_session->message(), QString());
+        // Cancel needs no explaining.
+        QCOMPARE(m_session->message(),
+                 lock && !gotThrough ? QString("The login was cancelled because the screen locked or you were away.")
+                                     : QString());
     }
 
     void logsOut() {

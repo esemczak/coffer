@@ -107,7 +107,8 @@ void BwClient::call(const QByteArray &method, const QByteArray &path, const std:
     }
     // These change what `bw` holds in memory, not the vault.
     const bool write = method != "GET" && path != "/unlock" && path != "/lock" && path != "/sync";
-    m_waiting.enqueue({bytes, write, std::move(done)});
+    const bool sync = method == "POST" && path == "/sync";
+    m_waiting.enqueue({bytes, write, sync ? 3 * m_timeoutMs : m_timeoutMs, std::move(done)});
     sendNext();
 }
 
@@ -146,7 +147,7 @@ void BwClient::sendNext() {
     }
     m_running = m_waiting.dequeue();
     m_sent = 0;
-    m_timeout.start(m_timeoutMs);
+    m_timeout.start(m_running->limitMs);
     send();
 }
 
