@@ -2,7 +2,7 @@
 """Install Bitwarden's official open-source `bw` into ~/.local/bin.
 
 Takes the newest stable CLI release on github.com/bitwarden/clients that is at
-least 7 days old, checks it against the SHA-256 GitHub lists for it, and replaces
+least 7 days old, and whose file has not been replaced since, checks it against the SHA-256 GitHub lists for it, and replaces
 the old copy only once the new one runs. Run it again to update.
 The checksum proves the file is the one on Bitwarden's release page, no more.
 """
@@ -19,6 +19,11 @@ def fetch(url):
         return reply.read()
 
 
+def when(text):
+    """A GitHub time, or None if it is missing."""
+    return datetime.datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None
+
+
 def pick(releases, now, arch):
     """Newest old-enough stable CLI release: (version, url, sha256), or None."""
     found = []
@@ -26,12 +31,14 @@ def pick(releases, now, arch):
         tag = r["tag_name"]
         if not tag.startswith("cli-v") or r["draft"] or r["prerelease"]:
             continue
-        published = datetime.datetime.fromisoformat(r["published_at"].replace("Z", "+00:00"))
-        if now - published < MIN_AGE:
-            continue
+        published = when(r.get("published_at"))
         version = tag[len("cli-v"):]
         for a in r["assets"]:
             digest = a.get("digest") or ""
+            # A file can be swapped on an old release, so its own times count too.
+            times = [published, when(a.get("created_at")), when(a.get("updated_at"))]
+            if None in times or now - max(times) < MIN_AGE:
+                continue
             if a["name"] == f"bw-oss-{arch}-{version}.zip" and digest.startswith("sha256:"):
                 found.append((published, version, a["browser_download_url"], digest[7:]))
     return max(found)[1:] if found else None
