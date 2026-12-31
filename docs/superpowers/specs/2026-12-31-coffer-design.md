@@ -120,7 +120,8 @@ It must work down to 360 wide. Selection, scroll position and an unsaved edit su
 
 **Search:** results filter while typing. `Enter` and `Esc` both leave the field, keep the results and put the keyboard in the item list. `Esc` in the list then clears the search. Search covers name, username, URLs and notes, never passwords or hidden fields.
 
-**In the details pane** (builder's call), `j` and `k` move between fields, scrolling as needed, and long notes scroll with `Ctrl+D` and `Ctrl+U`. There, `yy` copies the focused field, whatever it is: a URL, custom field, card code, identity field or SSH key. `gx` opens the focused URL in the browser, for `http` and `https` only.
+**In the details pane** (builder's call), `j` and `k` move between fields, scrolling as needed, and long notes scroll with `Ctrl+D` and `Ctrl+U`. There, `yy` copies the focused field, whatever it is: a URL, custom field, card code, identity field or SSH key.
+**Opening a website** (owner's request): `gx` works in the item list and the details pane. It opens the focused URL, or the item's first URL if none is focused, in the default browser. An address saved without a scheme, such as `github.com`, opens as `https`. Anything other than `http` and `https` is refused, and so is a regular-expression match rule. An item with no website says so.
 
 ### Text fields
 
