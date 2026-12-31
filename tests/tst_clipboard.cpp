@@ -135,6 +135,59 @@ private slots:
         QCOMPARE(clipboard.secondsLeft(), 0);
     }
 
+    // What a compositor that takes no clear from us would still hand on.
+    void withdrawnDataGivesNothing() {
+        SecretData data("zażółć 🔑");
+        const QByteArray utf8 = QString("zażółć 🔑").toUtf8();
+        const QString plain = "text/plain", utf8Plain = "text/plain;charset=utf-8";
+        QCOMPARE(data.text(), QString("zażółć 🔑"));
+        QVERIFY(data.hasText());
+        for (const QString &format : {plain, utf8Plain}) {
+            QVERIFY(data.hasFormat(format)); // or Qt's Wayland plugin adds a copy of its own
+            QVERIFY(data.formats().contains(format));
+            QCOMPARE(data.data(format), utf8);
+        }
+        QCOMPARE(data.data(hint), QByteArray("secret"));
+        QVERIFY(!data.hasFormat("text/html") && data.data("text/html").isEmpty());
+
+        data.setData("text/x-copy", utf8); // whatever was put in besides
+        data.withdraw();
+        QCOMPARE(data.formats(), QStringList());
+        QCOMPARE(data.text(), QString());
+        QVERIFY(!data.hasText());
+        for (const QString &format : {plain, utf8Plain, hint, QString("text/x-copy")}) {
+            QVERIFY(!data.hasFormat(format));
+            QCOMPARE(data.data(format), QByteArray());
+        }
+        data.withdraw();
+    }
+
+    // A compositor may take no clear from a window without the keyboard.
+    void clearThatIsRefused_data() {
+        QTest::addColumn<QString>("how");
+        for (const char *how : {"after the delay", "at once", "with the app"})
+            QTest::newRow(how) << how;
+    }
+    void clearThatIsRefused() {
+        QFETCH(QString, how);
+        auto clipboard = std::make_unique<Clipboard>(how == "after the delay" ? soon : never);
+        QString atTheClear = "none";
+        clipboard->setClear([&] { atTheClear = system()->text(); });
+        clipboard->copySecret("invented-secret");
+        const QMimeData *const data = system()->mimeData();
+        if (how == "at once")
+            clipboard->clearNow();
+        else if (how == "with the app")
+            clipboard.reset();
+        else
+            QTRY_COMPARE(clipboard->secondsLeft(), 0);
+        if (clipboard)
+            QCOMPARE(atTheClear, QString()); // it was empty before
+        QCOMPARE(system()->mimeData(), data); // still there, for anyone who asks
+        QCOMPARE(system()->text(), QString());
+        QCOMPARE(data->formats(), QStringList());
+    }
+
     void countsDownOnlyWhileASecretIsOut() {
         Clipboard clipboard(1350); // 350 ms of it with 2 seconds left
         const auto *timer = clipboard.findChild<QTimer *>();
