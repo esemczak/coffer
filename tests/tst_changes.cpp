@@ -25,6 +25,9 @@ QJsonObject other(const QJsonObject &more = {}) {
                        Fake::with({{"notes", "note-B"}}, more));
 }
 const QJsonObject asks{{"reprompt", 1}};
+// The start of a password. With letters that no hexadecimal number has, as some
+// texts have an object's address in them.
+const QString typed = "qwx";
 
 } // namespace
 
@@ -90,7 +93,7 @@ private:
         repeat(Qt::Key_Return, "\r"); // still down from before
         settle();
         over();
-        QVERIFY(!anywhere("secretrest") && !anywhere("abc"));
+        QVERIFY(!anywhere("secretrest") && !anywhere(typed));
         QCOMPARE(clip(), QString("before"));
         QCOMPARE(browser()->search(), QString());
         QCOMPARE(browser()->item()->id(), id);
@@ -201,7 +204,7 @@ private slots:
         } else {
             type(keys);
             QVERIFY(browser()->asking());
-            type("abc");
+            type(typed);
             syncTo({other(asks)});
         }
         endedSaying(gone, sent ? Qt::Key_Return : Qt::Key_Escape);
@@ -222,7 +225,7 @@ private slots:
         open({one(asks), other(asks)});
         select("a");
         type("yp");
-        type("abc");
+        type(typed);
         syncTo({other(asks)});
         QVERIFY(shown("askPanel"));
         press(Qt::Key_L, Qt::ControlModifier);

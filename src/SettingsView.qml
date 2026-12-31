@@ -24,7 +24,7 @@ Overlay {
         width: parent.width
         height: 32
         Accessible.role: Accessible.ListItem
-        Accessible.name: label + ": " + value
+        Accessible.name: label + ": " + line.value // not the text below, whose id is value
         Accessible.selected: panel.box.row === number
         Accessible.onPressAction: panel.box.click(number)
         CursorRow {

@@ -921,6 +921,28 @@ private slots:
         QVERIFY(!shown("settingsPanel"));
     }
 
+    // A screen reader is told each setting with its value, as it is now.
+    void settingsAreReadOut() {
+        openDemo();
+        type("g,");
+        QVERIFY(shown("settingsPanel"));
+        const auto name = [this](const char *row) {
+            return QAccessible::queryAccessibleInterface(item(row))->text(QAccessible::Name);
+        };
+        for (const bool on : {true, false}) {
+            const QString is = on ? "On" : "Off";
+            m_settings->setEditingEnabled(on);
+            m_settings->setIdleMinutes(on ? 15 : 20);
+            m_settings->setEffects(on);
+            m_settings->setTerminal(on);
+            const QStringList names{name("setting:editing"), name("setting:idle"), name("setting:effects"), name("setting:terminal")};
+            const QStringList expected{"Editing the vault: " + is, on ? "Lock when idle for: 15 min" : "Lock when idle for: 20 min",
+                                       "Effects: " + is, "Terminal, where there is room: " + is};
+            for (int row = 0; row < expected.size(); ++row) // each of them, though one is wrong
+                QTest::qCompare(names[row], expected[row], "said", "expected", __FILE__, __LINE__);
+        }
+    }
+
     void settingsByMouse() {
         openDemo();
         for (const int width : widths) {
