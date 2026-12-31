@@ -236,7 +236,7 @@ BwProcess::Ready BwProcess::endServe() {
     m_probe.reset();
     if (auto *process = std::exchange(m_serve, nullptr)) {
         m_ending.append(process);
-        connect(process, &QProcess::finished, this, [this, process] {
+        const auto ended = [this, process] {
             m_ending.removeOne(process);
             if (!m_ending.isEmpty())
                 return;
@@ -244,6 +244,14 @@ BwProcess::Ready BwProcess::endServe() {
             for (const auto &next : std::exchange(m_afterServe, {}))
                 if (self)
                     next();
+        };
+        connect(process, &QProcess::finished, this, ended);
+        // One that never ran doesn't finish.
+        connect(process, &QProcess::errorOccurred, this, [process, ended](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart) {
+                process->deleteLater();
+                ended();
+            }
         });
         process->terminate();
         QTimer::singleShot(m_killMs, process, &QProcess::kill);

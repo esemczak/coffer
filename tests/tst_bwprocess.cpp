@@ -276,6 +276,16 @@ private slots:
         QTRY_VERIFY(done);
     }
 
+    // The start is cut short before the program turns out to be missing.
+    void missingProgramWhileEnding() {
+        m_bw = std::make_unique<BwProcess>(m_data, m_root->filePath("no-such-bw"));
+        int started = 0;
+        m_bw->start([&](int, const QString &) { ++started; });
+        QThread::msleep(50); // it has failed, but the event loop has not heard
+        QVERIFY(login({"a@example.com", password, {}, {}, {}, {}, {}}).error.contains("bin/get-bw"));
+        QCOMPARE(started, 1);
+    }
+
     void noPrivateMode() {
         tell("serve", "exit");
         QSignalSpy died(m_bw.get(), &BwProcess::died);
