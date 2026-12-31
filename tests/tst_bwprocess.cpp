@@ -467,7 +467,42 @@ private slots:
         m_bw->setTimeouts(10000, 500, 100);
         const Outcome result = login(m_account);
         QVERIFY(!result.ok);
-        QVERIFY(!result.error.isEmpty());
+        // With single sign-on bw says nothing and waits for a browser.
+        QVERIFY2(result.error.contains("single sign-on") && result.error.contains("API key"), qPrintable(result.error));
+    }
+
+    void loginWithAKeyTakesTooLong() {
+        tell("login", "hang");
+        m_bw->setTimeouts(10000, 500, 100);
+        BwProcess::Login key;
+        key.clientId = "user.invented";
+        key.clientSecret = "invented-key";
+        const Outcome result = login(key);
+        QVERIFY(!result.ok);
+        QVERIFY2(!result.error.contains("API key"), qPrintable(result.error)); // it has one
+    }
+
+    void unknownQuestionEndsTheLogin_data() {
+        QTest::addColumn<QByteArray>("prompts");
+        QTest::addColumn<QList<Code>>("asked");
+        QTest::newRow("a text") << QByteArray("address") << QList<Code>{};
+        QTest::newRow("begins like a known one") << QByteArray("like-known") << QList<Code>{};
+        QTest::newRow("a choice") << QByteArray("domain") << QList<Code>{};
+        QTest::newRow("after a code") << QByteArray("two-step domain") << QList<Code>{Code::TwoStep};
+        QTest::newRow("bw ends right after it") << QByteArray("address-and-end") << QList<Code>{};
+    }
+
+    void unknownQuestionEndsTheLogin() {
+        QFETCH(QByteArray, prompts);
+        QFETCH(QList<Code>, asked);
+        tell("prompts", prompts);
+        m_codes = {"123456"};
+        const Outcome result = login(m_account); // long before any time limit
+        QCOMPARE(m_asked, asked);
+        QVERIFY(!result.ok);
+        QCOMPARE(result.error, QString("bw asked something that Coffer doesn't know, so the login was stopped. "
+                                       "An API key may work."));
+        QTRY_VERIFY(gone(calls().constLast()["pid"].toInteger()));
     }
 
     void loginEndMayDelete_data() {

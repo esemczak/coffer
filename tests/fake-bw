@@ -93,6 +93,8 @@ def serve():
 
 PROMPTS = {
     "two-step": "? Two-step login code: ",
+    "address": "? Email address: ",
+    "like-known": "? Two-step login invented-secret: ",
     "device": "? New device verification required. Enter OTP sent to login email: ",
 }
 
@@ -105,6 +107,12 @@ def ask(question):
     if question == "method":
         say("? Two-step login method: (Use arrow keys)\n\u276f Authenticator App \n  Email \n  Cancel \x1b[9D\x1b[9C")
         time.sleep(60)
+    if question == "domain":  # with choices, as for a key connector
+        say("? Confirm the domain invented-secret.example: (Use arrow keys)\n\u276f Yes \n  No \x1b[9D\x1b[9C")
+        time.sleep(60)
+    if question == "address-and-end":
+        say("? Email address: invented-secret\nand more")
+        sys.exit(1)
     prompt = PROMPTS[question]
     # In two pieces, the way a pipe may deliver it.
     say(prompt[:12])

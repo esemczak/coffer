@@ -202,7 +202,7 @@ Rules:
 
 ## Login, locking and secrets
 
-- First run: email, master password, server (Bitwarden US, EU or a custom address), and a two-step code from an authenticator app, email or YubiKey. Accounts using only passkeys or Duo, and any login `bw` refuses, use the API key route.
+- First run: email, master password, server (Bitwarden US, EU or a custom address), and a two-step code from an authenticator app, email or YubiKey. Accounts using only passkeys, Duo or single sign-on, and any login `bw` refuses, use the API key route. A question of `bw` that Coffer doesn't know ends the login with that advice, without repeating the question. For single sign-on `bw` asks nothing and waits for a browser, so the message after the time limit names it.
 - `bw` keeps its data in Coffer's own folder, separate from the official app and `rbw`.
 - The master password goes to `bw` over the private socket to unlock, and never on a command line. For `bw login`, pass it through an inherited pipe if that works, otherwise that one process's environment. It is never stored.
 - Locks after 15 minutes idle, on screen lock and on sleep, and on quit. The time is a setting. A lock takes effect at once: it never waits or asks, not even during a save.

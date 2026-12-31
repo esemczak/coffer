@@ -105,6 +105,24 @@ QString noConnection() {
 const QString twoStepPrompt = "? Two-step login code:";
 const QString newDevicePrompt = "? New device verification required. Enter OTP sent to login email:";
 const QString methodPrompt = "? Two-step login method:";
+const QString knownPrompts[] = {twoStepPrompt, newDevicePrompt, methodPrompt};
+
+// All its questions begin like this.
+const QString promptMark = "? ";
+
+// Whether this line is a question that isn't one of those. One that is still
+// coming in may become one.
+bool isUnknownPrompt(const QString &line, bool whole) {
+    return line.startsWith(promptMark)
+           && std::none_of(std::begin(knownPrompts), std::end(knownPrompts), [&](const QString &known) {
+                  return line.startsWith(known) || (!whole && known.startsWith(line));
+              });
+}
+
+// Nothing of the question: it may hold a secret.
+QString unknownPrompt() {
+    return BwProcess::tr("bw asked something that Coffer doesn't know, so the login was stopped. An API key may work.");
+}
 
 const QString notLoggedIn = "You are not logged in.";
 constexpr int longestCode = 200;
@@ -518,9 +536,16 @@ void BwProcess::launchLogin(const std::shared_ptr<Attempt> &attempt) {
     attempt->process = process;
     attempt->limit.setSingleShot(true);
     connect(&attempt->limit, &QTimer::timeout, this, [this, weak = std::weak_ptr<Attempt>(attempt)] {
-        if (const auto attempt = weak.lock())
-            finishLogin(attempt, false,
-                        attempt->state == Attempt::Asking ? tr("No code was entered in time.") : tookTooLong());
+        const auto attempt = weak.lock();
+        if (!attempt)
+            return;
+        // For single sign-on `bw` says nothing, and waits for a browser.
+        finishLogin(attempt, false,
+                    attempt->state == Attempt::Asking     ? tr("No code was entered in time.")
+                    : !attempt->login.clientId.isEmpty() ? tookTooLong()
+                                                         : tr("bw did not finish the login in time and was stopped. It may have waited "
+                                                              "for something that Coffer doesn't know, such as single sign-on. "
+                                                              "An API key may work."));
     });
     connect(process, &QProcess::readyReadStandardError, this, [this, attempt] { hearLogin(attempt); });
     connect(process, &QProcess::errorOccurred, this, [this, attempt, process](QProcess::ProcessError error) {
@@ -537,9 +562,13 @@ void BwProcess::launchLogin(const std::shared_ptr<Attempt> &attempt) {
                 // no error text, only the question and maybe the code.
                 attempt->heard += process->readAllStandardError();
                 QString error = attempt->state == Attempt::Listening ? lastLine(attempt->heard) : QString();
-                for (const QString &prompt : {twoStepPrompt, newDevicePrompt, methodPrompt})
+                for (const QString &prompt : knownPrompts)
                     if (error.contains(prompt))
                         error.clear();
+                const QStringList lines = plain(attempt->heard).split('\n');
+                if (attempt->state == Attempt::Listening
+                    && std::any_of(lines.begin(), lines.end(), [](const QString &line) { return isUnknownPrompt(line, true); }))
+                    error = unknownPrompt();
                 finishLogin(attempt, ok, error);
             });
     attempt->limit.start(m_commandMs);
@@ -568,6 +597,10 @@ void BwProcess::hearLogin(const std::shared_ptr<Attempt> &attempt) {
     for (const QString &line : lines) {
         if (line.startsWith(methodPrompt)) {
             finishLogin(attempt, false, needsMethod());
+            return;
+        }
+        if (isUnknownPrompt(line, &line != &lines.constLast())) {
+            finishLogin(attempt, false, unknownPrompt());
             return;
         }
     }

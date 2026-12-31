@@ -46,7 +46,7 @@ rm -r ~/.local/share/licenses/coffer ~/.local/share/coffer ~/.config/coffer ~/.c
 ## First start
 
 1. Choose the server, and enter your email and master password. If your account asks for a code from an authenticator app, an email or a YubiKey, Coffer asks for it next.
-2. If your account only has Duo or a passkey, or `bw` refuses the login, choose "Use an API key". You find the key in Bitwarden's web vault, in the security settings.
+2. If your account only has Duo or a passkey, or logs in by single sign-on, or `bw` refuses the login, choose "Use an API key". You find the key in Bitwarden's web vault, in the security settings.
 3. Look around. **Editing is off** until you turn it on: press `g,`, then `Enter`, and choose "Turn editing on".
 
 To try it with an invented vault and without `bw`, run `coffer --demo`. Any password but `wrong` opens it.
@@ -136,7 +136,7 @@ The settings (`g,`) are: editing, the minutes until it locks (15 at first), effe
 - Quitting or logging out loses unsaved changes: they are never written to disk.
 - If your login is revoked or expires, `bw` forgets the account, and nothing can be synced or saved until you have logged out and in again. Coffer tells you so. Unsaved changes don't survive that, not even over a lock, so copy what you need first.
 - Coffer clears secrets as soon as it can, but Qt can't promise that every copy of one is wiped from memory.
-- Accounts that need Duo or a passkey to log in must use the API key.
+- Accounts that need Duo, a passkey or single sign-on to log in must use the API key. If `bw` asks for anything else that Coffer doesn't know, the login stops and says so.
 - One account at a time. No Sends, no import or export, no filling in of forms in the browser.
 
 ## Tests
