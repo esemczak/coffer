@@ -173,6 +173,71 @@ private slots:
         QCOMPARE(calls("/list/object/items"), 3);
     }
 
+    // The login was revoked or has expired. Then bw refuses the sync, forgets
+    // the account, and gives nothing usable any more but its status.
+    void endedLoginIsSaid_data() {
+        QTest::addColumn<bool>("first"); // the unlock's own sync, or a later one
+        QTest::newRow("first sync") << true;
+        QTest::newRow("later sync") << false;
+    }
+
+    void endedLoginIsSaid() {
+        QFETCH(bool, first);
+        serve(Fake::items());
+        openVault();
+        settle();
+        if (first)
+            api().reply("GET /status", statusReply()); // for whose vault it is
+        api().reply("POST /sync", {ApiReply::Refused, {}, "Syncing failed: {\"statusCode\":401}"});
+        api().reply("GET /status", {ApiReply::Ok, QJsonObject{{"object", "template"}, {"template", QJsonObject{
+            {"lastSync", QJsonValue::Null}, {"serverUrl", QJsonValue::Null}, {"status", "unauthenticated"}}}}, {}});
+        if (first) {
+            QTest::keyClick(m_window, Qt::Key_L, Qt::ControlModifier);
+            unlock();
+        } else {
+            type("gs");
+        }
+        settle();
+        for (const char *path : {"GET /list/object/items", "GET /list/object/folders"})
+            api().reply(path, {ApiReply::Unknown, {}, {}});
+        QVERIFY2(browser()->problem().contains("login has ended"), qPrintable(browser()->problem()));
+        QVERIFY(browser()->problem().contains("Log out and in again"));
+        QVERIFY(!browser()->problem().contains("401"));
+        QCOMPARE(browser()->items()->rowCount(), 10); // to read and copy
+        // Now bw takes a sync for done, though it does nothing.
+        api().reply("POST /sync", {ApiReply::Ok, {}, {}});
+        type("gs");
+        settle();
+        QVERIFY(browser()->problem().contains("login has ended"));
+        m_settings->setEditingEnabled(true);
+        type("i");
+        settle();
+        QVERIFY(browser()->refused() && message().contains("login has ended"));
+        // That ends with the lock.
+        QTest::keyClick(m_window, Qt::Key_L, Qt::ControlModifier);
+        QVERIFY(!browser()->problem().contains("login has ended"));
+    }
+
+    void failingAgainMentionsTheLogin() {
+        serve(Fake::items());
+        openVault();
+        api().reply("POST /sync", {ApiReply::Refused, {}, "raw"});
+        type("gs");
+        settle();
+        QVERIFY(browser()->problem().contains("out of date") && !browser()->problem().contains("login"));
+        type("gs");
+        settle();
+        QVERIFY(browser()->problem().contains("out of date") && browser()->problem().contains("your login may have ended"));
+        api().reply("POST /sync", {ApiReply::Ok, {}, {}});
+        type("gs");
+        settle();
+        QCOMPARE(browser()->problem(), QString());
+        api().reply("POST /sync", {ApiReply::Refused, {}, "raw"});
+        type("gs");
+        settle();
+        QVERIFY(!browser()->problem().contains("login")); // counted anew
+    }
+
     void threeLayouts_data() {
         QTest::addColumn<int>("width");
         for (const int width : widths)

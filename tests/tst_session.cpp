@@ -119,6 +119,28 @@ private slots:
         QCOMPARE(m_session->message(), QString());
     }
 
+    // As after a lock, when `bw` has thrown away a login that was revoked.
+    void loginEndedMeanwhile_data() {
+        QTest::addColumn<bool>("atTheUnlock"); // or already when bw is started again
+        QTest::newRow("at the unlock") << true;
+        QTest::newRow("at the lock") << false;
+    }
+
+    void loginEndedMeanwhile() {
+        QFETCH(bool, atTheUnlock);
+        m_session->begin();
+        if (!atTheUnlock)
+            m_session->unlock("invented");
+        m_engine->account = Engine::Account::LoggedOut;
+        m_engine->startError = "No connection.";
+        m_engine->vault.replies["POST /unlock"] = {ApiReply::Refused, {}, "No active account found"};
+        m_engine->vault.replies["POST /lock"] = {ApiReply::Unknown, {}, {}};
+        atTheUnlock ? m_session->unlock("invented") : m_session->lock();
+        QCOMPARE(m_session->state(), Session::LoggedOut);
+        QCOMPARE(m_session->message(), QString("Your login has ended: it was revoked or has expired. Log in again."));
+        QVERIFY(!m_session->exposed());
+    }
+
     void unlockThenSync_data() {
         QTest::addColumn<bool>("works");
         QTest::newRow("online") << true;

@@ -94,6 +94,8 @@ inline bool changeLogin(const QString &id, const QString &key, const QString &va
 
 inline void stopServer() { ask({{"do", "stop server"}}); }
 inline void startServer() { ask({{"do", "start server"}}); }
+// Ends every login of this account, on all devices.
+inline void revokeLogin() { ask({{"do", "revoke"}}); }
 
 // From now on this may be in no file of the run, and in no output.
 inline QString secret(const QString &text) {

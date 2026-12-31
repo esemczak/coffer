@@ -226,8 +226,10 @@ private slots:
         ok.reset();
         v.vault.sync([&](bool result) { ok = result; });
         QTRY_COMPARE(ok, std::optional<bool>(false));
-        QCOMPARE(v.api.calls.size(), 1);
+        QCOMPARE(v.api.calls.size(), 2); // and whether the login has ended
+        QCOMPARE(v.api.calls.last().path, QByteArray("/status"));
         QCOMPARE(v.vault.visibleIds(), QStringList{"b"});
+        QVERIFY(v.vault.offline() && !v.vault.loginEnded());
     }
 
     void clearStopsASync() {

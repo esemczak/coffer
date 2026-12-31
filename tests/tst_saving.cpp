@@ -75,6 +75,8 @@ struct Desk {
         QStringList all;
         for (const auto &call : api.calls) {
             const qsizetype list = call.method == "GET" ? lists.indexOf(call.path) : -1;
+            if (call.path == "/status")
+                continue; // asked after anything that failed, and changes nothing
             if (list < 0)
                 all << call.method + ' ' + call.path;
             else if (list == 0)

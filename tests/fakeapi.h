@@ -41,7 +41,9 @@ public:
         ApiReply reply{ApiReply::Refused, {}, "The test set no reply for this."};
         const QByteArray key = method + ' ' + path;
         const auto it = m_replies.find(key);
-        if (it == m_replies.end()) {
+        if (it == m_replies.end() && key == "GET /status") {
+            reply = statusReply(); // asked after anything that failed
+        } else if (it == m_replies.end()) {
             QTest::qFail("Unexpected call: " + key, __FILE__, __LINE__);
         } else {
             const qsizetype at = qMin(it->next, it->list.size() - 1);

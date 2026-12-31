@@ -114,6 +114,16 @@ ApiReply DemoVault::answer(const Request &request) {
         m_open = false;
         return ok();
     }
+    if (m_login == Revoked && request.method == "PUT")
+        return refused("EditCipherError: error in response: status code 401 Unauthorized");
+    if (m_login == Revoked && request.method != "GET") {
+        m_login = Gone;
+        return refused("Syncing failed: {\"statusCode\":401}");
+    }
+    if (m_login == Gone && what == "GET /status")
+        return ok(QJsonObject{{"object", "template"}, {"template", QJsonObject{{"status", "unauthenticated"}}}});
+    if (m_login == Gone)
+        return what == "POST /sync" ? ok() : ApiReply{};
     if (what == "GET /status")
         return m_status.value_or(ok(QJsonObject{
             {"object", "template"},

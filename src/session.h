@@ -109,6 +109,7 @@ private:
     void check(const QString &ifLoggedOut = {});
     void giveUpLogin(const QString &reason);
     void start();
+    void whyNoStart(const QString &error);
     void logIn(const Engine::Login &login);
     void forgetLogin();
     void unlocked(const ApiReply &reply);

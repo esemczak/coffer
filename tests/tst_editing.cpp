@@ -172,6 +172,36 @@ private slots:
         QVERIFY(browser()->refused() && message().contains("no longer"));
     }
 
+    // The first to notice a revoked login may be a save. The form stays, and
+    // says what to do and what that costs.
+    void savingWithAnEndedLogin() {
+        openDemo();
+        edit(github);
+        put("name", "Mine");
+        server()->endLogin();
+        for (int i = 0; i < 2; ++i) {
+            command(":w");
+            QTRY_VERIFY(!editor()->saving());
+            QVERIFY(editor()->isOpen() && editor()->dirty());
+            QCOMPARE(draft("name"), QString("Mine"));
+            QVERIFY2(text("formProblem").contains("login has ended"), qPrintable(text("formProblem")));
+            QVERIFY2(text("formProblem").contains("loses the unsaved changes"), qPrintable(text("formProblem")));
+            QVERIFY(!text("formProblem").contains("401"));
+            QCOMPARE(text("formProblem").count("login has ended"), 1);
+        }
+    }
+
+    void organisingWithAnEndedLogin() {
+        openDemo();
+        select(github);
+        server()->endLogin();
+        type("s");
+        done();
+        press(Qt::Key_Escape);
+        type("j");
+        QVERIFY2(browser()->problem().contains("login has ended"), qPrintable(browser()->problem()));
+    }
+
     void offlineBlocksEditing() {
         serve(Fake::items());
         openVault();

@@ -416,6 +416,35 @@ private slots:
 
     void noSecretIsInAFile() { Elsewhere::checkLeaks(); }
 
+    // What `bw` does once the server refuses its login: Coffer goes by its
+    // status, and by what POST /unlock and `bw serve` do without an account.
+    void aRevokedLoginIsNoticed() {
+        const auto draft = edit(newLogin("Before the end"));
+        QVERIFY(draft->set("notes", "written after it"));
+        QVERIFY(!m_vault.loginEnded());
+        Elsewhere::revokeLogin();
+        const auto outcome = save(draft.get());
+        QCOMPARE(outcome.result, Changes::Refused);
+        QVERIFY(m_vault.loginEnded());
+        QCOMPARE(outcome.message, m_vault.loginNote());
+        QVERIFY(draft->dirty());
+        QVERIFY(!sync());
+        QVERIFY(m_vault.loginEnded());
+        std::optional<ApiReply> reply;
+        m_bw.api()->call("POST", "/unlock", QJsonObject{{"password", Elsewhere::password}},
+                         [&](const ApiReply &got) { reply = got; });
+        QTRY_VERIFY_WITH_TIMEOUT(reply.has_value(), 30000);
+        QCOMPARE(reply->message, "No active account found");
+
+        m_session.lock();
+        QTRY_COMPARE_WITH_TIMEOUT(m_session.state(), Session::LoggedOut, 30000);
+        QVERIFY2(m_session.message().contains("login has ended"), qPrintable(m_session.message()));
+        m_session.logIn(Elsewhere::server, Elsewhere::email, Elsewhere::password, {});
+        QTRY_VERIFY2_WITH_TIMEOUT(m_session.state() == Session::Unlocked, qPrintable(m_session.message()), 60000);
+        QVERIFY(sync());
+        QVERIFY(!m_vault.loginEnded());
+    }
+
     void loggingOutDeletesTheData() {
         m_session.lock();
         QTRY_VERIFY_WITH_TIMEOUT(!m_session.exposed(), 10000);

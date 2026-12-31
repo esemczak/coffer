@@ -381,11 +381,13 @@ void Browser::sync() {
 QString Browser::problem() const {
     if (!m_failure.isEmpty())
         return m_failure;
+    if (m_vault.loginEnded())
+        return m_vault.loginNote();
     if (m_failed)
         return tr("The vault could not be read. Press gs to try again.");
     QStringList problems{draftProblem()};
     if (m_vault.offline())
-        problems << tr("Syncing failed, so this may be out of date. Press gs to try again.");
+        problems << tr("Syncing failed, so this may be out of date. Press gs to try again.") << m_vault.loginNote();
     problems.removeAll(QString());
     return problems.join(' ');
 }

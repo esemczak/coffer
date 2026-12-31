@@ -297,7 +297,12 @@ void EditFlow::isThisOne(const QString &id) {
                   + tr("Your changes are kept here, unsaved."));
 }
 
-void EditFlow::finish(bool saved, const QString &message) {
+void EditFlow::finish(bool saved, QString message) {
+    if (!saved && m_vault->loginEnded()) {
+        if (const QString note = m_vault->loginNote(); !message.contains(note))
+            message += ' ' + note;
+        message += ' ' + tr("That loses the unsaved changes in this form, so copy what you need of them first.");
+    }
     ++m_saves;
     m_asking = false;
     m_draft = nullptr;

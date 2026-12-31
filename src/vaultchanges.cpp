@@ -97,6 +97,8 @@ struct VaultChanges::Operation {
     Report report;
     bool opening = false; // it only reads, for the form
     bool sent = false;    // something that changes the vault was
+    bool loginRefused = false; // the server did not take the login for it
+    bool loginChecked = false; // after it failed
     Outcome outcome = {}; // what is known of it so far
     QPointer<Draft> draft = {};
     QJsonObject json = {}; // the draft as it was sent
@@ -157,25 +159,41 @@ bool VaultChanges::rebaseHeld(const Op &op, const Draft::Comparison &comparison)
     return done;
 }
 
-// Nothing may follow this: the report may delete this object.
-void VaultChanges::end(const Op &op, Outcome outcome) {
-    const Report report = std::exchange(op->report, {});
-    if (!report)
-        return; // over already
-    m_running.remove(op->key);
-    release(op); // whoever is told may save it again
-    const QPointer<VaultChanges> self(this);
-    emit busyChanged();
-    if (self)
-        report(outcome);
-}
-
 template <typename F> auto VaultChanges::during(const Op &op, F callback) {
     return [self = QPointer<VaultChanges>(this), weak = std::weak_ptr<Operation>(op), callback](const auto &...arguments) {
         const Op op = weak.lock();
         if (self && op && self->m_running.value(op->key) == op)
             callback(op, arguments...);
     };
+}
+
+// Nothing may follow this: the report may delete this object.
+void VaultChanges::end(const Op &op, Outcome outcome) {
+    const Report report = std::exchange(op->report, {});
+    if (!report)
+        return; // over already
+    // Refused for what it was, or because the login has ended?
+    if (op->sent && (outcome.result == Refused || outcome.result == Unknown) && !std::exchange(op->loginChecked, true)) {
+        op->report = report;
+        const auto tell = [this, outcome](const Op &op, auto...) {
+            Outcome told = outcome;
+            if (m_vault->loginEnded())
+                told.message = told.result == Refused ? m_vault->loginNote() : told.message + ' ' + m_vault->loginNote();
+            end(op, told);
+        };
+        // After an edit `bw` notices it only at the next sync.
+        if (op->loginRefused)
+            m_vault->pull(during(op, tell));
+        else
+            m_vault->checkLogin(during(op, tell));
+        return;
+    }
+    m_running.remove(op->key);
+    release(op); // whoever is told may save it again
+    const QPointer<VaultChanges> self(this);
+    emit busyChanged();
+    if (self)
+        report(outcome);
 }
 
 void VaultChanges::clear() {
@@ -201,7 +219,11 @@ void VaultChanges::clear() {
 void VaultChanges::send(const Op &op, const QByteArray &method, const QByteArray &path,
                         const std::optional<QJsonObject> &body, std::function<void(const Op &, const ApiReply &)> then) {
     op->sent = true;
-    m_api->call(method, path, body, during(op, std::move(then)));
+    m_api->call(method, path, body, during(op, [then = std::move(then)](const Op &op, const ApiReply &reply) {
+        static const QRegularExpression unauthorised("(status code |\"statusCode\"\\s*:\\s*)401\\b");
+        op->loginRefused = unauthorised.match(reply.message).hasMatch();
+        then(op, reply);
+    }));
 }
 
 void VaultChanges::fetch(const Op &op, const QString &id, std::function<void(const Op &, Fetched)> then) {
@@ -247,6 +269,8 @@ void VaultChanges::findOut(const Op &op, const QString &id, std::function<bool(c
 QString VaultChanges::refusal() const {
     if (!m_enabled)
         return tr("Editing is off.");
+    if (m_vault->loginEnded())
+        return m_vault->loginNote();
     if (m_vault->offline())
         return tr("You are offline, so nothing can be changed. Sync to try again.");
     if (!m_vault->loaded())
@@ -310,6 +334,7 @@ void VaultChanges::startEdit(const QString &id, std::function<void(std::unique_p
         return;
     m_vault->sync(during(op, [this, id](const Op &op, bool ok) {
         const QString why = ok ? refusal(Edit, id)
+                            : m_vault->loginEnded() ? m_vault->loginNote()
                             : m_vault->offline() ? tr("You are offline, so this can't be edited now.")
                                                  : tr("The vault could not be read. Sync to try again.");
         end(op, {why.isEmpty() ? Saved : Refused, why, id});

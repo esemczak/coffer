@@ -63,7 +63,12 @@ public:
     // The last sync failed. Then nothing can be changed. Known from the syncs
     // made here; Session makes one of its own.
     bool offline() const { return m_offline; }
-    void setOffline(bool offline) { m_offline = offline; }
+    void setOffline(bool offline);
+    // The account's login was revoked or has expired: `bw` has forgotten it,
+    // and only a new login helps. Asked of `bw` whenever something fails.
+    bool loginEnded() const { return m_loginEnded; }
+    // What to say of that. After several failed syncs, that it may be so.
+    QString loginNote() const;
     // For tests: how long `bw` may still give the old contents after a change.
     void setSettleTime(int ms) { m_settleMs = ms; }
 
@@ -127,6 +132,8 @@ private:
     // Runs `then` once `bw` gives what the last change here made of it.
     void whenSettled(std::function<void()> then);
     // Has `bw` fetch the changes, and loads nothing.
+    // Asks whether the login has ended. `then` follows, unless this goes first.
+    void checkLogin(std::function<void()> then = {});
     void pull(Done done);
     void showAll();
 
@@ -150,6 +157,8 @@ private:
     QElapsedTimer m_sinceEdit;
     int m_settleMs = 250;
     bool m_offline = false;
+    int m_failedSyncs = 0; // since the last that worked
+    bool m_loginEnded = false;
     QSet<QString> m_stale; // their revisionDate is older than the server's
 
     QList<Entry> m_entries; // sorted by name

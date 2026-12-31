@@ -12,7 +12,7 @@ again, which stands for changes made elsewhere. The program asks for what that
 device does through a socket, one line of JSON each way: see `Runner.answer`.
 """
 import base64, ctypes, hashlib, hmac, http.client, json, os, re, secrets, select, shlex, shutil, signal, socket
-import ssl, subprocess, sys, tempfile, time, urllib.request
+import ssl, subprocess, sys, tempfile, time, urllib.parse, urllib.request, uuid
 
 PROGRAMS = ("tst_live", "tst_livewindow")
 PASSWORD = "invented-master-password"
@@ -76,7 +76,7 @@ def check_forms():
 # The user
 
 def register(runner, email):
-    """What a Bitwarden client does to make an account."""
+    """What a Bitwarden client does to make an account. Returns what stands for the password at a login."""
     def openssl(*arguments, **more):
         return runner.tool("openssl", *arguments, **more).stdout
 
@@ -103,6 +103,17 @@ def register(runner, email):
         "userSymmetricKey": encrypt(user_key, stretch(b"enc") + stretch(b"mac")),
         "userAsymmetricKeys": {"publicKey": base64.b64encode(public).decode(),
                                "encryptedPrivateKey": encrypt(private, user_key)}})
+    return login
+
+
+def revoke(runner, email, login):
+    """Ends every login of the account, as "Deauthorize sessions" in the web vault does."""
+    form = urllib.parse.urlencode({
+        "grant_type": "password", "username": email, "password": login, "scope": "api offline_access",
+        "client_id": "web", "deviceType": 9, "deviceIdentifier": str(uuid.uuid4()), "deviceName": "invented"})
+    token = json.loads(runner.http("/identity/connect/token", form, {"Content-Type": "application/x-www-form-urlencoded"}))
+    runner.http("/api/accounts/security-stamp", {"masterPasswordHash": login},
+                {"Authorization": "Bearer " + token["access_token"]})
 
 
 class Device:
@@ -237,9 +248,10 @@ esac
         with open(self.path("server.log"), errors="replace") as log:
             quit("the server does not start:\n" + log.read()[-2000:])
 
-    def http(self, path, body=None):
-        request = urllib.request.Request(self.address + path, None if body is None else json.dumps(body).encode(),
-                                         {"Content-Type": "application/json"})
+    def http(self, path, body=None, headers={}):
+        data = body if body is None or isinstance(body, str) else json.dumps(body)
+        request = urllib.request.Request(self.address + path, data and data.encode(),
+                                         {"Content-Type": "application/json", **headers})
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
                                              urllib.request.HTTPSHandler(context=self.trust))
         with opener.open(request, timeout=10) as reply:
@@ -247,7 +259,7 @@ esac
 
     # What the test programs ask for
 
-    def answer(self, asked, program, device):
+    def answer(self, asked, program, device, revoke):
         what = asked["do"]
         if what == "bw":  # on the second device
             return device.call(asked["method"], asked["path"], asked.get("body"))
@@ -255,6 +267,8 @@ esac
             self.stop(self.server)
         elif what == "start server":
             self.start_server()
+        elif what == "revoke":
+            revoke()
         elif what == "secret":  # from now on this may be in no file
             self.secrets.add(asked["text"])
         elif what == "leaks":
@@ -296,7 +310,7 @@ esac
         """One test program, with a user of its own. Returns whether it passed."""
         name = os.path.basename(path)
         email = f"{name}@example.com"
-        register(self, email)
+        login = register(self, email)
         device = Device(self, name + "-elsewhere", email)
         ours, theirs = socket.socketpair()
         env = {**self.env(name, trusting=True), "QT_QPA_PLATFORM": "offscreen", "QT_FORCE_STDERR_LOGGING": "1",
@@ -328,7 +342,8 @@ esac
                         open_ends.remove(ours)
                     while b"\n" in asked:
                         line, _, asked = asked.partition(b"\n")
-                        ours.sendall(json.dumps(self.answer(json.loads(line), program, device)).encode() + b"\n")
+                        said = self.answer(json.loads(line), program, device, lambda: revoke(self, email, login))
+                        ours.sendall(json.dumps(said).encode() + b"\n")
         passed = program.wait() == 0
         if not passed:
             # A failed comparison shows what it compared, which is no leak.

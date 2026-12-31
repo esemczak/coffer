@@ -134,8 +134,50 @@ void Vault::finish(const std::shared_ptr<Loading> &loading) {
         setFolders(loading->lists.last());
         showAll();
     }
+    if (!ok && loading->number > m_cleared) {
+        checkLogin([loading] {
+            if (loading->done)
+                loading->done(false);
+        });
+        return;
+    }
     if (loading->done)
         loading->done(ok);
+}
+
+// `bw` words a refused login as the server does, or not at all, but its status
+// is plain. It takes any later sync for done, so this stays until the lock.
+void Vault::checkLogin(std::function<void()> then) {
+    m_api->call("GET", "/status", std::nullopt,
+                [self = QPointer<Vault>(this), then = std::move(then), cleared = m_cleared](const ApiReply &reply) {
+                    if (!self)
+                        return;
+                    if (self->m_cleared == cleared && reply.kind == ApiReply::Ok
+                        && reply.data["template"]["status"] == "unauthenticated") {
+                        self->m_loginEnded = true;
+                        emit self->changed();
+                    }
+                    if (self && then)
+                        then();
+                });
+}
+
+void Vault::setOffline(bool offline) {
+    if (offline && !m_offline) {
+        ++m_failedSyncs;
+        checkLogin();
+    } else if (!offline) {
+        m_failedSyncs = 0;
+    }
+    m_offline = offline;
+}
+
+QString Vault::loginNote() const {
+    if (m_loginEnded)
+        return tr("Your login has ended: it was revoked or has expired. Log out and in again: press Ctrl+L, and Coffer asks "
+                  "for your login.");
+    return m_failedSyncs > 1 ? tr("If you are online, your login may have ended. Then press Ctrl+L, log out and log in again.")
+                             : QString();
 }
 
 void Vault::showAll() {
@@ -156,8 +198,19 @@ void Vault::pull(Done done) {
             return;
         // Locked since: there is nothing to load.
         const bool open = self->m_cleared == cleared, ok = open && reply.kind == ApiReply::Ok;
-        if (open)
-            self->m_offline = !ok;
+        if (open && !ok) {
+            self->m_offline = true;
+            ++self->m_failedSyncs;
+            self->checkLogin([done] {
+                if (done)
+                    done(false);
+            });
+            return;
+        }
+        if (open) {
+            self->m_offline = false;
+            self->m_failedSyncs = 0;
+        }
         if (done)
             done(ok);
     });
@@ -236,7 +289,8 @@ void Vault::clear() {
     m_words.clear();
     m_folderWords.clear();
     m_wholeVault = false;
-    m_offline = false;
+    m_offline = m_loginEnded = false;
+    m_failedSyncs = 0;
     m_stale.clear();
     m_items.update({});
     m_sidebar.update({});

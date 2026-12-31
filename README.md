@@ -134,6 +134,7 @@ The settings (`g,`) are: editing, the minutes until it locks (15 at first), effe
 - Archived items need Bitwarden's premium. Without it, or once it has ended, `bw` doesn't list them, so Coffer can't show them, not even in the trash. They are still in your vault: look in Bitwarden's web vault.
 - Without a connection you can read and copy, but not save.
 - Quitting or logging out loses unsaved changes: they are never written to disk.
+- If your login is revoked or expires, `bw` forgets the account, and nothing can be synced or saved until you have logged out and in again. Coffer tells you so. Unsaved changes don't survive that, not even over a lock, so copy what you need first.
 - Coffer clears secrets as soon as it can, but Qt can't promise that every copy of one is wiped from memory.
 - Accounts that need Duo or a passkey to log in must use the API key.
 - One account at a time. No Sends, no import or export, no filling in of forms in the browser.

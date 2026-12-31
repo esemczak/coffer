@@ -31,6 +31,10 @@ public:
     void changeElsewhere(const QString &id, const QJsonObject &fields);
     // For tests: carries out the next change, and then answers Unknown.
     void loseNextAnswer() { m_losing = true; }
+    // For tests: the login is revoked. As with `bw`, the next use of the server
+    // is refused, and then nothing but its status is an answer. Only after an
+    // edit of an item `bw` doesn't notice, and goes on until the next use.
+    void endLogin() { m_login = Revoked; }
     // For tests: answers Unknown to the next change, and doesn't carry it out.
     void loseNextChange() { m_dropping = true; }
 
@@ -57,5 +61,6 @@ private:
     QString m_user = "00c0ffe0-0000-0000-0000-00000000a001";
     QJsonValue m_serverUrl;
     std::optional<ApiReply> m_status;
+    enum { Good, Revoked, Gone } m_login = Good;
     bool m_open = false, m_losing = false, m_dropping = false;
 };

@@ -75,7 +75,7 @@ private:
     void rebase(const Draft::Comparison &comparison, const QStringList &keepMine);
     void askWhich(const QStringList &candidates);
     void isThisOne(const QString &id);
-    void finish(bool saved, const QString &message);
+    void finish(bool saved, QString message);
 
     Vault *const m_vault;
     ChoiceBox *const m_questions;

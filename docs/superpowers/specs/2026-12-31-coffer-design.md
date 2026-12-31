@@ -192,6 +192,7 @@ Rules:
 - **On a conflict:** keep the draft, fetch the server's version, list the fields that differ, and offer to keep mine, take theirs, or choose per field. The result is saved against the new revision date.
 - If a save fails or its outcome is unknown, keep the draft, sync, and compare before offering to retry. Never retry a create automatically.
 - Offline: read and copy only. Drafts stay open.
+- **A login that was revoked or has expired:** `bw` words it as the server does, then forgets the account by itself, takes every later sync for done, and gives no usable answer but its status. So after anything that failed Coffer asks `GET /status`; "unauthenticated" means a new login is needed. It says so, and in a form also that this loses the unsaved changes. After an edit refused with 401 it syncs first, as `bw` notices only then. If syncing fails again and again without that, the message mentions the login as a possible cause.
 
 ## Special items (builder's calls)
 

@@ -100,11 +100,22 @@ void Session::start() {
     setState(Starting);
     m_engine->start(current([this](bool ok, const QString &error) {
         if (!ok) {
-            m_message = error;
             dropPassword();
+            whyNoStart(error);
+            return;
         }
-        setState(ok ? Locked : Broken);
+        setState(Locked);
         unlock(QString(m_password)); // if there is one
+    }));
+}
+
+// `bw` doesn't serve without an account, and throws a login away by itself
+// once the server refuses it.
+void Session::whyNoStart(const QString &error) {
+    m_engine->checkLogin(current([this, error](Engine::Account account, const QString &) {
+        const bool out = account == Engine::Account::LoggedOut;
+        m_message = out ? tr("Your login has ended: it was revoked or has expired. Log in again.") : error;
+        setState(out ? LoggedOut : Broken);
     }));
 }
 
@@ -280,6 +291,10 @@ void Session::unlocked(const ApiReply &reply) {
         setState(Unlocked);
         askAccount();
         synchronise();
+        return;
+    }
+    if (reply.kind == ApiReply::Refused && reply.message == "No active account found") {
+        endEngine(); // starting it again tells the rest
         return;
     }
     if (reply.kind == ApiReply::Unknown) {
