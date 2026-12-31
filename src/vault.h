@@ -113,9 +113,10 @@ private:
     };
     struct Loading;
 
-    void start(const std::shared_ptr<Loading> &loading);
     void request(const std::shared_ptr<Loading> &loading);
     void finish(const std::shared_ptr<Loading> &loading);
+    // Runs `then` once `bw` gives what the last change here made of it.
+    void whenSettled(std::function<void()> then);
     // Has `bw` fetch the changes, and loads nothing.
     void pull(Done done);
     void showAll();

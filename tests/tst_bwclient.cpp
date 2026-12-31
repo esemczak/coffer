@@ -115,6 +115,35 @@ private slots:
         QCOMPARE(pair.replies[0].kind, ApiReply::Ok);
     }
 
+    // For whoever finds out later that it wasn't done, and wants to say why.
+    void unknownKeepsWhatWasSaid() {
+        const QString said = "The field Name exceeds the maximum encrypted value length of 1000 characters.";
+        Pair pair;
+        pair.call("POST", "/object/folder", QJsonObject{{"name", "x"}});
+        pair.say(refusal(said));
+        QTRY_COMPARE(pair.replies.size(), 1);
+        QCOMPARE(pair.replies[0].kind, ApiReply::Unknown);
+        QCOMPARE(pair.replies[0].reason, said);
+        QVERIFY(!pair.replies[0].message.contains("maximum"));
+        QVERIFY(pair.replies[0].sent);
+    }
+
+    void saysWhatNeverWentOut() {
+        Pair pair;
+        pair.call("PUT", "/object/item/1", QJsonObject{});
+        pair.call("PUT", "/object/item/2", QJsonObject{});
+        QTest::qWait(20);
+        pair.client->detach();
+        pair.call("PUT", "/object/item/3", QJsonObject{});
+        QCOMPARE(pair.replies.size(), 3);
+        QCOMPARE(pair.replies[0].kind, ApiReply::Unknown);
+        QVERIFY(pair.replies[0].sent);
+        for (int i : {1, 2}) {
+            QCOMPARE(pair.replies[i].kind, ApiReply::Refused);
+            QVERIFY(!pair.replies[i].sent);
+        }
+    }
+
     void mapsReply_data() {
         QTest::addColumn<QByteArray>("method");
         QTest::addColumn<QByteArray>("path");

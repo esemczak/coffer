@@ -271,7 +271,7 @@ QVariant Draft::value(const QString &path) const {
 bool Draft::set(const QString &path, const QVariant &value) {
     const Target target = find(path);
     const std::optional<QJsonValue> json = target.toJson(value);
-    if (!json || target.readOnly)
+    if (!json || target.readOnly || m_held)
         return false;
 
     if (target.list < 0) {
@@ -296,6 +296,8 @@ bool Draft::set(const QString &path, const QVariant &value) {
 }
 
 bool Draft::addRow(const QString &path) {
+    if (m_held)
+        return false;
     for (List &list : m_lists) {
         if (path.isEmpty() || list.path != path)
             continue;
@@ -308,6 +310,8 @@ bool Draft::addRow(const QString &path) {
 }
 
 bool Draft::removeRow(const QString &path, int index) {
+    if (m_held)
+        return false;
     for (List &list : m_lists) {
         if (path.isEmpty() || list.path != path || index < 0 || index >= list.rows.size())
             continue;
@@ -528,7 +532,7 @@ std::optional<Draft::Comparison> Draft::compare(const QJsonObject &theirs) const
 }
 
 bool Draft::rebase(const Comparison &comparison, const QStringList &keepMine) {
-    if (comparison.m_state != m_state)
+    if (m_held || comparison.m_state != m_state)
         return false;
     QSet<QString> dropped;
     for (const Difference &difference : comparison.m_differences)

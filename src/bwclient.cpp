@@ -36,7 +36,7 @@ ApiReply unknown() {
 }
 
 ApiReply closed() {
-    return {ApiReply::Refused, {}, BwClient::tr("The connection to bw is closed.")};
+    return {ApiReply::Refused, {}, BwClient::tr("The connection to bw is closed."), {}, false};
 }
 
 ApiReply interpret(const HttpFrame::Reply &reply, bool write) {
@@ -52,7 +52,11 @@ ApiReply interpret(const HttpFrame::Reply &reply, bool write) {
     if (!write)
         return {ApiReply::Refused, {}, message};
     const auto kind = failedWrite(message);
-    return kind == ApiReply::Unknown ? unknown() : ApiReply{kind, {}, message};
+    if (kind != ApiReply::Unknown)
+        return {kind, {}, message};
+    ApiReply open = unknown();
+    open.reason = message;
+    return open;
 }
 
 } // namespace
@@ -98,7 +102,7 @@ void BwClient::call(const QByteArray &method, const QByteArray &path, const std:
                     Done done) {
     const QByteArray bytes = HttpFrame::request(method, path, body);
     if (bytes.isEmpty()) {
-        run({{std::move(done), {ApiReply::Refused, {}, tr("This request can't be sent.")}}});
+        run({{std::move(done), {ApiReply::Refused, {}, tr("This request can't be sent."), {}, false}}});
         return;
     }
     if (m_fd < 0) {

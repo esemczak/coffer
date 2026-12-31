@@ -1,6 +1,7 @@
 #include "vaultchanges.h"
 
 #include <QDateTime>
+#include <QJsonArray>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QUrl>
@@ -37,13 +38,12 @@ QString cleanName(const QString &name) {
     return parts.join('/');
 }
 
-// The server's own words are never shown: they may hold anything.
-QString inPlainWords(const ApiReply &reply) {
+// What the server objects to, or empty if it isn't known here. Its own words
+// are never shown: they may hold anything.
+QString objection(const QString &text) {
     using Changes = VaultChanges;
-    if (reply.kind == ApiReply::Locked)
-        return Changes::tr("The vault is locked, so nothing was changed.");
     const auto says = [&](const char *pattern) {
-        return QRegularExpression(pattern, QRegularExpression::CaseInsensitiveOption).match(reply.message);
+        return QRegularExpression(pattern, QRegularExpression::CaseInsensitiveOption).match(text);
     };
     if (says("maximum (encrypted value )?length|too long").hasMatch()) {
         const QHash<QString, QString> names{{"name", Changes::tr("Name")}, {"notes", Changes::tr("Notes")},
@@ -56,7 +56,33 @@ QString inPlainWords(const ApiReply &reply) {
     }
     if (says("(status code |\"statusCode\"\\s*:\\s*)429").hasMatch())
         return Changes::tr("The server wants you to wait a moment. Nothing was changed.");
-    return Changes::tr("The server refused this, so nothing was changed.");
+    return {};
+}
+
+QString inPlainWords(const ApiReply &reply) {
+    using Changes = VaultChanges;
+    if (reply.kind == ApiReply::Locked)
+        return Changes::tr("The vault is locked, so nothing was changed.");
+    if (!reply.sent)
+        return Changes::tr("This could not be sent to bw, so nothing was changed.");
+    const QString why = objection(reply.message);
+    return why.isEmpty() ? Changes::tr("The server refused this, so nothing was changed.") : why;
+}
+
+// Whether everything a draft changed from `before` to `sent` is in `theirs`.
+bool arrived(const QJsonObject &before, const QJsonObject &sent, const QJsonObject &theirs) {
+    QStringList paths{"name", "notes", "folderId", "favorite", "fields", "login.uris"};
+    for (const Item::Field &field : Item::ownFields(sent.value("type").toInt()))
+        paths << field.key;
+    return std::all_of(paths.begin(), paths.end(), [&](const QString &path) {
+        const auto in = [&](const QJsonObject &json) {
+            if (path == "favorite") // missing is false
+                return QJsonValue(json.value(path).toBool());
+            const QStringList parts = path.split('.');
+            return parts.size() == 1 ? json.value(path) : json.value(parts[0]).toObject().value(parts[1]);
+        };
+        return sameJson(in(sent), in(theirs)) || (!before.isEmpty() && sameJson(in(sent), in(before)));
+    });
 }
 
 } // namespace
@@ -68,11 +94,17 @@ struct VaultChanges::Operation {
     Outcome outcome = {}; // what is known of it so far
     QPointer<Draft> draft = {};
     QJsonObject json = {}; // the draft as it was sent
+    QJsonObject before = {}; // the item then
+    QStringList folders = {}; // the ids of those there were
+    QString objection = {}; // why it was perhaps refused
 };
 
 VaultChanges::VaultChanges(VaultApi *api, Vault *vault) : m_api(api), m_vault(vault) {}
 
-VaultChanges::~VaultChanges() = default;
+VaultChanges::~VaultChanges() {
+    for (const Op &op : std::as_const(m_running))
+        release(op);
+}
 
 void VaultChanges::setEditingEnabled(bool on) {
     m_enabled = on;
@@ -96,13 +128,32 @@ VaultChanges::Op VaultChanges::begin(const QString &key, const Report &report) {
     return op;
 }
 
+void VaultChanges::hold(const Op &op, Draft *draft) {
+    op->draft = draft;
+    draft->m_held = true;
+}
+
+void VaultChanges::release(const Op &op) {
+    if (op->draft)
+        op->draft->m_held = false;
+}
+
+bool VaultChanges::rebaseHeld(const Op &op, const Draft::Comparison &comparison) {
+    op->draft->m_held = false;
+    const bool done = op->draft->rebase(comparison, {});
+    op->draft->m_held = true;
+    return done;
+}
+
 // Nothing may follow this: the report may delete this object.
 void VaultChanges::end(const Op &op, Outcome outcome) {
     const Report report = std::exchange(op->report, {});
     m_running.remove(op->key);
     emit busyChanged();
-    if (report)
-        report(outcome);
+    if (!report)
+        return; // over already
+    release(op);
+    report(outcome);
 }
 
 template <typename F> auto VaultChanges::during(const Op &op, F callback) {
@@ -118,6 +169,8 @@ void VaultChanges::clear() {
     if (running.isEmpty())
         return;
     const QPointer<VaultChanges> self(this);
+    for (const Op &op : running)
+        release(op);
     for (const Op &op : running) {
         Outcome outcome = std::exchange(op->outcome, {});
         outcome.result = op->sent ? Unknown : Refused;
@@ -142,19 +195,21 @@ void VaultChanges::fetch(const Op &op, const QString &id, std::function<void(con
             then(op, Failed);
             return;
         }
-        m_api->call("GET", pathTo("/object/item/", id), std::nullopt,
-                    during(op, [this, id, then](const Op &op, const ApiReply &reply) {
-                        const QJsonObject json = reply.data.toObject();
-                        if (notFound(reply)) {
-                            m_vault->removeItem(id);
-                            then(op, Gone);
-                        } else if (reply.kind == ApiReply::Ok && json.value("id") == id) {
-                            m_vault->putItem(json);
-                            then(op, Found);
-                        } else {
-                            then(op, Failed);
-                        }
-                    }));
+        const auto read = [this, id, then](const Op &op, const ApiReply &reply) {
+            const QJsonObject json = reply.data.toObject();
+            if (notFound(reply)) {
+                m_vault->removeItem(id);
+                then(op, Gone);
+            } else if (reply.kind == ApiReply::Ok && json.value("id") == id) {
+                m_vault->putItem(json);
+                then(op, Found);
+            } else {
+                then(op, Failed);
+            }
+        };
+        m_vault->whenSettled(during(op, [this, id, read](const Op &op) {
+            m_api->call("GET", pathTo("/object/item/", id), std::nullopt, during(op, read));
+        }));
     }));
 }
 
@@ -168,7 +223,7 @@ void VaultChanges::findOut(const Op &op, const QString &id, std::function<bool(c
         else if (fetched == Gone)
             refuse(op, tr("This item is no longer in the vault."));
         else
-            refuse(op, tr("This was not done. Try again."));
+            refuse(op, op->objection.isEmpty() ? tr("This was not done. Try again.") : op->objection);
     });
 }
 
@@ -273,11 +328,11 @@ void VaultChanges::save(Draft *draft, Report report) {
     const Op op = begin(key, report);
     if (!op)
         return;
-    op->draft = draft;
+    hold(op, draft);
     op->json = json;
     op->outcome.id = mine.id();
     if (!now) {
-        op->outcome.known = m_vault->allItems().keys();
+        op->outcome.attempt = {m_vault->allItems().keys(), mine.name(), mine.type()};
         send(op, "POST", "/object/item", json, [this](const Op &op, const ApiReply &reply) { saved(op, reply); });
     } else if (now->json().value("revisionDate") != json.value("revisionDate")) {
         // A server takes what is up to a second out of date, so ask it nothing.
@@ -285,6 +340,7 @@ void VaultChanges::save(Draft *draft, Report report) {
     } else if (!draft->dirty()) {
         end(op, {Saved, {}, mine.id()});
     } else {
+        op->before = now->json();
         send(op, "PUT", pathTo("/object/item/", mine.id()), json,
              [this](const Op &op, const ApiReply &reply) { saved(op, reply); });
     }
@@ -297,17 +353,12 @@ void VaultChanges::saved(const Op &op, const ApiReply &reply) {
         const QString id = json.value("id").toString();
         bool right = !id.isEmpty() && json.value("type") == op->json.value("type")
                      && !json.value("revisionDate").toString().isEmpty()
-                     && (isNew ? !op->outcome.known.contains(id) && json.value("name") == op->json.value("name")
+                     && (isNew ? !op->outcome.attempt.known.contains(id) && json.value("name") == op->json.value("name")
                                : id == op->outcome.id);
         if (right && op->draft) {
             const auto comparison = op->draft->compare(json);
-            // What was typed since stays, as changes to what was saved.
-            QStringList since;
-            if (comparison && op->draft->toJson() != op->json)
-                for (const Draft::Difference &difference : comparison->differences())
-                    since << difference.path;
             // Or the draft could be sent as a new item once more.
-            right = comparison && op->draft->rebase(*comparison, since);
+            right = comparison && rebaseHeld(op, *comparison);
         }
         if (right) {
             m_vault->putItem(json);
@@ -317,7 +368,7 @@ void VaultChanges::saved(const Op &op, const ApiReply &reply) {
     }
     if (reply.kind == ApiReply::Locked || (reply.kind == ApiReply::Refused && !notFound(reply)))
         refuse(op, inPlainWords(reply));
-    else if (isNew)
+    else if (op->objection = objection(reply.reason); isNew)
         lookForNew(op);
     else
         compare(op, reply.kind != ApiReply::Conflict);
@@ -342,7 +393,13 @@ void VaultChanges::compare(const Op &op, bool unknown) {
         }
         const QJsonObject theirs = item->json();
         if (unknown && theirs.value("revisionDate") == op->json.value("revisionDate")) {
-            end(op, {Refused, tr("Your changes did not reach the server. They are kept here: save again."), id});
+            end(op, {Refused, op->objection.isEmpty() ? tr("Your changes did not reach the server. They are kept here: save again.")
+                                                      : op->objection, id});
+            return;
+        }
+        // Without the draft, what was sent has to tell.
+        if (!op->draft && arrived(op->before, op->json, theirs)) {
+            end(op, {Saved, {}, id});
             return;
         }
         Outcome outcome{Conflict, tr("This item was changed elsewhere since you opened it."), id};
@@ -352,7 +409,7 @@ void VaultChanges::compare(const Op &op, bool unknown) {
                 outcome.message = tr("This item was changed elsewhere in a way that can't be compared with your changes, so nothing was saved.");
             } else if (outcome.comparison->differences().isEmpty()) {
                 // Nobody disagrees. If nothing is left to save, it was saved.
-                if (draft->rebase(*outcome.comparison, {}) && !draft->dirty()) {
+                if (rebaseHeld(op, *outcome.comparison) && !draft->dirty()) {
                     end(op, {Saved, {}, id});
                     return;
                 }
@@ -369,19 +426,24 @@ void VaultChanges::lookForNew(const Op &op) {
         outcome.result = Unknown;
         outcome.looked = ok;
         outcome.message = tr("No answer came, so the new item may or may not have been saved. It is kept here.");
-        const Item mine(op->json);
+        const auto &attempt = outcome.attempt;
+        const QStringList names{attempt.name, Item(op->json).name()}; // it may have been changed since
         if (ok)
             for (const Vault::Entry &entry : std::as_const(m_vault->m_entries))
-                if (entry.item.type() == mine.type() && entry.item.name() == mine.name()
-                    && !outcome.known.contains(entry.item.id()))
+                if (entry.item.type() == attempt.type && names.contains(entry.item.name())
+                    && !attempt.known.contains(entry.item.id()))
                     outcome.candidates << entry.item.id();
+        if (ok && outcome.candidates.isEmpty() && !op->objection.isEmpty()) {
+            refuse(op, op->objection);
+            return;
+        }
         end(op, outcome);
     }));
 }
 
-void VaultChanges::recheck(Draft *draft, const QStringList &known, Report report) {
+void VaultChanges::recheck(Draft *draft, const Attempt &attempt, Report report) {
     if (!draft || !m_vault->loaded()) {
-        report({Unknown, tr("The vault has not been read yet."), {}, {}, known});
+        report({Unknown, tr("The vault has not been read yet."), {}, {}, attempt});
         return;
     }
     const QJsonObject json = draft->toJson();
@@ -390,10 +452,10 @@ void VaultChanges::recheck(Draft *draft, const QStringList &known, Report report
     if (!op)
         return;
     op->sent = true; // before this
-    op->draft = draft;
+    hold(op, draft);
     op->json = json;
     op->outcome.id = id;
-    op->outcome.known = known;
+    op->outcome.attempt = attempt;
     if (draft->isNew())
         lookForNew(op);
     else
@@ -451,7 +513,11 @@ void VaultChanges::sendOrganised(const Op &op, const QString &id, const QString 
     send(op, "PUT", pathTo("/object/item/", id), draft->toJson(),
          [this, id, path, value](const Op &op, const ApiReply &reply) {
              const QJsonObject json = reply.data.toObject();
-             if (reply.kind == ApiReply::Ok && json.value("id") == id && !json.value("revisionDate").toString().isEmpty()) {
+             const auto isDone = [path, value](const Item &item) {
+                 return path == "favorite" ? item.favourite() == value.toBool() : item.folderId() == value.toString();
+             };
+             if (reply.kind == ApiReply::Ok && json.value("id") == id && !json.value("revisionDate").toString().isEmpty()
+                 && isDone(Item(json))) {
                  m_vault->putItem(json);
                  end(op, {Saved, {}, id});
              } else if (reply.kind == ApiReply::Conflict) {
@@ -465,9 +531,8 @@ void VaultChanges::sendOrganised(const Op &op, const QString &id, const QString 
              } else if (reply.kind == ApiReply::Locked || (reply.kind == ApiReply::Refused && !notFound(reply))) {
                  refuse(op, inPlainWords(reply));
              } else {
-                 findOut(op, id, [path, value](const Item &item) {
-                     return path == "favorite" ? item.favourite() == value.toBool() : item.folderId() == value.toString();
-                 });
+                 op->objection = objection(reply.reason);
+                 findOut(op, id, isDone);
              }
          });
 }
@@ -574,10 +639,10 @@ void VaultChanges::createFolder(const QString &name, Report report) {
     const Op op = begin(folderKey, report);
     if (!op)
         return;
-    op->outcome.known = names.keys();
+    op->folders = names.keys();
     send(op, "POST", "/object/folder", QJsonObject{{"name", clean}}, [this, clean](const Op &op, const ApiReply &reply) {
         const QString id = reply.data.toObject().value("id").toString();
-        if (reply.kind == ApiReply::Ok && !id.isEmpty() && reply.data["name"] == clean && !op->outcome.known.contains(id)) {
+        if (reply.kind == ApiReply::Ok && !id.isEmpty() && reply.data["name"] == clean && !op->folders.contains(id)) {
             m_vault->putFolder(id, clean);
             end(op, {Saved, {}, id});
             return;
@@ -586,16 +651,21 @@ void VaultChanges::createFolder(const QString &name, Report report) {
             refuse(op, inPlainWords(reply));
             return;
         }
+        op->objection = objection(reply.reason);
         m_vault->sync(during(op, [this, clean](const Op &op, bool ok) {
             const auto &names = m_vault->m_folderNames;
             for (auto it = names.begin(); ok && it != names.end(); ++it) {
-                if (it.value() == clean && !op->outcome.known.contains(it.key())) {
+                if (it.value() == clean && !op->folders.contains(it.key())) {
                     end(op, {Saved, {}, QString(it.key())});
                     return;
                 }
             }
-            end(op, {ok ? Refused : Unknown, ok ? tr("This was not done. Try again.")
-                                                : tr("No answer came, so this may or may not have been done. Sync to see."), {}});
+            // Without a reason it may still come: a firm no would lead to two.
+            if (ok && !op->objection.isEmpty())
+                refuse(op, op->objection);
+            else
+                end(op, {Unknown, ok ? tr("No answer came, and %1 is not there so far. Sync to see before you make it again.").arg(clean)
+                                     : tr("No answer came, so this may or may not have been done. Sync to see."), {}});
         }));
     });
 }
@@ -746,12 +816,13 @@ void VaultChanges::nextRename(const Op &op) {
                  stopRename(op, Refused, inPlainWords(reply));
                  return;
              }
+             op->objection = objection(reply.reason);
              m_vault->sync(during(op, [this, one, done](const Op &op, bool ok) {
                  if (ok && m_vault->m_folderNames.value(one.id) == one.to)
                      done(op);
                  else
                      stopRename(op, ok ? Refused : Unknown,
-                                ok ? tr("%1 was not renamed.").arg(one.from)
+                                ok ? op->objection.isEmpty() ? tr("%1 was not renamed.").arg(one.from) : op->objection
                                    : tr("No answer came, so %1 may or may not have been renamed.").arg(one.from));
              }));
          });
@@ -764,9 +835,12 @@ void VaultChanges::stopRename(const Op &op, Result result, const QString &why) {
         QStringList done, open;
         for (const Rename &one : renamed)
             done << one.from + " → " + one.to;
-        for (const Rename &one : left)
+        // The one in doubt is named in `why`.
+        for (const Rename &one : left.sliced(result == Unknown ? 1 : 0))
             open << one.from;
-        lines << tr("Renamed: %1.").arg(done.join(", ")) << tr("Not renamed: %1.").arg(open.join(", "));
+        lines << tr("Renamed: %1.").arg(done.join(", "));
+        if (!open.isEmpty())
+            lines << tr("Not renamed: %1.").arg(open.join(", "));
     }
     op->outcome.result = result;
     op->outcome.message = lines.join('\n');
