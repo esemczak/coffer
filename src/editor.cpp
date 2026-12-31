@@ -142,6 +142,17 @@ Draft *Editor::restore(const QJsonObject &stored) {
     return m_draft.get();
 }
 
+void Editor::updateFolders() {
+    if (!m_draft || !m_folders)
+        return;
+    const auto names = m_folders();
+    if (names == m_folderNames)
+        return;
+    m_folderNames = names;
+    update();
+    emit changed();
+}
+
 void Editor::setProblem(const QString &problem) {
     m_problem = problem;
     emit changed();
@@ -571,8 +582,11 @@ void Editor::change(int by) {
         activate();
     } else if (row->kind == "choice") {
         const auto all = options(row->key);
-        if (!all.isEmpty())
-            choose(row->key, all[qBound(0, optionOf(row->key, all) + by, int(all.size()) - 1)]);
+        const int now = optionOf(row->key, all);
+        if (row->key == "folderId" && now < 0)
+            activate(); // no step leads away from a folder that isn't known: the list is asked
+        else if (!all.isEmpty())
+            choose(row->key, all[qBound(0, now + by, int(all.size()) - 1)]);
     }
 }
 

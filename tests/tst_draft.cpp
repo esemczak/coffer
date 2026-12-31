@@ -641,6 +641,45 @@ private slots:
         QVERIFY(draft->toJson() == once);
     }
 
+    // Over a lock. A row that forgot which of the original's it was would count
+    // as added, and theirs of the same as another.
+    void storedDraftIsTheSame() {
+        const QStringList before{"a=1", "b=2", "c=3", "d=4"};
+        const Edit draft = edit(withFields(before));
+        QVERIFY(draft->set("name", "Mine"));
+        QVERIFY(draft->set("fields.2.value", "9")); // changed
+        QVERIFY(draft->removeRow("fields", 0));
+        QVERIFY(draft->addRow("fields"));
+        QVERIFY(draft->set("fields.3.name", "x") && draft->set("fields.3.value", "1"));
+        QVERIFY(draft->set("login.uris.1.match", 5)); // in the other list, nothing added or removed
+        const QJsonObject stored = QJsonDocument::fromJson(QJsonDocument(draft->store()).toJson()).object();
+        const Edit back(Draft::restore(stored));
+        QVERIFY(back);
+        QCOMPARE(back->store(), stored);
+        QCOMPARE(back->toJson(), draft->toJson());
+        QVERIFY(back->dirty() && !back->isNew());
+
+        const auto both = [&](const QStringList &theirs, const QStringList &conflicts, const QStringList &merged) {
+            const Edit one(Draft::restore(draft->store())), other(Draft::restore(stored));
+            const QJsonObject server = newer(withFields(theirs));
+            QCOMPARE(paths(draft->compare(server)), conflicts);
+            QCOMPARE(paths(other->compare(server)), conflicts);
+            QVERIFY(rebased(one, server, {}) && rebased(other, server, {}));
+            QCOMPARE(pairs(other->toJson()), merged);
+            QCOMPARE(other->toJson(), one->toJson());
+            QCOMPARE(other->store(), one->store());
+        };
+        both({"d=4", "c=3", "b=2", "a=1"}, none, {"d=4", "c=9", "b=2", "x=1"}); // moved
+        both({"a=1", "b=7", "c=3", "d=4", "y=1"}, none, {"b=7", "c=9", "d=4", "y=1", "x=1"});
+        both({"a=1", "b=2", "c=8", "d=4"}, {"fields"}, {"a=1", "b=2", "c=8", "d=4"}); // theirs is taken
+        both({"a=5", "b=2", "c=3", "d=4"}, {"fields"}, {"a=5", "b=2", "c=3", "d=4"});
+
+        // What it is an edit of stays what undoing leads to.
+        QVERIFY(back->set("login.uris.1.match", 3) && back->set("name", "Mail"));
+        QVERIFY(back->set("fields.1.value", "3") && back->removeRow("fields", 3));
+        QVERIFY(back->dirty()); // for the row that was removed
+    }
+
     void websitesMergeToo() {
         const Edit draft = edit(login());
         QVERIFY(draft->set("login.uris.1.match", 5));

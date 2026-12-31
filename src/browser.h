@@ -115,7 +115,7 @@ public:
     Q_INVOKABLE void reachField(int row); // the pane scrolled there by itself
     Q_INVOKABLE void copyRow(int row);
     Q_INVOKABLE void openSite(int row);
-    Q_INVOKABLE void toggleSecrets() { m_actions.toggleSecrets(); }
+    Q_INVOKABLE void toggleSecrets();
     Q_INVOKABLE void help(bool shown);
     Q_INVOKABLE void editItem(); // as i does
     Q_INVOKABLE void newItem();  // as o does
@@ -211,6 +211,7 @@ private:
     bool waitsForDraft();
     bool formIsKept();
 
+    bool toField(int row);
     void clear();
     void load();
     void sync();
@@ -278,7 +279,8 @@ private:
     ListKeys m_keys;
 
     int m_epoch = 0; // raised by clear()
-    bool m_draftLost = false; // at the last lock
+    bool m_draftLost = false; // at the last lock, or as nobody was logged in any more
+    Session::State m_sessionWas = Session::Starting;
     bool m_unlocking = false;
     bool m_loaded = false, m_loading = false, m_failed = false;
     bool m_firstSync = false, m_syncing = false;

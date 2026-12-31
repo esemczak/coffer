@@ -23,7 +23,9 @@ public:
     // The vault is being unlocked with this: makes the key for the next seal(),
     // and the one that opens what waits. Not on this thread; made() follows.
     void makeKeys(const QString &password);
-    // For locking, and for a password that turned out to be wrong.
+    // For locking, and for a password that turned out to be wrong. Wipes the
+    // keys, but one that is still being made, and the password with it, only
+    // once scrypt is done, as that can't be stopped.
     void dropKeys();
     bool ready() const; // nothing is being made any more, whether or not it worked
 

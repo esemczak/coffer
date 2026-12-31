@@ -339,6 +339,86 @@ private slots:
         QVERIFY(shown("conflict"));
     }
 
+    // Then saving reads the vault first, and the folder has its name again.
+    void savesOnceTheVaultCanBeRead() {
+        serve(Fake::items());
+        openVault();
+        select("alpha");
+        type("i");
+        settle();
+        const QString folder = draft("folderId"), name = drawn("folderId");
+        QVERIFY(!folder.isEmpty() && name != "Unknown");
+        put("name", "Typed name");
+        QJsonObject saved = editor()->draft()->toJson();
+        saved["revisionDate"] = "2026-06-02T10:00:00.000Z";
+        lock();
+        settle();
+        const ApiReply lost{ApiReply::Unknown, {}, {}};
+        api().reply("GET /list/object/items", lost);
+        unlock();
+        QTRY_VERIFY(editor()->isOpen());
+        settle();
+        QCOMPARE(drawn("folderId"), QString("Unknown"));
+        reach("folderId");
+        for (const char *key : {"l", "h", "3l"}) { // from there no step leads anywhere
+            type(key);
+            QCOMPARE(draft("folderId"), folder);
+            if (editor()->choices()->isOpen() || browser()->picker()->isOpen())
+                press(Qt::Key_Escape);
+            QVERIFY(editor()->isOpen());
+        }
+        command(":w");
+        settle();
+        QVERIFY2(text("formProblem").contains("could not be read, so nothing was saved"), qPrintable(text("formProblem")));
+        QCOMPARE(writes(), QStringList());
+        api().reply("GET /list/object/items", Fake::listOf(Fake::items()));
+        api().reply("PUT /object/item/alpha", {ApiReply::Ok, saved, {}});
+        command(":w");
+        settle();
+        QVERIFY2(!editor()->dirty(), qPrintable(text("formProblem")));
+        QCOMPARE(writes(), QStringList{"PUT /object/item/alpha"});
+        QCOMPARE(drawn("folderId"), name);
+        QCOMPARE(draft("folderId"), folder);
+        QCOMPARE(browser()->problem(), QString()); // it was read
+        command(":q");
+        QVERIFY(browser()->items()->rowCount() > 0);
+    }
+
+    // The mouse does nothing to the item either while a form is on its way.
+    void clicksWaitForTheDraft() {
+        openDemo();
+        edit(github);
+        put("name", "Typed name");
+        lock();
+        Holding holding(browser()->sealed());
+        enter("invented");
+        QTRY_VERIFY(browser()->items()->rowCount() > 0 && !browser()->syncing());
+        QVERIFY(browser()->item()->item());
+        const QString before = clip();
+        const int pane = browser()->pane();
+        const auto field = browser()->fieldRow();
+        const QList<std::function<void()>> clicks{
+            [this] { browser()->copyRow(1); }, [this] { browser()->openSite(1); }, [this] { browser()->openText(1); },
+            [this] { browser()->clickField(1); }, [this] { browser()->toggleSecrets(); },
+            [this] { browser()->clickItem(2); }, [this] { browser()->clickPlace(2); },
+            [this] { browser()->startSearch(ListKeys::Items, false); }, [this] { browser()->openSettings(); },
+            [this] { browser()->help(true); }};
+        const QString item = browser()->item()->id();
+        const bool secrets = browser()->item()->revealed();
+        for (int i = 0; i < clicks.size(); ++i) {
+            browser()->clicked();
+            clicks[i]();
+            const QByteArray which = QByteArray::number(i);
+            QVERIFY2(message().contains("coming back"), which);
+            QVERIFY2(clip() == before && m_opened.isEmpty(), which);
+            QVERIFY2(browser()->pane() == pane && browser()->fieldRow() == field && browser()->idle(), which);
+            QVERIFY2(browser()->item()->id() == item && browser()->item()->revealed() == secrets, which);
+        }
+        holding.release();
+        QTRY_VERIFY(isBack());
+        QCOMPARE(editor()->current(), QString("name"));
+    }
+
     // The vault can't be read: the draft is back all the same.
     void comesBackWithoutTheVault() {
         serve(Fake::items());

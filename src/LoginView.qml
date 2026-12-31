@@ -83,6 +83,16 @@ GatePanel {
         }
     }
 
+    // Of a draft that was kept, when nobody was logged in any more.
+    Mono {
+        objectName: "loginNote"
+        Layout.fillWidth: true
+        visible: text !== "" && view.step === "form"
+        text: backend.browser.keptNote
+        color: theme.alarm
+        wrapMode: Text.Wrap
+    }
+
     // The form.
     LineChoice {
         id: server

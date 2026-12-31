@@ -205,13 +205,14 @@ void Browser::keepDraft() {
 }
 
 void Browser::followSession() {
-    const Session::State state = m_session->state();
-    if (state == Session::Unlocked)
-        m_draftLost = false; // it was said
+    const Session::State state = m_session->state(), before = std::exchange(m_sessionWas, state);
+    if (state == Session::Unlocked || before == Session::LoggedOut)
+        m_draftLost = false; // it was said, and the next account may be another
     if (state == Session::Unlocking || state == Session::Unlocked)
         return;
     m_sealed.dropKeys(); // the password was wrong, or the vault is locked
-    if (state == Session::LoggedOut && m_sealed.waiting()) { // the next account may be another
+    if (state == Session::LoggedOut) {
+        m_draftLost = m_sealed.waiting() && !m_session->logOutAsked();
         m_sealed.drop();
         m_questions.dismiss();
     }
@@ -361,6 +362,12 @@ QString Browser::problem() const {
 // The vault's contents or what is shown of them changed: finds the cursors'
 // rows again.
 void Browser::refresh() {
+    if (m_failed && !m_loaded && m_vault.loaded()) { // read by a save, once it could be
+        m_loaded = true;
+        m_failed = false;
+        m_terminal.vaultRead();
+    }
+    m_editor.updateFolders();
     const QString place = m_placeKey, open = item()->id();
     m_placeRow = places()->rowOf(m_placeKey);
     if (m_placeRow < 0 && m_searching && m_pane == ListKeys::Sidebar && !m_folderSearch.isEmpty()) {
@@ -902,9 +909,24 @@ void Browser::clickItem(int row) {
 }
 
 void Browser::clickField(int row) {
+    toField(row);
+}
+
+// False if the keyboard did not get there: then nothing may be done to what is
+// under it.
+bool Browser::toField(int row) {
+    if (waitsForForm([this] { goTo(ListKeys::Details); }))
+        return false;
     goTo(ListKeys::Details);
-    if (m_pane == ListKeys::Details)
-        moveTo(qMax(0, row));
+    if (m_pane != ListKeys::Details)
+        return false;
+    moveTo(qMax(0, row));
+    return true;
+}
+
+void Browser::toggleSecrets() {
+    if (!waitsForDraft())
+        m_actions.toggleSecrets();
 }
 
 void Browser::reachField(int row) {
@@ -917,18 +939,18 @@ void Browser::reachField(int row) {
 }
 
 void Browser::openText(int row) {
-    clickField(row);
-    enterText({});
+    if (toField(row))
+        enterText({});
 }
 
 void Browser::copyRow(int row) {
-    clickField(row);
-    copyHere();
+    if (toField(row))
+        copyHere();
 }
 
 void Browser::openSite(int row) {
-    clickField(row);
-    m_actions.openWebsite(fieldHere(), false);
+    if (toField(row))
+        m_actions.openWebsite(fieldHere(), false);
 }
 
 // After the item's fields changed too.

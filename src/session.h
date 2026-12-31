@@ -33,6 +33,8 @@ public:
     void setPasswordUse(std::function<void(const QString &)> use) { m_passwordUse = std::move(use); }
 
     State state() const { return m_state; }
+    // Whether being logged out was asked for here, and not found at a start.
+    bool logOutAsked() const { return m_logOutAsked; }
     QString stage() const; // the state's name, for QML
     // What went wrong, in plain words fit to show; or empty.
     QString message() const { return m_message; }
@@ -129,5 +131,6 @@ private:
     int m_lockLimitMs = 1500;
     std::function<void()> m_quitDone;
     std::function<void(const QString &)> m_passwordUse;
+    bool m_logOutAsked = false;
     bool m_quitting = false;
 };

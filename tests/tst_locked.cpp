@@ -456,6 +456,57 @@ private slots:
         click("tryAgain");
         QTRY_COMPARE(m_backend->session()->state(), Session::LoggedOut);
         QVERIFY(!browser()->sealed()->waiting());
+        // Nobody asked for that, so it is said here, and not to the next account.
+        QVERIFY(shown("loginNote"));
+        QCOMPARE(text("loginNote"), QString("Unsaved changes were lost."));
+        for (const int width : widths) {
+            m_window->resize(width, 460);
+            checkInside(QString("logged out at %1").arg(width));
+        }
+        QCOMPARE(notesInFrontOf([this] {
+            m_backend->session()->logIn({}, "b@example.com", Fake::masterPassword, {});
+            m_engine->account = Engine::Account::LoggedIn;
+            m_engine->endLogin(true);
+        }), QStringList());
+    }
+
+    void lossIsNotToldToTheNextAccount() {
+        serve(Fake::items());
+        openVault();
+        lock();
+        settle();
+        {
+            Holding holding(browser()->sealed());
+            unlock();
+            select("alpha");
+            type("i");
+            settle();
+            put("name", "Typed name");
+            lock();
+        }
+        QCOMPARE(text("keptNote"), QString("Unsaved changes were lost."));
+        settle();
+        click("logOut");
+        click("reallyLogOut");
+        m_engine->endLogin(true);
+        QTRY_COMPARE(m_backend->session()->state(), Session::LoggedOut);
+        QVERIFY(!shown("loginNote"));
+        QCOMPARE(notesInFrontOf([this] {
+            m_backend->session()->logIn({}, "b@example.com", Fake::masterPassword, {});
+            m_engine->endLogin(true);
+        }), QStringList());
+
+        // That one was asked for; the next is not.
+        settle();
+        select("alpha");
+        type("i");
+        settle();
+        put("name", "Typed later");
+        emit m_engine->died();
+        m_engine->account = Engine::Account::LoggedOut;
+        click("tryAgain");
+        QTRY_COMPARE(m_backend->session()->state(), Session::LoggedOut);
+        QVERIFY(shown("loginNote"));
     }
 
     // No memory for scrypt, say: nothing is lost, and the next unlock tries again.

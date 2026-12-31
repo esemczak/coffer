@@ -81,6 +81,18 @@ protected:
         QTRY_VERIFY(browser()->sealed()->ready() && !browser()->sealed()->waiting());
         done();
     }
+    // What is said of a draft on the way from the login to the open vault.
+    QStringList notesInFrontOf(const std::function<void()> &logIn) {
+        QStringList notes;
+        const auto watching = connect(m_backend->session(), &Session::stateChanged, this, [&] {
+            if (m_backend->session()->state() != Session::LoggedOut && !browser()->keptNote().isEmpty())
+                notes << browser()->keptNote();
+        });
+        logIn();
+        [&] { QTRY_COMPARE(m_backend->session()->state(), Session::Unlocked); }();
+        disconnect(watching);
+        return notes;
+    }
     bool isBack() { return editor()->isOpen() && editor()->dirty() && message().contains("unsaved changes are back"); }
     void newLogin(const QString &name) {
         select(vpn);

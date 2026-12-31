@@ -109,16 +109,16 @@ void EditFlow::lookAgain() {
 void EditFlow::send() {
     if (!m_draft)
         return;
-    if (!m_vault->offline()) {
+    if (!m_vault->offline() && m_vault->loaded()) {
         m_vault->changes()->save(m_draft, report(false));
         return;
     }
-    // The connection may be back.
+    // The connection may be back, or the vault can be read by now.
     m_vault->sync([self = QPointer<EditFlow>(this), save = ++m_saves](bool ok) {
         if (!self || self->m_saves != save || !self->m_draft)
             return;
         // Not VaultChanges' words, which say to sync: that can't be done from a form.
-        if (ok)
+        if (ok && self->m_vault->loaded())
             self->send();
         else if (self->m_doubt) // which goes on until something is saved
             self->finish(false, tr("You are offline, so it was not saved again. The save before may still have arrived. "

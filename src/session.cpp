@@ -90,6 +90,7 @@ void Session::check(const QString &ifLoggedOut) {
 
 void Session::start() {
     ++m_epoch;
+    m_logOutAsked = false; // somebody is logged in
     setState(Starting);
     m_engine->start(current([this](bool ok, const QString &error) {
         if (!ok) {
@@ -195,7 +196,7 @@ void Session::logOut() {
     ++m_epoch;
     m_sealing = 0;
     m_lockLimit.stop();
-    m_loggingOut = true;
+    m_loggingOut = m_logOutAsked = true;
     m_message.clear();
     setState(Starting);
     m_engine->logout([self = QPointer<Session>(this)](bool ok, const QString &) {

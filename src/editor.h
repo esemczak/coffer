@@ -89,6 +89,8 @@ public:
     // Opens that form again, in normal mode and with the secrets hidden. Null
     // if a form is open, or this isn't one.
     Draft *restore(const QJsonObject &stored);
+    // The vault was read, so there may be other folders.
+    void updateFolders();
     // Shown until something is changed or saved.
     void setProblem(const QString &problem);
     // Without asking, for locking and quitting.
