@@ -110,6 +110,8 @@ public:
     TerminalLog *terminal() { return &m_terminal; }
     bool inSight() { return item()->inSight(); }
     void setInSight(bool inSight) { item()->setInSight(inSight); }
+    // The window has the keyboard again.
+    Q_INVOKABLE void cameBack() { item()->lookAgain(); }
     int pane() const { return m_pane; }
     bool searching() const { return m_searching; }
     QString textKey() const { return m_actions.textKey(); }

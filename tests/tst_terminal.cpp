@@ -80,6 +80,12 @@ private:
         m_window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(m_window));
     }
+    VimField *openText() {
+        for (auto *one : everything())
+            if (auto *field = qobject_cast<VimField *>(one); field && !field->text().isEmpty())
+                return field;
+        return nullptr;
+    }
     qint64 m_now = 30'000'000; // for one-time codes, at the start of a period
     bool rests() { return running().isEmpty() && framesDuring(60) == 0; }
 
@@ -756,10 +762,8 @@ private slots:
         const auto seen = [&] {
             if (!inText)
                 return value("login.totp");
-            for (auto *one : everything())
-                if (const auto *field = qobject_cast<VimField *>(one); field && !field->text().isEmpty())
-                    return field->text();
-            return QString();
+            const auto *text = openText();
+            return text ? text->text() : QString();
         };
         QCOMPARE(seen(), Fake::code);
         QCOMPARE(browser()->item()->codeLeft(), 2);
@@ -782,6 +786,141 @@ private slots:
         settle();
         QCOMPARE(seen(), QString("777888"));
         QCOMPARE(calls("/object/totp/alpha"), 2); // it was right already
+    }
+
+    // The next code may take its time, and the last one must not pass for it.
+    void codeThatIsOverGoesAtOnce_data() {
+        QTest::addColumn<bool>("active");
+        QTest::newRow("active") << true;
+        QTest::newRow("inactive") << false;
+    }
+
+    void codeThatIsOverGoesAtOnce() {
+        QFETCH(bool, active);
+        openVault();
+        m_now += 30'000 - 1030;
+        browser()->item()->setClock([this] { return m_now; });
+        selectField("alpha", "login.totp");
+        type("\rlll");
+        settle();
+        auto *text = openText();
+        QVERIFY(text);
+        QCOMPARE(text->text(), Fake::code);
+        QCOMPARE(text->cursorStart(), 3);
+        if (!active)
+            leave(false);
+        api().reply("GET /object/totp/alpha", {ApiReply::Ok, QJsonObject{{"data", "777888"}}, {}});
+        api().hold = true;
+        m_now += 1030;
+        QTRY_COMPARE(calls("/object/totp/alpha"), 2);
+        QCOMPARE(openText(), text); // the same one, with nothing to read in it
+        QCOMPARE(text->text(), QString("…"));
+        QVERIFY(!anywhere(Fake::code));
+        for (const char *keys : {"yy", "vy", "Vy"}) {
+            if (!active)
+                break; // keys go to the other window
+            type(keys);
+            QCOMPARE(clip(), QString("before"));
+            QVERIFY(browser()->refused());
+            VimText other(true); // p would put it there
+            other.press(Qt::Key_P, {}, "p");
+            QCOMPARE(other.text(), QString());
+        }
+        api().release();
+        settle();
+        QCOMPARE(text->text(), QString("777888"));
+        QCOMPARE(text->cursorStart(), 3); // where it was
+        QCOMPARE(text->mode(), QString("normal"));
+        QCOMPARE(m_window->isActive(), active);
+        comeBack();
+        type("yl");
+        QCOMPARE(clip(), QString("8"));
+    }
+
+    // One more try for whoever comes back, and no more than that.
+    void failedCodeIsAskedForOnReturn_data() {
+        QTest::addColumn<bool>("hidden");
+        QTest::newRow("hidden") << true;
+        QTest::newRow("inactive") << false;
+    }
+
+    void failedCodeIsAskedForOnReturn() {
+        QFETCH(bool, hidden);
+        openVault();
+        m_now += 30'000 - 1030;
+        browser()->item()->setClock([this] { return m_now; });
+        const ApiReply fails{ApiReply::Refused, {}, "raw"};
+        select("alpha");
+        if (hidden) {
+            api().hold = true;
+            type("gr"); // answered when nobody looks
+            leave(true);
+            api().release();
+            settle();
+            QCOMPARE(calls("/object/totp/alpha"), 1);
+            QVERIFY(!anywhere(Fake::code));
+            // Again, and this time it fails.
+            comeBack();
+            settle();
+            QCOMPARE(value("login.totp"), Fake::code);
+            type("gr");
+            api().reply("GET /object/totp/alpha", fails);
+            api().hold = true;
+            type("gr");
+            leave(true);
+            api().release();
+        } else {
+            type("gr");
+            settle();
+            leave(false);
+            api().reply("GET /object/totp/alpha", fails);
+            m_now += 1030;
+            QTRY_COMPARE(value("login.totp"), QString("bw gave no code."));
+        }
+        settle();
+        const int before = calls("/object/totp/alpha");
+        QTest::qWait(50);
+        QCOMPARE(calls("/object/totp/alpha"), before);
+        // It fails once more, and stays at that.
+        api().hold = true;
+        comeBack();
+        QTRY_COMPARE(calls("/object/totp/alpha"), before + 1);
+        api().release();
+        settle();
+        QTest::qWait(50);
+        QCOMPARE(calls("/object/totp/alpha"), before + 1);
+        QCOMPARE(value("login.totp"), QString("bw gave no code."));
+        // And the next time it works.
+        api().reply("GET /object/totp/alpha", {ApiReply::Ok, QJsonObject{{"data", "777888"}}, {}});
+        leave(hidden);
+        api().hold = true;
+        comeBack();
+        api().release();
+        settle();
+        QCOMPARE(value("login.totp"), QString("777888"));
+        QCOMPARE(calls("/object/totp/alpha"), before + 2);
+    }
+
+    // In sight again beside the window that keeps the keyboard. Here told to the
+    // Browser alone, as a window that is shown offscreen gets the keyboard too.
+    void failedCodeIsAskedForWhenShown() {
+        openVault();
+        select("alpha");
+        type("yt"); // takes the reply from the start
+        settle();
+        api().reply("GET /object/totp/alpha", {ApiReply::Refused, {}, "raw"});
+        type("gr");
+        settle();
+        QCOMPARE(value("login.totp"), QString("bw gave no code."));
+        for (int tries = 3; tries < 5; ++tries) {
+            browser()->setInSight(false);
+            QTest::qWait(20);
+            QCOMPARE(calls("/object/totp/alpha"), tries - 1);
+            browser()->setInSight(true);
+            settle();
+            QTest::qWait(20);
+            QCOMPARE(calls("/object/totp/alpha"), tries);
+        }
     }
 
     // Out of sight nobody reads it, so it goes until the window is back.

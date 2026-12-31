@@ -65,6 +65,8 @@ public:
     // be renewed again and again. Back in sight, it is asked for at once.
     void setInSight(bool inSight);
     bool inSight() const { return m_inSight; }
+    // Somebody is back: if there was no code to be had, tries once more.
+    void lookAgain();
 
     // For tests: milliseconds since 1970.
     void setClock(std::function<qint64()> clock) { m_clock = std::move(clock); }
