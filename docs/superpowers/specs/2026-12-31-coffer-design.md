@@ -111,16 +111,23 @@ It must work down to 360 wide. Selection, scroll position and an unsaved edit su
 | `gf` | Folder drawer |
 | `o` | New item, in the current folder and type |
 | `i` | Edit |
-| `m` | Move to folder |
+| `m` | Move to folder, chosen from a list that filters as you type |
 | `s` | Favourite on or off |
 | `dd`, `u` | Move to trash, undo that |
 | `r` / `D` in Trash | Restore / delete forever, after asking |
-| `o` `cw` `dd` in the sidebar | New, rename, delete folder; deleting asks first and keeps the items |
+| `/` in the sidebar | Search folders |
+| `o` `O` in the sidebar | New folder beside the current one, or inside it |
+| `cw` `dd` in the sidebar | Rename or delete folder; deleting asks first and keeps the items |
+| `gs` / `Ctrl+L` | Sync / lock |
+| `t` / `T` | Show or hide the terminal strip / turn effects on or off |
 | `?` | All keys |
 
 **Search:** results filter while typing. `Enter` and `Esc` both leave the field, keep the results and put the keyboard in the item list. `Esc` in the list then clears the search. Search covers name, username, URLs and notes, never passwords or hidden fields.
 
+**Folders** (owner's request for search): `/` in the sidebar filters folders by name, ignoring case and accents, and shows a match's parent folders so its place is clear. `Enter` and `Esc` leave the field as in item search; `Enter` in the list then opens the folder, and `Esc` clears. The folder list in `m` filters the same way, starts in its text field, and offers "No folder" and, when nothing has that exact name, "Create". Bitwarden stores a subfolder only as a name such as `Work/Servers`, so renaming a folder also renames its subfolders, one save each. If one fails, the app stops, says which were renamed, and offers to continue.
+
 **In the details pane** (builder's call), `j` and `k` move between fields, scrolling as needed, and long notes scroll with `Ctrl+D` and `Ctrl+U`. There, `yy` copies the focused field, whatever it is: a URL, custom field, card code, identity field or SSH key.
+
 **Opening a website** (owner's request): `gx` works in the item list and the details pane. It opens the focused URL, or the item's first URL if none is focused, in the default browser. An address saved without a scheme, such as `github.com`, opens as `https`. Anything other than `http` and `https` is refused, and so is a regular-expression match rule. An item with no website says so.
 
 `gX` does the same and also copies the password, with the usual marking and 30 second clearing. It copies first, because a window may only set the clipboard while it has the keyboard. If the address is missing or refused, nothing is copied. If there is no password, the website still opens and the app says so. An item with master-password re-prompt asks before either happens.
@@ -137,6 +144,24 @@ Normal, insert and visual (character and line) modes, with the mode shown. A for
 No macros, named registers, marks, plugins or reading of the nvim config. Text yanked or deleted inside a form stays in the app; `Ctrl+Shift+C` and `Ctrl+Shift+V` use the system clipboard. The search field is a plain field without modes.
 
 The mouse works everywhere.
+
+## Look
+
+The owner chose this from an animated mockup: a terminal look with a movie-hacker streak.
+
+- Monospace throughout, thin lines, square corners, no cards and no website icons. All colours come from the live Omarchy theme; the accent marks the selection and the focused pane.
+- **Unlocking:** full screen. Text pours down, 16 cells lock one by one, "ACCESS GRANTED" slams in, and the vault assembles row by row. It covers the real unlock and finishes only when the vault is open. A wrong password gives a red "ACCESS DENIED" with a shake, and the plain message.
+- **Locking:** names turn to noise and the picture collapses to a line, like an old television.
+- **Terminal strip** along the bottom, 580 wide and up: a log that reacts to real events, a wireframe globe that spins after an event and comes to rest, the clipboard countdown, and a pizza eaten slice by slice during a sync. Under 580 only the countdown stays, in the bottom bar.
+- Revealed secrets settle character by character; titles do so briefly when the selection moves.
+
+Rules:
+- **Never in the way.** Keys work during every effect, and any key skips a full-screen one. `T` turns all effects off, and the choice is remembered.
+- **Never a secret in the terminal:** only jokes, counts, and item, folder and field names. It is emptied on lock.
+- Hidden secrets always show 12 dots, so their length stays private.
+- Locking takes effect at once. The effect plays over noise, never over real contents, and is skipped when the screen locks or the computer sleeps.
+- Errors, conflicts, questions and labels use plain words. Jokes live only in the terminal and the full-screen effects.
+- Nothing animates at rest, apart from the text cursor and the lock screen's background, which stops when the window is not active.
 
 ## Editing and saving
 
