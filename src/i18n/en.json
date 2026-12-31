@@ -47,6 +47,7 @@
   "No usable answer came back, so this may or may not have been done.": "No usable answer came back, so this may or may not have been done.",
   "Private key": "Private key",
   "Public key": "Public key",
+  "Not a command: %1": "Not a command: %1",
   "Quit": "Quit",
   "Secure note": "Secure note",
   "Secure notes": "Secure notes",
@@ -65,5 +66,7 @@
   "Title": "Title",
   "Trash": "Trash",
   "Username": "Username",
-  "Website": "Website"
+  "Website": "Website",
+  "This text can't be changed.": "This text can't be changed.",
+  "This text would get too long.": "This text would get too long."
 }

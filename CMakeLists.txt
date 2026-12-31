@@ -43,6 +43,8 @@ coffer_test(bwclient)
 coffer_test(bwprocess)
 coffer_test(httpframe)
 coffer_test(vault)
+coffer_test(vimtext)
+target_compile_definitions(tst_vimtext PRIVATE VIM_TABLE="${CMAKE_SOURCE_DIR}/tests/vim_table.txt")
 
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.
