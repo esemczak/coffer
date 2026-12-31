@@ -52,10 +52,6 @@ Rectangle {
         target: strip.browser.terminal
         function onHappened(kind) { strip.wake(kind === 0 ? 0.09 : 0.2) }
     }
-    Connections {
-        target: strip.browser
-        function onForgotten() { list.forceLayout() }
-    }
 
     Rectangle {
         width: parent.width

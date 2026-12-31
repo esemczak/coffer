@@ -49,10 +49,10 @@ FocusScope {
 
     // Nobody is looking: no more show than there has to be.
     onWatchedChanged: {
-        if (!watched && (scene === "granted" || scene === "denied"))
-            show(opened ? "open" : "prompt")
-        else if (!watched && opened)
+        if (!watched && opened)
             show("open")
+        else if (!watched && scene === "denied")
+            show("prompt")
     }
 
     Connections {

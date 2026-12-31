@@ -565,8 +565,9 @@ private slots:
         other.requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(&other));
         browser()->clipboard()->clearNow(); // its countdown is no effect
-        settle();
-        QTRY_VERIFY2_WITH_TIMEOUT(running().isEmpty(), qPrintable(running().join('|')), 300);
+        QVERIFY2(running().isEmpty(), qPrintable(running().join('|')));
+        settle(); // the sync ends
+        QVERIFY2(running().isEmpty(), qPrintable(running().join('|')));
         // What happens now is told, and moves nothing.
         const int before = log()->rowCount();
         log()->secretsTurned(true);

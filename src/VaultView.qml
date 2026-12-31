@@ -33,11 +33,9 @@ Item {
     onKeyboardAtChanged: focusPane()
     onVisibleChanged: {
         focusPane()
+        finishAssembling()
         awaiting = visible
-        if (visible)
-            assemble()
-        else
-            finishAssembling()
+        assemble()
     }
 
     function place(x, width) { // from the left, or from the right if mirrored
@@ -64,6 +62,7 @@ Item {
         }
     }
     function finishAssembling() {
+        awaiting = false
         assembly.stop()
         step = assembled
     }
@@ -82,10 +81,7 @@ Item {
     }
     Connections {
         target: vault.browser
-        function onKeyPressed() {
-            vault.awaiting = false
-            vault.finishAssembling()
-        }
+        function onKeyPressed() { vault.finishAssembling() }
     }
 
     // Any click ends a command half typed.
