@@ -100,6 +100,13 @@ Item::Item(QJsonObject json)
       m_trashed(!m_json.value("deletedDate").toString().isEmpty()),
       m_shared(!m_json.value("organizationId").toString().isEmpty()) {}
 
+QList<Item::Field> Item::ownFields(int type) {
+    QList<Field> all;
+    for (const OwnField &field : ::ownFields(type))
+        all << Field{partOf(type) + '.' + field.name, field.label, {}, field.secret};
+    return all;
+}
+
 QString Item::subtitle() const {
     const QJsonObject own = m_json[partOf(m_type)].toObject();
     switch (m_type) {
@@ -139,7 +146,7 @@ QList<Item::Field> Item::fields(const QString &folderName) const {
 
     const QString part = partOf(m_type);
     const QJsonObject own = m_json[part].toObject();
-    for (const OwnField &field : ownFields(m_type)) {
+    for (const OwnField &field : ::ownFields(m_type)) {
         const QString name = field.name, key = part + '.' + name, value = own[name].toString();
         if (m_type != Login || name != "totp")
             add({key, field.label, value, field.secret});

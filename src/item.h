@@ -22,6 +22,10 @@ public:
 
     explicit Item(QJsonObject json);
 
+    // The fields a type has of its own, in order and without values, such as
+    // "card.number". A login's websites are not among them.
+    static QList<Field> ownFields(int type);
+
     QString id() const { return m_id; }
     QString name() const { return m_name; }
     QString folderId() const { return m_folderId; }
