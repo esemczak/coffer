@@ -1,28 +1,8 @@
 #include "demoengine.h"
 
-#include <QDateTime>
-#include <QFile>
-#include <QJsonDocument>
-#include <QJsonObject>
+#include <QTimer>
 
 #include <utility>
-
-namespace {
-
-// As BwClient hands over a list.
-QJsonObject list(const QJsonArray &rows) {
-    return {{"object", "list"}, {"data", rows}};
-}
-
-QJsonArray only(const QJsonArray &items, bool trashed, bool archived) {
-    QJsonArray found;
-    for (const QJsonValue &item : items)
-        if (item["deletedDate"].isString() == trashed && item["archivedDate"].isString() == archived)
-            found.append(item);
-    return found;
-}
-
-} // namespace
 
 DemoEngine::DemoEngine(Scene scene, QObject *parent) : Engine(parent), m_scene(scene) {}
 
@@ -91,71 +71,4 @@ void DemoEngine::logout(Done done) {
         m_scene = AtLogin;
         done(true, {});
     });
-}
-
-DemoEngine::Vault::Vault(const int &delayMs) : m_delayMs(delayMs) {
-    QFile file(":/demo/vault.json");
-    if (file.open(QIODevice::ReadOnly)) {
-        const QJsonObject vault = QJsonDocument::fromJson(file.readAll()).object();
-        m_folders = vault["folders"].toArray();
-        m_items = vault["items"].toArray();
-    }
-    m_timer.setSingleShot(true);
-    connect(&m_timer, &QTimer::timeout, this, &Vault::answerNext);
-}
-
-DemoEngine::Vault::~Vault() {
-    for (const Request &request : std::exchange(m_waiting, {}))
-        request.done({ApiReply::Refused, {}, {}});
-}
-
-void DemoEngine::Vault::call(const QByteArray &method, const QByteArray &path, const std::optional<QJsonObject> &body,
-                             Done done) {
-    const QString password = body.value_or(QJsonObject())["password"].toString();
-    m_waiting.enqueue({method + ' ' + path, password, std::move(done)});
-    if (!m_timer.isActive())
-        m_timer.start(m_delayMs);
-}
-
-void DemoEngine::Vault::answerNext() {
-    const Request request = m_waiting.dequeue();
-    if (!m_waiting.isEmpty())
-        m_timer.start(m_delayMs);
-    request.done(answer(request));
-}
-
-ApiReply DemoEngine::Vault::answer(const Request &request) {
-    if (request.what == "POST /unlock") {
-        if (request.password == "wrong")
-            return {ApiReply::Refused, {}, "Cryptography error, The decryption operation failed"};
-        m_open = true;
-        return {ApiReply::Ok, {}, {}};
-    }
-    if (request.what == "POST /lock") {
-        m_open = false;
-        return {ApiReply::Ok, {}, {}};
-    }
-    if (!m_open)
-        return {ApiReply::Locked, {}, "Vault is locked."};
-    if (request.what == "POST /sync")
-        return {ApiReply::Ok, {}, {}};
-    if (request.what == "GET /list/object/folders")
-        return {ApiReply::Ok, list(m_folders), {}};
-    if (request.what.startsWith("GET /list/object/items"))
-        return {ApiReply::Ok, list(only(m_items, request.what.contains("trash"), request.what.contains("archived"))), {}};
-    if (request.what.startsWith("GET /object/totp/"))
-        return code(request.what.sliced(request.what.lastIndexOf('/') + 1));
-    return {ApiReply::Refused, {}, "The demo can't do this."};
-}
-
-// Six digits that change every 30 seconds, and are no real code.
-ApiReply DemoEngine::Vault::code(const QString &id) const {
-    for (const QJsonValue &item : m_items) {
-        if (item["id"].toString() != id || !item["login"]["totp"].isString())
-            continue;
-        const qint64 round = QDateTime::currentSecsSinceEpoch() / 30;
-        const QString digits = QString::number(round * 7919 % 1000000).rightJustified(6, '0');
-        return {ApiReply::Ok, QJsonObject{{"object", "string"}, {"data", digits}}, {}};
-    }
-    return {ApiReply::Refused, {}, "No TOTP available for this login."};
 }

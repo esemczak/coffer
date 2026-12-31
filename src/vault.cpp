@@ -4,8 +4,11 @@
 #include <QJsonArray>
 #include <QPointer>
 #include <QSet>
+#include <QTimer>
 #include <algorithm>
 #include <memory>
+
+#include "vaultchanges.h"
 
 namespace {
 
@@ -64,7 +67,7 @@ bool matches(const Item &item, const Filter &filter) {
 } // namespace
 
 struct Vault::Loading {
-    int number;
+    int number, edits;
     Done done;
     QList<QJsonArray> lists; // of itemLists, then the folders
     qsizetype waiting;
@@ -75,12 +78,29 @@ Vault::Vault(VaultApi *api, QObject *parent)
     : QObject(parent),
       m_api(api),
       m_items({"name", "subtitle", "type", "favourite", "shared", "archived", "trashed"}),
-      m_sidebar({"name", "depth", "filter", "count"}) {}
+      m_sidebar({"name", "depth", "filter", "count"}),
+      m_changes(std::make_unique<VaultChanges>(api, this)) {}
+
+Vault::~Vault() = default;
 
 void Vault::load(Done done) {
+    start(std::make_shared<Loading>(Loading{++m_started, 0, std::move(done), {}, 0}));
+}
+
+// Right after a save `bw` can still give what was there before.
+void Vault::start(const std::shared_ptr<Loading> &loading) {
+    const qint64 wait = m_sinceEdit.isValid() ? m_settleMs - m_sinceEdit.elapsed() : 0;
+    if (wait > 0)
+        QTimer::singleShot(wait, this, [this, loading] { start(loading); });
+    else
+        request(loading);
+}
+
+void Vault::request(const std::shared_ptr<Loading> &loading) {
     const QList<QByteArray> paths = itemLists + QList<QByteArray>{folderList};
-    const auto loading = std::make_shared<Loading>(
-        Loading{++m_started, std::move(done), QList<QJsonArray>(paths.size()), paths.size()});
+    loading->edits = m_edits;
+    loading->lists = QList<QJsonArray>(paths.size());
+    loading->waiting = paths.size();
     const QPointer<Vault> self(this);
     VaultApi *const api = m_api;
     for (qsizetype i = 0; i < paths.size(); ++i) {
@@ -90,43 +110,116 @@ void Vault::load(Done done) {
                 loading->ok = false;
             loading->lists[i] = list.toArray();
             if (--loading->waiting == 0 && self)
-                self->finish(*loading);
+                self->finish(loading);
         });
     }
 }
 
 // Nothing may follow `done`: it may delete this.
-void Vault::finish(const Loading &loading) {
-    const bool ok = loading.ok && loading.number > m_cleared;
+void Vault::finish(const std::shared_ptr<Loading> &loading) {
+    const bool ok = loading->ok && loading->number > m_cleared;
     // A load begun later may have come in already; then this one is out of date.
-    if (ok && loading.number > m_loaded) {
-        m_loaded = loading.number;
-        setItems(loading.lists.first(itemLists.size()));
-        setFolders(loading.lists.last());
-        setPlaces();
-        // The sidebar has no such entry any more.
-        if ((m_filter.place == Filter::Folder && !m_folderNames.contains(m_filter.folderId))
-            || (m_filter.place == Filter::Archive && count({Filter::Archive}) == 0))
-            m_filter = {Filter::All, {}, m_filter.type};
-        showItems();
-        showSidebar();
-        emit changed();
+    if (ok && loading->number > m_loaded) {
+        // So it is if something was changed while it was read.
+        if (loading->edits != m_edits) {
+            start(loading);
+            return;
+        }
+        m_loaded = loading->number;
+        m_stale.clear();
+        setItems(loading->lists.first(itemLists.size()));
+        setFolders(loading->lists.last());
+        showAll();
     }
-    if (loading.done)
-        loading.done(ok);
+    if (loading->done)
+        loading->done(ok);
 }
 
-void Vault::sync(Done done) {
+void Vault::showAll() {
+    setPlaces();
+    // The sidebar has no such entry any more.
+    if ((m_filter.place == Filter::Folder && !m_folderNames.contains(m_filter.folderId))
+        || (m_filter.place == Filter::Archive && count({Filter::Archive}) == 0))
+        m_filter = {Filter::All, {}, m_filter.type};
+    showItems();
+    showSidebar();
+    emit changed();
+}
+
+void Vault::pull(Done done) {
     const QPointer<Vault> self(this);
     m_api->call("POST", "/sync", std::nullopt, [self, done, cleared = m_cleared](const ApiReply &reply) {
         if (!self)
             return;
         // Locked since: there is nothing to load.
-        if (reply.kind == ApiReply::Ok && self->m_cleared == cleared)
-            self->load(done);
+        const bool open = self->m_cleared == cleared, ok = open && reply.kind == ApiReply::Ok;
+        if (open)
+            self->m_offline = !ok;
+        if (done)
+            done(ok);
+    });
+}
+
+void Vault::sync(Done done) {
+    pull([this, done](bool ok) {
+        if (ok)
+            load(done);
         else if (done)
             done(false);
     });
+}
+
+QHash<QString, QJsonObject> Vault::allItems() const {
+    QHash<QString, QJsonObject> all;
+    for (const Entry &entry : m_entries)
+        all.insert(entry.item.id(), entry.item.json());
+    return all;
+}
+
+void Vault::changeContents(QHash<QString, QJsonObject> items, const QHash<QString, QString> &folders) {
+    ++m_edits;
+    m_sinceEdit.start();
+    QJsonArray all, folderList;
+    for (const QJsonObject &item : std::as_const(items))
+        all.append(item);
+    for (auto it = folders.begin(); it != folders.end(); ++it)
+        folderList.append(QJsonObject{{"id", it.key()}, {"name", it.value()}});
+    setItems({all});
+    setFolders(folderList);
+    showAll();
+}
+
+void Vault::putItem(const QJsonObject &json) {
+    auto items = allItems();
+    const QString id = json.value("id").toString();
+    items.insert(id, json);
+    m_stale.remove(id);
+    changeContents(items, QHash(m_folderNames));
+}
+
+void Vault::removeItem(const QString &id) {
+    auto items = allItems();
+    items.remove(id);
+    changeContents(items, QHash(m_folderNames));
+}
+
+void Vault::putFolder(const QString &id, const QString &name) {
+    auto folders = m_folderNames;
+    folders.insert(id, name);
+    changeContents(allItems(), folders);
+}
+
+void Vault::removeFolder(const QString &id) {
+    auto items = allItems();
+    for (QJsonObject &item : items) {
+        if (item.value("folderId").toString() == id) {
+            item.insert("folderId", QJsonValue());
+            m_stale << item.value("id").toString(); // some servers may count it as a change
+        }
+    }
+    auto folders = m_folderNames;
+    folders.remove(id);
+    changeContents(items, folders);
 }
 
 void Vault::clear() {
@@ -140,9 +233,12 @@ void Vault::clear() {
     m_words.clear();
     m_folderWords.clear();
     m_wholeVault = false;
+    m_offline = false;
+    m_stale.clear();
     m_items.update({});
     m_sidebar.update({});
     emit changed();
+    m_changes->clear(); // last: it runs callbacks
 }
 
 void Vault::setItems(const QList<QJsonArray> &lists) {

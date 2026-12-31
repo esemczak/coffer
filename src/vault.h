@@ -1,11 +1,16 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QHash>
+#include <QSet>
 #include <functional>
+#include <memory>
 
 #include "item.h"
 #include "models.h"
 #include "vaultapi.h"
+
+class VaultChanges;
 
 // Which items the list shows. A place and a type work together.
 struct Filter {
@@ -29,7 +34,8 @@ public:
     friend bool operator!=(const Filter &a, const Filter &b) { return !(a == b); }
 };
 
-// The unlocked vault's contents: loads them, filters and searches them.
+// The unlocked vault's contents: loads them, filters and searches them, and
+// changes them through changes().
 // Nothing here is ever logged.
 class Vault : public QObject {
     Q_OBJECT
@@ -39,14 +45,26 @@ public:
 
     // `api` must outlive this.
     explicit Vault(VaultApi *api, QObject *parent = nullptr);
+    ~Vault() override;
 
     // Replaces the contents, or on any failure keeps them and reports false.
     // `done` is not called if this object goes first.
     void load(Done done);
     // Has `bw` fetch the changes from the server, then loads them.
     void sync(Done done);
-    // Forgets everything, for locking. A load under way comes to nothing.
+    // Forgets everything, for locking. A load under way comes to nothing, and
+    // so does a change: see VaultChanges.
     void clear();
+    // It has been read since the last clear.
+    bool loaded() const { return m_loaded > m_cleared; }
+
+    VaultChanges *changes() { return m_changes.get(); }
+    // The last sync failed. Then nothing can be changed. Known from the syncs
+    // made here; Session makes one of its own.
+    bool offline() const { return m_offline; }
+    void setOffline(bool offline) { m_offline = offline; }
+    // For tests: how long `bw` may still give the old contents after a change.
+    void setSettleTime(int ms) { m_settleMs = ms; }
 
     Filter filter() const { return m_filter; }
     void setFilter(Filter filter);
@@ -81,6 +99,7 @@ signals:
     void changed();
 
 private:
+    friend class VaultChanges;
     struct Entry {
         Item item;
         QString folded; // what a search looks in
@@ -94,7 +113,21 @@ private:
     };
     struct Loading;
 
-    void finish(const Loading &loading);
+    void start(const std::shared_ptr<Loading> &loading);
+    void request(const std::shared_ptr<Loading> &loading);
+    void finish(const std::shared_ptr<Loading> &loading);
+    // Has `bw` fetch the changes, and loads nothing.
+    void pull(Done done);
+    void showAll();
+
+    // What a change did, without reading everything again.
+    void putItem(const QJsonObject &json);
+    void removeItem(const QString &id);
+    void putFolder(const QString &id, const QString &name);
+    void removeFolder(const QString &id); // its items are in none then
+    void changeContents(QHash<QString, QJsonObject> items, const QHash<QString, QString> &folders);
+    QHash<QString, QJsonObject> allItems() const;
+
     void setItems(const QList<QJsonArray> &lists);
     void setFolders(const QJsonArray &list);
     void setPlaces();
@@ -103,6 +136,11 @@ private:
 
     VaultApi *const m_api;
     int m_started = 0, m_loaded = 0, m_cleared = 0; // the last load that was
+    int m_edits = 0; // changes made here
+    QElapsedTimer m_sinceEdit;
+    int m_settleMs = 250;
+    bool m_offline = false;
+    QSet<QString> m_stale; // their revisionDate is older than the server's
 
     QList<Entry> m_entries; // sorted by name
     QHash<QString, qsizetype> m_entryById;
@@ -115,4 +153,5 @@ private:
     bool m_wholeVault = false;
 
     RowModel m_items, m_sidebar;
+    const std::unique_ptr<VaultChanges> m_changes;
 };

@@ -46,4 +46,5 @@ private:
     Browser m_browser;
     QTimer m_quitLimit;
     bool m_finished = false;
+    bool m_offline = false; // as Session last said
 };

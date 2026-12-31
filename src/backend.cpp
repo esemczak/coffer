@@ -6,6 +6,7 @@
 
 #include "inputwatch.h"
 #include "locksignals.h"
+#include "vaultchanges.h"
 
 Backend::Backend(Engine *engine, LockSignals *signalsToLock, Settings *settings, QObject *parent)
     : QObject(parent), m_settings(settings), m_session(engine), m_browser(engine->api(), &m_session, settings) {
@@ -20,6 +21,18 @@ Backend::Backend(Engine *engine, LockSignals *signalsToLock, Settings *settings,
     connect(&m_session, &Session::guardedChanged, signalsToLock,
             [this, signalsToLock] { signalsToLock->setActive(m_session.guarded()); });
     connect(signalsToLock, &LockSignals::shouldLock, this, [this](const QString &reason) { lock(reason == "idle"); });
+
+    // Nothing is changed in the vault until the person has turned editing on.
+    VaultChanges *const changes = m_browser.vault()->changes();
+    changes->setEditingEnabled(settings->editingEnabled());
+    connect(settings, &Settings::changed, changes,
+            [changes, settings] { changes->setEditingEnabled(settings->editingEnabled()); });
+    // Session makes the first sync itself. Later ones are the vault's own, so
+    // only news counts here.
+    connect(&m_session, &Session::changed, this, [this] {
+        if (std::exchange(m_offline, m_session.offline()) != m_session.offline())
+            m_browser.vault()->setOffline(m_session.offline());
+    });
 
     connect(&m_session, &Session::loggedIn, settings, [settings](const QString &server, const QString &email) {
         settings->setServer(server);
