@@ -22,6 +22,7 @@
 #include "backend.h"
 #include "bwengine.h"
 #include "demoengine.h"
+#include "endsignals.h"
 #include "locksignals.h"
 #include "theme.h"
 #include "translator.h"
@@ -134,6 +135,14 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+
+    // The system asks, and won't wait: out as when the window is closed, but
+    // without a question about unsaved changes.
+    const EndSignals endSignals;
+    QObject::connect(&endSignals, &EndSignals::asked, &backend, [&] {
+        qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())->hide();
+        backend.quit();
+    });
 
     backend.begin();
     if (demo)
