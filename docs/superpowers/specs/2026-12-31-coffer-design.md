@@ -1,0 +1,173 @@
+# Coffer: a Bitwarden client for Omarchy
+
+Status: draft, waiting for approval. "Coffer" is a working name.
+
+## Why
+
+The official Bitwarden desktop app looks out of place and copes badly with different window sizes, above all as a column in Hyprland's scrolling layout. The owner organises their vault with folders and item types, so a search-and-copy popup is not enough. They want to drive it with nvim motions.
+
+It succeeds if it replaces the official desktop app for daily use, including editing, at any column width.
+
+## Goals
+
+- Full editing from the first version: create, edit, move, favourite, trash and restore logins, secure notes, cards and identities; permanently delete from the trash; create, rename and delete folders.
+- Folders and item types as the main way to get around, plus search.
+- A layout that follows the window's width.
+- Nvim motions in lists and in text fields.
+- Follows the Omarchy theme, live.
+
+## Non-goals
+
+- Attachments, Sends, organisation administration, browser autofill, creating or using passkeys, importing and exporting.
+- Several accounts at once.
+- Replacing the browser extension.
+
+Items that hold attachments, passkeys or belong to an organisation are still shown. SSH keys are read-only in the first version (view and copy, move, favourite, trash).
+
+## Must never happen
+
+- An edit silently overwrites a newer change or drops data the app does not show.
+- A secret reaches a log, a command line, a temporary file, or the clipboard history.
+- Our code encrypts or decrypts vault data itself.
+- Another program can use our connection to the unlocked vault.
+
+## Approaches considered
+
+1. **The official `bw` command-line tool, running in the background (chosen by the owner).** Bitwarden maintains encryption, login and sync. Costs about 200 MB of memory and one extra process.
+2. **Extend `rbw`.** Light, but it cannot create notes, move items or change usernames and URLs; we would write encryption-side code.
+3. **Talk to Bitwarden's servers directly.** Most control, most risk: all cryptography, login and sync would be ours.
+
+A prototype in the Blood language was used to try the layout, then deleted. The owner chose Qt for the real app.
+
+## What was tested
+
+Tested on 2026-12-31 with a fake user on a local Vaultwarden 1.37.5 server, not on Bitwarden's own servers.
+
+| Checked | Arch `bw` 2026.2.0 on Node 26 | Official standalone `bw` 2026.11.2 |
+|---|---|---|
+| Private connection, no network port open | Yes | Yes |
+| Create, edit, move, favourite: login, note, card, identity, SSH key | Yes | Yes |
+| Trash, restore, delete forever; folder create, rename, delete | Yes | Yes |
+| Stale save refused by the server | Yes | Yes |
+| Typical save | about 110 ms | about 5 to 10 ms |
+
+Findings the build must respect:
+
+- `bw serve --hostname fd+connected://N` serves HTTP over one inherited socket. It needs a logged-in account, and requests need `Host: localhost:8087`. This mode is in the source but not in Bitwarden's documentation, so a later version could change it.
+- **Conflicts:** a save carries the item's `revisionDate`, and the server refuses it with status 400 and "out of date" if the item has changed since. Always send back the `revisionDate` that came with the copy being edited.
+- **After a save, use the item in the reply.** Re-reading within about 100 ms can return the old version.
+- A save replaces the whole item. Start from the full JSON received, change only edited fields, and send everything else back untouched, including fields we do not recognise.
+- Unset fields may be `null` or missing altogether.
+- `bw` can take about 2 seconds to exit after the socket closes, so end it explicitly.
+
+## How it is built
+
+An Omarchy app from the `omarchy-make-app` scaffold: C++ and Qt Quick, in `~/Work/coffer`.
+
+| Part | Job |
+|---|---|
+| `BwProcess` | Starts `bw`, owns the private socket, ends it on quit |
+| `BwClient` | One request at a time over that socket; asynchronous, typed results and errors |
+| `Vault` | Items, folders, filters, search, trash; the only part that saves |
+| `Draft` | One item being edited: original JSON, changes, whether it is unsaved |
+| `Session` | Login, unlock, lock, idle timer |
+| `Clipboard` | Copies, marks secrets as passwords, clears them |
+| `VimText` | The text-editing state machine, with no user interface in it |
+| `ListKeys` | Counts, multi-key commands and motions for lists |
+| QML | Layout and display only |
+
+`BwClient` sits behind an interface so tests can use a fake.
+
+### Installing `bw`
+
+Arch's `bitwarden-cli` package depends on Node 22 and conflicts with the installed Node 26, so it is not used. Use the official standalone build through the AUR package `bitwarden-cli-bin`, found on `PATH` as `bw`. No version is pinned. At start the app checks that the private connection works; if not, it says so and stops. It never falls back to a network port.
+
+## Layout
+
+Widths are the window's, in logical pixels.
+
+| Width | Shown |
+|---|---|
+| 980 or more | Folders and types, items, details |
+| 580 to 979 | Items and details; folders in a drawer |
+| Under 580 | One at a time: folders, items, details |
+
+It must work down to 360 wide. Selection, scroll position and an unsaved edit survive any resize. The sidebar holds All items, Favourites, folders, No folder, types and Trash, with counts. Editing happens in the details pane.
+
+## Keys
+
+### Lists and panes
+
+| Keys | Action |
+|---|---|
+| `h` `l` | Previous or next pane |
+| `j` `k`, `gg` `G`, `Ctrl+D` `Ctrl+U`, counts | Move |
+| `/`, then `n` `N` | Search, next and previous result |
+| `Enter` | Open |
+| `yy` `yu` `yt` `yn` | Copy password (card number for cards), username, one-time code, notes |
+| `gr` | Show or hide secrets |
+| `gf` | Folder drawer |
+| `o` | New item, in the current folder and type |
+| `i` | Edit |
+| `m` | Move to folder |
+| `s` | Favourite on or off |
+| `dd`, `u` | Move to trash, undo that |
+| `r` / `D` in Trash | Restore / delete forever, after asking |
+| `o` `cw` `dd` in the sidebar | New, rename, delete folder; deleting asks first and keeps the items |
+| `?` | All keys |
+
+**Search:** results filter while typing. `Enter` and `Esc` both leave the field, keep the results and put the keyboard in the item list. `Esc` in the list then clears the search. Search covers name, username, URLs and notes, never passwords or hidden fields.
+
+### Text fields
+
+Normal, insert and visual (character and line) modes, with the mode shown. A form opens in normal mode; `Tab` and `Shift+Tab` move between fields in any mode, and `j` `k` do so from single-line fields in normal mode.
+
+- Motions: `h j k l w b e W B E 0 ^ $ gg G f F t T ; ,` and counts.
+- Operators: `d c y` with motions, `iw aw i" a" i( a(`, `dd cc yy D C x r s ~ J p P u Ctrl+R .`
+- Insert: `i a I A o O`.
+- `:w` or `Ctrl+S` saves, `:q` closes, `:q!` discards, `:wq` does both.
+
+No macros, named registers, marks, plugins or reading of the nvim config. Text yanked or deleted inside a form stays in the app; `Ctrl+Shift+C` and `Ctrl+Shift+V` use the system clipboard. The search field is a plain field without modes.
+
+The mouse works everywhere.
+
+## Editing and saving
+
+- Logins: name, username, password with generator, several URLs with match type, one-time-code secret, custom fields, notes, folder, favourite. Notes, cards and identities: all their standard fields, plus custom fields.
+- Nothing is saved until asked. Leaving an unsaved draft asks: save, discard or stay.
+- Opening an item for editing syncs first when online.
+- **On a conflict:** keep the draft, fetch the server's version, list the fields that differ, and offer to keep mine, take theirs, or choose per field. The result is saved against the new revision date.
+- If a save fails or its outcome is unknown, keep the draft, sync, and compare before offering to retry. Never retry a create automatically.
+- Offline: read and copy only. Drafts stay open.
+
+## Login, locking and secrets
+
+- First run: email, master password, server (Bitwarden US, EU or a custom address), and a two-step code from an authenticator app, email or YubiKey. Accounts using only passkeys or Duo, and any login `bw` refuses, use the API key route.
+- `bw` keeps its data in Coffer's own folder, separate from the official app and `rbw`.
+- The master password goes to `bw` over the private socket to unlock, and never on a command line. For `bw login`, pass it through an inherited pipe if that works, otherwise that one process's environment. It is never stored.
+- Locks after 15 minutes idle, on screen lock and on sleep, and on quit. The time is a setting. An unsaved draft is kept in memory, hidden, until unlock.
+- Secrets are hidden until shown, and hidden again on leaving the item.
+- Copied secrets carry `x-kde-passwordManagerHint: secret`, which Omarchy's clipboard history already honours, and are cleared after 30 seconds if still on the clipboard.
+- Core dumps are turned off for the app and `bw`. Qt cannot promise that every copy of a secret is wiped from memory; this is a known limit.
+
+## Testing
+
+- `VimText`, `ListKeys`, `Draft` and conflict handling: ordinary unit tests.
+- The real window against a fake `BwClient`, at 360, 460, 700 and 1420 wide.
+- A separate suite runs the real `bw` against a local Vaultwarden with a fake user. It repeats every check in the table above, plus: unknown fields, passkeys and password history survive an edit.
+- Before use with the owner's vault: the same edits by hand on a separate free account on Bitwarden's own servers, since only Vaultwarden has been tested. The owner makes that account.
+- The first run on the real vault is read-only, until the owner turns editing on.
+
+## Order of work
+
+1. Connection, login, unlock, lock.
+2. Browsing, search, copying, the three layouts, list keys.
+3. `VimText` and the edit form.
+4. Saving, conflicts, trash, folders.
+5. Checks on a Bitwarden test account, then the real vault.
+
+It is ready for daily use only after all five.
+
+## Left to the builder
+
+Visual details within Omarchy's app conventions, wording, icon, exact spacing, error text, and the internal shape of each part.
