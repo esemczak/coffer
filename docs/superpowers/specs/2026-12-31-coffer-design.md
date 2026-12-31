@@ -51,10 +51,12 @@ Tested on 2026-12-31 with a fake user on a local Vaultwarden 1.37.5 server, not 
 | Stale save refused by the server | Yes | Yes |
 | Typical save | about 110 ms | about 5 to 10 ms |
 
+`tests/live/check_bw.py` then passed in full on Bitwarden's own US server with the standalone `bw` 2026.11.2 and an empty test account. Saves took about 350 ms there, so the window shows when a save is running and never blocks.
+
 Findings the build must respect:
 
 - `bw serve --hostname fd+connected://N` serves HTTP over one inherited socket. It needs a logged-in account, and requests need `Host: localhost:8087`. This mode is in the source but not in Bitwarden's documentation, so a later version could change it.
-- **Conflicts:** a save carries the item's `revisionDate`, and the server refuses it with status 400 and "out of date" if the item has changed since. Always send back the `revisionDate` that came with the copy being edited.
+- **Conflicts:** a save carries the item's `revisionDate`, and the server refuses it with status 400 and "out of date" (the rest of the wording differs between servers) if the item has changed since. Always send back the `revisionDate` that came with the copy being edited.
 - **After a save, use the item in the reply.** Re-reading within about 100 ms can return the old version.
 - A save replaces the whole item. Start from the full JSON received, change only edited fields, and send everything else back untouched, including fields we do not recognise.
 - Unset fields may be `null` or missing altogether.
@@ -144,7 +146,7 @@ The mouse works everywhere.
 
 ## Special items (builder's calls)
 
-- **Master password re-prompt:** honoured. Showing, copying a secret, editing or deleting such an item asks for the master password first, once each time the item is opened. The check goes through `bw`; which call does this safely while unlocked must be tested in step 1.
+- **Master password re-prompt:** honoured. Showing, copying a secret, editing or deleting such an item asks for the master password first, once each time the item is opened. The check is `POST /unlock` while unlocked: a wrong password is refused and the vault stays open.
 - **Archived items:** left out of All items and shown under an Archive entry, which appears only if there are any. They can be viewed and copied. Archiving is not in the first version.
 - **Nested folders:** Bitwarden stores nesting in the name (`Work/Servers`). They are shown indented, without collapsing. Renaming or deleting affects only that folder, and the app says so if it has subfolders.
 
@@ -163,7 +165,7 @@ The mouse works everywhere.
 - `VimText`, `ListKeys`, `Draft` and conflict handling: ordinary unit tests.
 - The real window against a fake `BwClient`, at 360, 460, 700 and 1420 wide.
 - A separate suite runs the real `bw` against a local Vaultwarden with a fake user. It repeats every check in the table above, plus: unknown fields, passkeys and password history survive an edit.
-- Before use with the owner's vault: the same edits by hand on a separate free account on Bitwarden's own servers, since only Vaultwarden has been tested. The owner makes that account.
+- Before use with the owner's vault: the same edits by hand in the app, on the owner's separate test account on Bitwarden's own servers.
 - The first run on the real vault is read-only, until the owner turns editing on.
 
 ## Order of work
