@@ -388,6 +388,32 @@ private slots:
         QCOMPARE(m_vault.items()->rowCount(), items);
     }
 
+    // A draft kept over a lock is bound to what `bw` says here.
+    void saysWhoseVaultWasUnlocked() {
+        m_session.lock();
+        QTRY_VERIFY_WITH_TIMEOUT(!m_session.exposed(), 10000);
+        std::optional<ApiReply> reply;
+        const auto ask = connect(&m_session, &Session::stateChanged, this, [&] {
+            if (m_session.state() == Session::Unlocked)
+                m_bw.api()->call("GET", "/status", std::nullopt, [&](const ApiReply &got) { reply = got; });
+        });
+        m_session.unlock(Elsewhere::password);
+        QTRY_VERIFY_WITH_TIMEOUT(reply.has_value(), 30000);
+        disconnect(ask);
+        const char *lost = "`bw` answers GET /status differently now, so unsaved changes no longer come back after a lock: "
+                           "see Session::accountIn(). Wrong is: ";
+        const auto wrong = [lost](const char *what) { return QByteArray(lost) + what; };
+        QVERIFY2(reply->kind == ApiReply::Ok, wrong("the answer as a whole"));
+        const QJsonObject about = reply->data["template"].toObject();
+        QVERIFY2(!about.isEmpty(), wrong("data.template"));
+        QVERIFY2(!about["userId"].toString().isEmpty(), wrong("userId"));
+        QVERIFY2(about.contains("serverUrl") && (about["serverUrl"].isString() || about["serverUrl"].isNull()), wrong("serverUrl"));
+        QVERIFY2(about["status"] == "unlocked", wrong("status"));
+        QVERIFY2(!Session::accountIn(*reply).isEmpty(), wrong("something else that Coffer looks at"));
+        QTRY_COMPARE(m_session.account(), Session::accountIn(*reply));
+        QVERIFY(sync());
+    }
+
     void noSecretIsInAFile() { Elsewhere::checkLeaks(); }
 
     void loggingOutDeletesTheData() {

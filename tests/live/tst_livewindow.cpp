@@ -73,6 +73,23 @@ class TestLiveWindow : public EditFixture {
         QTRY_VERIFY(!browser()->conflict()->isOpen());
         quiet();
     }
+    // At once, with nothing left open.
+    void lock() {
+        press(Qt::Key_L, Qt::ControlModifier);
+        QCOMPARE(session()->state(), Session::Locked);
+        QVERIFY(!editor()->isOpen() && !browser()->questions()->isOpen() && !browser()->picker()->isOpen());
+        QCOMPARE(browser()->items()->rowCount(), 0);
+    }
+    // By keys. Effects are off here: with them on, the first key after this
+    // would only skip the opening.
+    void unlock() {
+        QTRY_VERIFY_WITH_TIMEOUT(!session()->exposed(), 10000);
+        QTRY_VERIFY(item("masterPassword")->hasActiveFocus());
+        type(Elsewhere::password);
+        press(Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(session()->state(), Session::Unlocked, 30000);
+        quiet();
+    }
     void giveMasterPassword() {
         QTRY_VERIFY(browser()->asking());
         type(Elsewhere::password);
@@ -424,18 +441,82 @@ private slots:
         toAllItems();
         const int items = browser()->items()->rowCount();
         editItem(m_bank);
-        press(Qt::Key_L, Qt::ControlModifier);
-        QCOMPARE(session()->state(), Session::Locked);
-        QVERIFY(!editor()->isOpen() && !browser()->questions()->isOpen() && !browser()->picker()->isOpen());
-        QCOMPARE(browser()->items()->rowCount(), 0);
+        lock();
         QVERIFY(!anywhere("My bank"));
-        QTRY_VERIFY_WITH_TIMEOUT(!session()->exposed(), 10000);
-        QTRY_VERIFY(item("masterPassword")->hasActiveFocus());
-        type(Elsewhere::password);
-        press(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(session()->state(), Session::Unlocked, 30000);
-        quiet();
+        unlock();
         QCOMPARE(browser()->items()->rowCount(), items);
+        QVERIFY(!editor()->isOpen()); // nothing was changed in it
+    }
+
+    void anUnsavedFormComesBackAfterALock() {
+        const QString before = Elsewhere::item(m_bank)["name"].toString();
+        editItem(m_bank);
+        put("name", "My bank, over a lock");
+        lock();
+        QVERIFY(!anywhere("My bank"));
+        unlock();
+        QTRY_VERIFY2_WITH_TIMEOUT(editor()->isOpen(), qPrintable(message()), 10000);
+        quiet();
+        QVERIFY(editor()->dirty());
+        QCOMPARE(draft("name"), "My bank, over a lock");
+        QCOMPARE(Elsewhere::item(m_bank)["name"].toString(), before);
+        command(":w");
+        QVERIFY2(!editor()->dirty(), qPrintable(editor()->problem()));
+        QCOMPARE(Elsewhere::item(m_bank)["name"].toString(), "My bank, over a lock");
+        leaveForm();
+    }
+
+    // The save may arrive or not, but is there once in the end.
+    void aLockDuringASave_data() {
+        QTest::addColumn<bool>("isNew");
+        QTest::newRow("edit") << false;
+        QTest::newRow("new") << true;
+    }
+
+    void aLockDuringASave() {
+        QFETCH(bool, isNew);
+        const QString name = isNew ? "Made during a lock" : "My bank, saved during a lock";
+        if (isNew) {
+            toAllItems();
+            type("o");
+            answer("Login");
+        } else {
+            editItem(m_bank);
+        }
+        put("name", name);
+        type(":w");
+        press(Qt::Key_Return);
+        QVERIFY(changes()->busy() && editor()->saving());
+        lock();
+        unlock();
+        QTRY_VERIFY2_WITH_TIMEOUT(editor()->isOpen(), qPrintable(message()), 10000);
+        quiet();
+        QVERIFY2(editor()->problem().contains("may or may not"), qPrintable(editor()->problem()));
+        const auto there = [&] {
+            QList<QJsonObject> found;
+            for (const QString &id : browser()->items()->keys())
+                if (const QJsonObject one = Elsewhere::item(id); one["name"] == name)
+                    found << one;
+            return found;
+        };
+        // Synced, so that what arrived is among the items asked for.
+        std::optional<bool> synced;
+        browser()->vault()->sync([&](bool ok) { synced = ok; });
+        QTRY_VERIFY_WITH_TIMEOUT(synced.has_value(), 30000);
+        QVERIFY(*synced);
+        const QList<QJsonObject> before = there();
+        qInfo("the save that the lock cut off %s", before.isEmpty() ? "did not arrive" : "arrived");
+        command(":w"); // looks first
+        if (isNew) {
+            QVERIFY(browser()->questions()->isOpen());
+            answer(before.isEmpty() ? "Save it again" : "It is this one");
+        }
+        QVERIFY2(!editor()->dirty(), qPrintable(editor()->problem()));
+        leaveForm();
+        const QList<QJsonObject> after = there();
+        QCOMPARE(after.size(), 1);
+        if (!before.isEmpty())
+            QCOMPARE(after[0]["revisionDate"], before[0]["revisionDate"]); // not saved twice
     }
 
     void noSecretIsInAFile() { Elsewhere::checkLeaks(); }
