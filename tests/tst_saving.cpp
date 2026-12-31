@@ -359,6 +359,60 @@ private slots:
         }
     }
 
+    // Freed memory only shows for certain with -fsanitize=address.
+    void draftMayGoAsARecheckBegins() {
+        for (const bool isNew : {true, false}) {
+            Desk d({login("a", "Acme")});
+            std::unique_ptr<Draft> draft(isNew ? Draft::create(Item::Login, {}) : Draft::edit(*d.vault->item("a")));
+            QVERIFY(draft->set("name", "Mine"));
+            d.api.reply("GET /object/item/a", ok(login("a", "Theirs", {{"revisionDate", second}})));
+            connect(d.changes(), &Changes::busyChanged, this, [&] { draft.reset(); });
+            const Outcome outcome = d.wait([&](auto r) { d.changes()->recheck(draft.get(), {{"a"}, "Mine", Item::Login}, r); });
+            QVERIFY(!draft);
+            QCOMPARE(outcome.result, isNew ? Changes::Unknown : Changes::Conflict);
+            QCOMPARE(d.calls(), QStringList({"POST /sync", isNew ? "load" : "GET /object/item/a"}));
+        }
+    }
+
+    void noReportOnceTheVaultIsGone() {
+        Desk d({login("a", "Acme")});
+        d.api.reply("DELETE /object/item/a", ok());
+        int reports = 0;
+        connect(d.changes(), &Changes::busyChanged, this, [&] {
+            if (!d.changes()->busy())
+                d.vault.reset();
+        });
+        d.changes()->trash("a", [&](const Outcome &) { ++reports; });
+        QTRY_VERIFY(!d.vault);
+        QTest::qWait(1);
+        QCOMPARE(reports, 0);
+
+        // Nor of the rest, if the first report of a lock ends it.
+        Desk e({login("a", "Acme"), login("b", "Beta")});
+        e.api.hold = true;
+        e.api.reply("DELETE /object/item/a", ok());
+        e.api.reply("DELETE /object/item/b", ok());
+        for (const char *id : {"a", "b"})
+            e.changes()->trash(id, [&](const Outcome &) { ++reports; e.vault.reset(); });
+        e.vault->clear();
+        QCOMPARE(reports, 1);
+        QTest::qWait(1);
+        e.api.release();
+        QCOMPARE(reports, 1);
+    }
+
+    void lockAsStartEditEnds() {
+        Desk d({login("a", "Acme")});
+        connect(d.changes(), &Changes::busyChanged, this, [&] {
+            if (!d.changes()->busy())
+                d.vault->clear();
+        });
+        QStringList messages;
+        d.changes()->startEdit("a", [&](std::unique_ptr<Draft> draft, const QString &why) { messages << (draft ? "made" : why); });
+        QTRY_COMPARE(messages.size(), 1);
+        QVERIFY2(messages[0].contains("locked"), qPrintable(messages[0]));
+    }
+
     // One can be made where a deleted one was, and is not that one.
     void newDraftsAreToldApart() {
         Desk d({});

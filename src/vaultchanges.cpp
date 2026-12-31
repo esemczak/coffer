@@ -70,6 +70,10 @@ QString inPlainWords(const ApiReply &reply) {
     return why.isEmpty() ? Changes::tr("The server refused this, so nothing was changed.") : why;
 }
 
+QString lockedFirst() {
+    return VaultChanges::tr("The vault was locked first, so nothing was changed.");
+}
+
 // Whether everything a draft changed from `before` to `sent` is in `theirs`.
 bool arrived(const QJsonObject &before, const QJsonObject &sent, const QJsonObject &theirs) {
     QStringList paths{"name", "notes", "folderId", "favorite", "fields", "login.uris"};
@@ -156,8 +160,10 @@ void VaultChanges::end(const Op &op, Outcome outcome) {
         return; // over already
     m_running.remove(op->key);
     release(op); // whoever is told may save it again
+    const QPointer<VaultChanges> self(this);
     emit busyChanged();
-    report(outcome);
+    if (self)
+        report(outcome);
 }
 
 template <typename F> auto VaultChanges::during(const Op &op, F callback) {
@@ -179,12 +185,13 @@ void VaultChanges::clear() {
         Outcome outcome = std::exchange(op->outcome, {});
         outcome.result = op->sent ? Unknown : Refused;
         outcome.message = op->sent ? tr("The vault was locked before an answer came, so this may or may not have been done.")
-                                   : tr("The vault was locked first, so nothing was changed.");
+                                   : lockedFirst();
         if (const Report report = std::exchange(op->report, {}))
             report(outcome);
+        if (!self)
+            return; // then the rest are not told either
     }
-    if (self)
-        emit busyChanged();
+    emit busyChanged();
 }
 
 void VaultChanges::send(const Op &op, const QByteArray &method, const QByteArray &path,
@@ -290,8 +297,10 @@ void VaultChanges::startEdit(const QString &id, std::function<void(std::unique_p
     }
     Vault *const vault = m_vault;
     const Op op = begin(id, [vault, id, done](const Outcome &outcome) {
-        const bool ok = outcome.result == Saved;
-        done(std::unique_ptr<Draft>(ok ? Draft::edit(*vault->item(id)) : nullptr), outcome.message);
+        // It may have been locked by whoever was told just before this.
+        const Item *const item = outcome.result == Saved ? vault->item(id) : nullptr;
+        done(std::unique_ptr<Draft>(item ? Draft::edit(*item) : nullptr),
+             outcome.result == Saved && !item ? lockedFirst() : outcome.message);
     });
     if (!op)
         return;
@@ -456,7 +465,8 @@ void VaultChanges::recheck(Draft *draft, const Attempt &attempt, Report report) 
     }
     const QJsonObject json = draft->toJson();
     const QString id = Item(json).id();
-    const Op op = begin(draft->isNew() ? QString("new:%1").arg(draft->m_number) : id, report, [&](const Op &op) {
+    const bool isNew = draft->isNew(); // whoever is told of the beginning may drop the draft
+    const Op op = begin(isNew ? QString("new:%1").arg(draft->m_number) : id, report, [&](const Op &op) {
         op->sent = true; // before this
         hold(op, draft);
         op->json = json;
@@ -465,7 +475,7 @@ void VaultChanges::recheck(Draft *draft, const Attempt &attempt, Report report) 
     });
     if (!op)
         return;
-    if (draft->isNew())
+    if (isNew)
         lookForNew(op);
     else
         compare(op, true);
