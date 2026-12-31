@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Install Bitwarden's official open-source `bw` into ~/.local/bin.
+
+Takes the newest stable CLI release on github.com/bitwarden/clients that is at
+least 7 days old, checks it against the SHA-256 GitHub lists for it, and replaces
+the old copy only once the new one runs. Run it again to update.
+The checksum proves the file is the one on Bitwarden's release page, no more.
+"""
+import datetime, hashlib, io, json, os, platform, subprocess, sys, tempfile, urllib.request, zipfile
+
+API = "https://api.github.com/repos/bitwarden/clients/releases?per_page=100&page="
+MIN_AGE = datetime.timedelta(days=7)
+ARCH = {"x86_64": "linux", "aarch64": "linux-arm64"}
+
+
+def fetch(url):
+    request = urllib.request.Request(url, headers={"User-Agent": "get-bw"})
+    with urllib.request.urlopen(request, timeout=60) as reply:
+        return reply.read()
+
+
+def pick(releases, now, arch):
+    """Newest old-enough stable CLI release: (version, url, sha256), or None."""
+    found = []
+    for r in releases:
+        tag = r["tag_name"]
+        if not tag.startswith("cli-v") or r["draft"] or r["prerelease"]:
+            continue
+        published = datetime.datetime.fromisoformat(r["published_at"].replace("Z", "+00:00"))
+        if now - published < MIN_AGE:
+            continue
+        version = tag[len("cli-v"):]
+        for a in r["assets"]:
+            digest = a.get("digest") or ""
+            if a["name"] == f"bw-oss-{arch}-{version}.zip" and digest.startswith("sha256:"):
+                found.append((published, version, a["browser_download_url"], digest[7:]))
+    return max(found)[1:] if found else None
+
+
+def main():
+    arch = ARCH.get(platform.machine()) or sys.exit(f"get-bw: no build for {platform.machine()}")
+    now, choice = datetime.datetime.now(datetime.timezone.utc), None
+    for page in range(1, 6):
+        choice = pick(json.loads(fetch(API + str(page))), now, arch)
+        if choice:
+            break
+    if not choice:
+        sys.exit("get-bw: found no release that is at least 7 days old")
+    version, url, want = choice
+    data = fetch(url)
+    got = hashlib.sha256(data).hexdigest()
+    if got != want:
+        sys.exit(f"get-bw: checksum mismatch for {version}, nothing installed")
+    folder = os.path.expanduser("~/.local/bin")
+    os.makedirs(folder, exist_ok=True)
+    handle, temp = tempfile.mkstemp(prefix=".bw-", dir=folder)
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(zipfile.ZipFile(io.BytesIO(data)).read("bw"))
+        os.chmod(temp, 0o755)
+        with tempfile.TemporaryDirectory() as empty:
+            env = {"PATH": "/usr/bin", "HOME": empty, "BITWARDENCLI_APPDATA_DIR": empty}
+            says = subprocess.run([temp, "--version"], env=env, capture_output=True, text=True, timeout=60).stdout.strip()
+        if says != version:
+            sys.exit(f"get-bw: the download says it is {says!r}, not {version}; nothing installed")
+        os.replace(temp, os.path.join(folder, "bw"))
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+    print(f"Installed bw {version} in {folder}")
+
+
+if __name__ == "__main__":
+    main()

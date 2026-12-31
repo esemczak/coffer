@@ -82,7 +82,7 @@ An Omarchy app from the `omarchy-make-app` scaffold: C++ and Qt Quick, in `~/Wor
 
 ### Installing `bw`
 
-Arch's `bitwarden-cli` package depends on Node 22 and conflicts with the installed Node 26, so it is not used. Use the official standalone build through the AUR package `bitwarden-cli-bin`, found on `PATH` as `bw`. No version is pinned. At start the app checks that the private connection works; if not, it says so and stops. It never falls back to a network port.
+Arch's `bitwarden-cli` package depends on Node 22 and conflicts with the installed Node 26, so it is not used. `bin/get-bw` installs Bitwarden's own open-source build from their GitHub releases into `~/.local/bin`, after checking its checksum. It takes the newest release that is at least a week old; no version is pinned, and running it again updates. The owner chose this over the AUR package and over building from source. At start the app checks that the private connection works; if not, it says so and stops. It never falls back to a network port.
 
 ## Layout
 
