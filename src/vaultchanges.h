@@ -98,7 +98,9 @@ public:
     // Saved: the draft is now the saved item. It is still dirty() if the server
     // did not take all of it.
     // Conflict: ask about the differences, rebase() the draft, and save again,
-    // which may conflict again. With no differences there is nothing to ask.
+    // which may conflict again. With no differences there is nothing to ask,
+    // unless theirs has the re-prompt on and the draft hasn't: then ask for the
+    // master password before showing or taking anything of it.
     // Refused, Unknown: the draft is as it was.
     // Unknown for a new item: ask whether one of the candidates is it. If so,
     // compare() and rebase() the draft with that; if not, save it again.

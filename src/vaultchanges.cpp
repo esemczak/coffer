@@ -424,6 +424,8 @@ void VaultChanges::compare(const Op &op, bool unknown) {
             outcome.comparison = draft->compare(theirs);
             if (!outcome.comparison) {
                 outcome.message = tr("This item was changed elsewhere in a way that can't be compared with your changes, so nothing was saved.");
+            } else if (Item(theirs).reprompt() && !Item(draft->toJson()).reprompt()) {
+                // It wants the master password from now on, before anything of it comes into a form.
             } else if (outcome.comparison->differences().isEmpty()) {
                 // Nobody disagrees. If nothing is left to save, it was saved.
                 if (rebaseHeld(op, *outcome.comparison) && !draft->dirty()) {

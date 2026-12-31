@@ -97,6 +97,7 @@ Browser::Browser(VaultApi *api, Session *session, Settings *settings, QObject *p
     });
     m_editor.setFolders([this] { return m_vault.folders(); });
     m_editor.setSaver([this](Draft *draft, EditFlow::Done done) { m_flow.save(draft, std::move(done)); });
+    m_flow.setPasswordQuestion([this](const QString &id, auto answered) { m_actions.askPassword(id, std::move(answered)); });
     m_editor.setFolderPicker([this](const QString &heading, const QString &current, auto chosen) {
         m_picker.ask({heading, current, std::move(chosen)});
     });

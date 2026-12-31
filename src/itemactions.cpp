@@ -26,7 +26,7 @@ void ItemActions::open(const QString &id) {
     // Before the item is read again: a text or a question must not come to
     // stand for another item or field, not even while this runs.
     if (id != m_item.id()) {
-        if (asking() || !m_textKey.isEmpty()) {
+        if ((asking() && !(m_asked && m_asked->answered)) || !m_textKey.isEmpty()) {
             const QString why = tr("The item is no longer here.");
             dropText();
             endQuestion(why);
@@ -378,6 +378,13 @@ void ItemActions::withPassword(const QString &key, std::function<void()> then) {
     emit changed();
 }
 
+void ItemActions::askPassword(const QString &id, std::function<void(bool)> answered) {
+    emit takingKeyboard();
+    cancelAsking();
+    m_asked = Question{id, std::nullopt, {}, std::move(answered)};
+    emit changed();
+}
+
 void ItemActions::answer(const QString &password) {
     if (!m_asked || m_checking || password.isEmpty())
         return;
@@ -388,13 +395,17 @@ void ItemActions::answer(const QString &password) {
         if (!self || self->m_question != question)
             return;
         self->m_checking = false;
-        if (self->m_item.id() != self->m_asked->item) {
+        const auto answered = self->m_asked->answered;
+        const bool here = self->m_item.id() == self->m_asked->item;
+        if (!here && !answered) {
             self->cancelAsking();
         } else if (check == Session::Right) {
-            self->m_item.permit();
+            if (here)
+                self->m_item.permit();
             const auto then = self->m_asked->then;
+            self->m_asked->answered = {}; // it is told below, not that it was cancelled
             self->cancelAsking();
-            then();
+            answered ? answered(true) : then();
         } else {
             if (check == Session::Wrong)
                 self->m_terminal->denied();
@@ -407,10 +418,13 @@ void ItemActions::answer(const QString &password) {
 
 void ItemActions::cancelAsking() {
     ++m_question;
+    const auto answered = m_asked ? m_asked->answered : nullptr;
     m_asked.reset();
     m_askOver = m_checking = false;
     m_askMessage.clear();
     emit changed();
+    if (answered)
+        answered(false);
 }
 
 // Leaves the panel there with only the reason: somebody may be typing the

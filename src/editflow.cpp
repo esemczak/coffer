@@ -89,9 +89,10 @@ void EditFlow::settle(const VaultChanges::Outcome &outcome, bool again) {
     case VaultChanges::Saved: {
         const QPointer<EditFlow> self(this);
         m_doubt.reset();
-        emit saved(outcome.id, m_wasNew);
+        if (outcome.message.isEmpty() || m_wasNew)
+            emit saved(outcome.id, m_wasNew);
         if (self)
-            finish(true, {});
+            finish(true, outcome.message);
         break;
     }
     case VaultChanges::Conflict:
@@ -114,7 +115,7 @@ void EditFlow::settle(const VaultChanges::Outcome &outcome, bool again) {
     }
 }
 
-void EditFlow::merge(const std::optional<Draft::Comparison> &comparison, const QString &message) {
+void EditFlow::merge(const std::optional<Draft::Comparison> &comparison, const QString &message, bool allowed) {
     const QString kept = tr("Your changes are kept here, unsaved.");
     if (!comparison) {
         finish(false, message);
@@ -123,6 +124,23 @@ void EditFlow::merge(const std::optional<Draft::Comparison> &comparison, const Q
     // Shared, archived or in the trash since: no answer could be saved.
     if (const QString why = Editor::whyNot(Item(comparison->theirs())); !why.isEmpty()) {
         finish(false, tr("This item was changed elsewhere since you opened it.") + ' ' + why + ' ' + kept);
+        return;
+    }
+    // Asked for before the form, but this version wants it only now.
+    if (Item(comparison->theirs()).reprompt() && !Item(m_draft->toJson()).reprompt() && !allowed) {
+        m_asking = true;
+        m_passwordQuestion(Item(comparison->theirs()).id(),
+                           [self = QPointer<EditFlow>(this), save = m_saves, comparison, message, kept](bool right) {
+            if (!self || self->m_saves != save || !self->m_draft)
+                return;
+            self->m_asking = false;
+            if (right)
+                self->merge(comparison, message, true);
+            else
+                self->finish(false, tr("This item was changed elsewhere, and asks for your master password now. "
+                                       "Without it nothing was shown or saved.") + ' ' + kept);
+        });
+        emit changed();
         return;
     }
     if (comparison->differences().isEmpty()) {
@@ -161,8 +179,11 @@ void EditFlow::rebase(const Draft::Comparison &comparison, const QStringList &ke
     m_doubt.reset(); // it is an edit of that item now
     if (const QString why = Editor::whyNot(Item(m_draft->toJson())); !why.isEmpty())
         finish(false, why + ' ' + tr("Your changes are kept here, unsaved."));
-    else
+    else if (m_draft->dirty())
         send();
+    else // what is there is what this would send: an earlier save, or theirs was taken
+        settle({VaultChanges::Saved, comparison.differences().isEmpty() ? QString() : tr("Nothing of yours was left to save."),
+                Item(m_draft->toJson()).id()}, false);
 }
 
 // A new item whose save had no answer.

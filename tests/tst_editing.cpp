@@ -548,6 +548,143 @@ private slots:
         QVERIFY(editor()->dirty());
     }
 
+    // The other version asks for the master password
+
+    void conflictAsksThePasswordFirst() {
+        openDemo();
+        edit(github);
+        put("login.username", "mine-user");
+        QVERIFY(anywhere("Rotate the deploy key")); // no secret yet
+        QJsonObject theirs = signedIn("their-user", "their-pass");
+        theirs["reprompt"] = 1;
+        theirs["notes"] = "their-notes";
+        server()->changeElsewhere(github, theirs);
+        command(":w");
+        QVERIFY(browser()->asking() && !shown("conflict"));
+        QVERIFY(!anywhere("their-pass") && !anywhere("their-notes"));
+        QCOMPARE(draft("notes").contains("their-notes"), false);
+
+        type("wrong");
+        press(Qt::Key_Return);
+        done();
+        QVERIFY(browser()->asking() && !shown("conflict"));
+        press(Qt::Key_Escape); // cancelled: nothing shown, merged or saved
+        done();
+        QVERIFY(!browser()->asking() && !shown("conflict"));
+        QVERIFY(editor()->isOpen() && editor()->dirty() && !editor()->saving());
+        QVERIFY2(text("formProblem").contains("master password"), qPrintable(text("formProblem")));
+        QCOMPARE(draft("login.username"), QString("mine-user"));
+        QVERIFY(draft("notes").contains("Rotate the deploy key"));
+        QCOMPARE(loginOnServer(github, "username"), QString("their-user"));
+        QVERIFY(!anywhere("their-pass") && !anywhere("their-notes"));
+
+        command(":w"); // asks again
+        QVERIFY(browser()->asking());
+        type("invented");
+        press(Qt::Key_Return);
+        done();
+        QVERIFY(!browser()->asking() && shown("conflict"));
+        QVERIFY(!anywhere("their-pass") && !anywhere("their-notes"));
+        click("keepMine");
+        done();
+        QCOMPARE(loginOnServer(github, "username"), QString("mine-user"));
+        QCOMPARE(onServer(github)["reprompt"].toInt(), 1);
+        QVERIFY(editor()->isOpen() && !editor()->dirty());
+        QVERIFY(!anywhere("their-notes") && !anywhere("Rotate the deploy key") && !anywhere("Platform"));
+        reach("fields.1.value");
+        QTest::qWait(10);
+        QVERIFY(!anywhere("Platform"));
+        type("gr");
+        QVERIFY(anywhere("Platform"));
+    }
+
+    void mergeWithoutDifferencesAsksThePasswordToo() {
+        openDemo();
+        edit(github);
+        put("name", "Mine");
+        server()->changeElsewhere(github, {{"reprompt", 1}, {"notes", "their-notes"}});
+        command(":w");
+        QVERIFY(browser()->asking());
+        QVERIFY(!anywhere("their-notes") && !draft("notes").contains("their-notes"));
+        press(Qt::Key_Escape);
+        done();
+        QVERIFY(editor()->dirty() && !draft("notes").contains("their-notes") && !anywhere("their-notes"));
+        QCOMPARE(onServer(github)["name"].toString(), QString("GitHub"));
+
+        command(":wq");
+        type("invented");
+        QVERIFY(browser()->asking());
+        press(Qt::Key_Return);
+        done();
+        QVERIFY(!editor()->isOpen() && !shown("conflict"));
+        QCOMPARE(onServer(github)["name"].toString(), QString("Mine"));
+        QCOMPARE(onServer(github)["notes"].toString(), QString("their-notes"));
+
+        // With the form left open its secrets are dots.
+        server()->changeElsewhere(vpn, {{"reprompt", 1}, {"notes", "vpn-notes"}});
+        select(vpn);
+        type("i"); // read again, so it is known before the form opens
+        done();
+        QVERIFY(!editor()->isOpen() && !anywhere("vpn-notes"));
+    }
+
+    void candidateAsksThePasswordFirst() {
+        openDemo();
+        makeDoubt();
+        QVERIFY(shown("questionPanel"));
+        press(Qt::Key_Return);
+        done();
+        QString made;
+        for (const QString &one : browser()->items()->keys())
+            if (browser()->vault()->item(one)->name() == "Brand new")
+                made = one;
+        QVERIFY(!made.isEmpty());
+        server()->changeElsewhere(made, {{"reprompt", 1}, {"notes", "their-notes"}});
+        const auto items = namesOnServer("items").size();
+        command(":w");
+        answer("somebody");
+        QVERIFY(browser()->asking() && !anywhere("their-notes"));
+        press(Qt::Key_Escape);
+        done();
+        QVERIFY(editor()->dirty() && editor()->draft()->isNew() && !editor()->saving());
+        QVERIFY(text("formProblem").contains("master password"));
+        QVERIFY(!anywhere("their-notes") && draft("notes").isEmpty());
+
+        command(":w");
+        answer("somebody");
+        type("invented");
+        press(Qt::Key_Return);
+        done();
+        if (shown("conflict")) {
+            QVERIFY(!anywhere("their-notes"));
+            click("takeTheirs");
+            done();
+        }
+        QVERIFY(editor()->isOpen() && !editor()->dirty() && !editor()->draft()->isNew());
+        QVERIFY(!anywhere("their-notes"));
+        QCOMPARE(onServer(made)["notes"].toString(), QString("their-notes"));
+        QCOMPARE(namesOnServer("items").size(), items);
+    }
+
+    void lockingEndsThePasswordQuestion() {
+        openDemo();
+        edit(github);
+        put("name", "Mine-name");
+        server()->changeElsewhere(github, {{"reprompt", 1}, {"notes", "their-notes"}});
+        command(":w");
+        QVERIFY(browser()->asking());
+        type("invented");
+        press(Qt::Key_Return); // and the answer comes too late
+        m_backend->lock();
+        QTest::qWait(30);
+        QVERIFY(!browser()->asking() && !editor()->busy() && !shown("conflict"));
+        for (const char *text : {"their-notes", "Mine-name", "GitHub", "invented"})
+            QVERIFY2(!anywhere(text), text);
+        unlockDemo();
+        QVERIFY(!browser()->asking() && !editor()->busy());
+        QCOMPARE(onServer(github)["name"].toString(), QString("GitHub"));
+    }
+
     // Locking
 
     void lockingClosesEverything() {

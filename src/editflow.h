@@ -24,6 +24,11 @@ public:
     // All three must outlive this.
     EditFlow(Vault *vault, ChoiceBox *questions, Conflict *conflict, QObject *parent = nullptr);
 
+    // Asks for the master password for this item's id, and tells whether it was
+    // right. Must be set before anything is saved.
+    using PasswordQuestion = std::function<void(const QString &, std::function<void(bool)>)>;
+    void setPasswordQuestion(PasswordQuestion question) { m_passwordQuestion = std::move(question); }
+
     // Reads the item, and then ready() or said() follows, unless it is given
     // up first. Again for the same item while it is read, that goes on.
     void open(const QString &id, const QString &field);
@@ -59,7 +64,7 @@ private:
     void send();
     VaultChanges::Report report(bool again);
     void settle(const VaultChanges::Outcome &outcome, bool again);
-    void merge(const std::optional<Draft::Comparison> &comparison, const QString &message);
+    void merge(const std::optional<Draft::Comparison> &comparison, const QString &message, bool allowed = false);
     void rebase(const Draft::Comparison &comparison, const QStringList &keepMine);
     void askWhich(const QStringList &candidates);
     void isThisOne(const QString &id);
@@ -68,6 +73,7 @@ private:
     Vault *const m_vault;
     ChoiceBox *const m_questions;
     Conflict *const m_conflict;
+    PasswordQuestion m_passwordQuestion;
 
     int m_reads = 0, m_saves = 0; // raised by each, so a late answer finds none
     std::optional<Reading> m_reading;

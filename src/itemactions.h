@@ -57,6 +57,10 @@ public:
     // Does it at once, or after the question if the open item still asks one.
     void afterPassword(std::function<void()> then) { withPassword({}, std::move(then)); }
 
+    // Always asks, and not about the open item: for another version of `id`, or
+    // for an item in a form. Tells once whether the right one was given.
+    void askPassword(const QString &id, std::function<void(bool)> answered);
+
     // The panel for the master password is there: with a question or, once that
     // is over, with why, until somebody closes it.
     bool asking() const { return m_asked || m_askOver; }
@@ -81,6 +85,7 @@ private:
         QString item;
         std::optional<Item::Field> field;
         std::function<void()> then; // what the master password is wanted for
+        std::function<void(bool)> answered = {}; // in place of `then`, from askPassword()
     };
 
     bool isAnother(const Item::Field &before, bool sameWebsite = false) const;

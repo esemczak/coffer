@@ -311,6 +311,8 @@ void Editor::saved(bool worked, const QString &message, bool merged) {
     }
     m_after.clear();
     m_saving = false;
+    if (worked && Item(m_draft->toJson()).reprompt() && !m_reprompt)
+        merged = true; // its notes and custom values are secrets now
     if (worked && merged)
         m_leftOut.clear(); // these are not wanted back
     // Before anything is drawn by what was known of the old rows.
@@ -343,6 +345,7 @@ void Editor::rebased() {
     endCommand();
     m_commands.setText({});
     m_revealed = false;
+    m_reprompt = Item(m_draft->toJson()).reprompt();
     m_custom.fill({true, {}}, m_draft->value(customs).toInt());
     m_ownSites = sitesNow();
     m_added.fill(false, m_draft->value(sites).toInt());
