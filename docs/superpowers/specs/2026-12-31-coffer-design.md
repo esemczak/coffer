@@ -171,7 +171,7 @@ Rules:
 - Hidden secrets always show 12 dots, so their length stays private.
 - Locking takes effect at once. The effect plays over noise, never over real contents, and is skipped when the screen locks or the computer sleeps.
 - Errors, conflicts, questions and labels use plain words. Jokes live only in the terminal and the full-screen effects.
-- Nothing animates at rest, apart from the text cursor, the countdown of a revealed one-time code, once a second, and the lock screen's background, which comes to rest 30 seconds after the last key or mouse move. In a window that is hidden or not active none of these run. A revealed code is taken away then, and asked for anew on return.
+- Nothing animates at rest, apart from the text cursor, the countdown of a revealed one-time code, once a second, and the lock screen's background, which comes to rest 30 seconds after the last key or mouse move. In a window that is not active only the code goes on: it stays readable, counts down and is renewed, so it can be typed into the window beside it. In a hidden or minimised one nothing runs; the code is taken away, and asked for anew on return.
 
 ## Editing and saving
 

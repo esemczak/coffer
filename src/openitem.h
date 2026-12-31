@@ -61,10 +61,10 @@ public:
     // One just asked for, to show without asking again; empty if none came.
     void takeCode(const QString &code);
 
-    // Whether anybody can be looking. Without, no code is kept: it would have to
-    // be renewed again and again. Back again, it is asked for at once.
-    void setWatched(bool watched);
-    bool watched() const { return m_watched; }
+    // Whether the window can be seen. If not, no code is kept: it would have to
+    // be renewed again and again. Back in sight, it is asked for at once.
+    void setInSight(bool inSight);
+    bool inSight() const { return m_inSight; }
 
     // For tests: milliseconds since 1970.
     void setClock(std::function<qint64()> clock) { m_clock = std::move(clock); }
@@ -96,7 +96,7 @@ private:
     QString m_id;
     bool m_permitted = false;
     bool m_revealed = false;
-    bool m_watched = true;
+    bool m_inSight = true;
     QString m_peeked;
     int m_opened = 0;  // raised by open() of another item
     int m_cleared = 0; // raised by clear()

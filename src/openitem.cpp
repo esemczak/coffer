@@ -84,10 +84,10 @@ void OpenItem::peek(const QString &key) {
     update();
 }
 
-void OpenItem::setWatched(bool watched) {
-    if (m_watched == watched)
+void OpenItem::setInSight(bool inSight) {
+    if (m_inSight == inSight)
         return;
-    m_watched = watched;
+    m_inSight = inSight;
     update();
 }
 
@@ -183,7 +183,7 @@ void OpenItem::requestCode(int tries, std::function<void(const QString &)> done)
 // Has a code while one shows and somebody may see it, and none otherwise.
 void OpenItem::updateCode() {
     const auto field = this->field("login.totp");
-    if (!field || !isShown(*field) || !m_watched) {
+    if (!field || !isShown(*field) || !m_inSight) {
         m_code.clear();
         m_ticker.stop();
         setCodeLeft(0);

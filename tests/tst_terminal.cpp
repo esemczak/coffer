@@ -737,11 +737,71 @@ private slots:
         QVERIFY2(running().isEmpty(), qPrintable(running().join('|')));
     }
 
-    // A code can't be kept up to date then, so it goes until somebody is back.
-    void codeRestsWhenNobodyLooks_data() { restsWhenNobodyLooks_data(); }
+    // Read here and typed into the window beside it: it stays, and stays right.
+    void codeStaysBesideAnotherWindow_data() {
+        QTest::addColumn<bool>("inText");
+        QTest::newRow("in the row") << false;
+        QTest::newRow("in its text") << true;
+    }
 
-    void codeRestsWhenNobodyLooks() {
-        QFETCH(bool, hidden);
+    void codeStaysBesideAnotherWindow() {
+        QFETCH(bool, inText);
+        openVault();
+        m_now += 30'000 - 1030; // so the next second is near
+        browser()->item()->setClock([this] { return m_now; });
+        selectField("alpha", "login.totp");
+        type(inText ? "\r" : "gr");
+        settle();
+        QTest::qWait(2 * moment); // for the item's own line
+        const auto seen = [&] {
+            if (!inText)
+                return value("login.totp");
+            for (auto *one : everything())
+                if (const auto *field = qobject_cast<VimField *>(one); field && !field->text().isEmpty())
+                    return field->text();
+            return QString();
+        };
+        QCOMPARE(seen(), Fake::code);
+        QCOMPARE(browser()->item()->codeLeft(), 2);
+        leave(false);
+        QCOMPARE(seen(), Fake::code);
+        QCOMPARE(browser()->item()->codeLeft(), 2);
+        QVERIFY2(running() == QStringList{"QTimer in OpenItem"}, qPrintable(running().join('|')));
+        m_settings->setEffects(true); // which are for the active window only
+        m_now += 1000;
+        QTRY_COMPARE(browser()->item()->codeLeft(), 1);
+        QCOMPARE(seen(), Fake::code);
+        QCOMPARE(calls("/object/totp/alpha"), 1);
+        api().reply("GET /object/totp/alpha", {ApiReply::Ok, QJsonObject{{"data", "777888"}}, {}});
+        m_now += 30;
+        QTRY_COMPARE(seen(), QString("777888"));
+        QCOMPARE(browser()->item()->codeLeft(), 30);
+        QCOMPARE(calls("/object/totp/alpha"), 2);
+        QVERIFY2(running() == QStringList{"QTimer in OpenItem"}, qPrintable(running().join('|')));
+        comeBack();
+        settle();
+        QCOMPARE(seen(), QString("777888"));
+        QCOMPARE(calls("/object/totp/alpha"), 2); // it was right already
+    }
+
+    // Out of sight nobody reads it, so it goes until the window is back.
+    void codeRestsOutOfSight_data() {
+        QTest::addColumn<bool>("minimised");
+        QTest::newRow("hidden") << false;
+        QTest::newRow("minimised") << true;
+    }
+
+    void codeRestsOutOfSight() {
+        QFETCH(bool, minimised);
+        const auto leave = [&] {
+            if (minimised)
+                m_window->showMinimized();
+            this->leave(!minimised);
+        };
+        const auto comeBack = [&] {
+            m_window->showNormal();
+            this->comeBack();
+        };
         openVault();
         browser()->item()->setClock([this] { return m_now; });
         selectField("alpha", "login.totp");
@@ -750,7 +810,7 @@ private slots:
         QCOMPARE(value("login.totp"), Fake::code);
         QCOMPARE(browser()->item()->codeLeft(), 30);
         QCOMPARE(running().size(), 1); // its clock, which this test must be able to see
-        leave(hidden);
+        leave();
         QVERIFY2(running().isEmpty(), qPrintable(running().join('|')));
         QCOMPARE(browser()->item()->codeLeft(), 0);
         QVERIFY(!anywhere(Fake::code));
@@ -771,7 +831,7 @@ private slots:
         // One that was on its way comes to nobody.
         api().hold = true;
         type("grgr");
-        leave(hidden);
+        leave();
         api().release();
         settle();
         QVERIFY(!anywhere("777888"));
@@ -782,14 +842,14 @@ private slots:
     }
 
     // The same with the keyboard in its text.
-    void codeTextRestsWhenNobodyLooks() {
+    void codeTextRestsOutOfSight() {
         openVault();
         browser()->item()->setClock([this] { return m_now; });
         selectField("alpha", "login.totp");
         press(Qt::Key_Return);
         settle();
         QVERIFY(anywhere(Fake::code));
-        leave(false);
+        leave(true);
         QVERIFY(!anywhere(Fake::code));
         QVERIFY2(running().filter("OpenItem").isEmpty(), qPrintable(running().join('|')));
         api().reply("GET /object/totp/alpha", {ApiReply::Ok, QJsonObject{{"data", "777888"}}, {}});

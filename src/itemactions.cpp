@@ -94,7 +94,7 @@ void ItemActions::updateText() {
         const QString text = textOf(*field);
         // A code is gone for a moment when the next is due. The last one stays
         // for that long, but not while nobody is there to see it change.
-        if (text != m_text->text() && !(code && m_item.code().isEmpty() && m_item.watched()))
+        if (text != m_text->text() && !(code && m_item.code().isEmpty() && m_item.inSight()))
             m_text->open(text, OpenItem::hasLines(*field), true);
     }
     emit changed();

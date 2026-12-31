@@ -30,10 +30,12 @@ ApplicationWindow {
         lockEffect.stop() // and nobody watches an effect
     }
 
+    // Also without the keyboard: a one-time code may be read here and typed
+    // into the window beside this one.
     Binding {
         target: backend.browser
-        property: "watched"
-        value: win.active && win.visible
+        property: "inSight"
+        value: win.visible && win.visibility !== Window.Minimized
     }
 
     // Out of sight at once; the rest takes a moment, and ends the app. The
