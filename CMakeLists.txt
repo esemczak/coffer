@@ -42,6 +42,7 @@ coffer_test(app RESOURCES)
 coffer_test(bwclient)
 coffer_test(bwprocess)
 coffer_test(httpframe)
+coffer_test(vault)
 
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.
