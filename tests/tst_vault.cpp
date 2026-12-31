@@ -666,6 +666,11 @@ private slots:
                  QString("Visa, *1234"));
         QCOMPARE(subtitle(Item::Card, {{"card", QJsonObject{{"number", "4000000000001234"}}}}), QString("*1234"));
         QCOMPARE(subtitle(Item::Card, {{"card", QJsonObject{{"brand", "Visa"}, {"number", "123"}}}}), QString("Visa"));
+        // The number is a secret, and these digits are part of it.
+        QCOMPARE(subtitle(Item::Card, {{"reprompt", 1}, {"card", QJsonObject{{"brand", "Visa"}, {"number", "4000000000001234"}}}}),
+                 QString("Visa"));
+        QCOMPARE(subtitle(Item::Card, {{"reprompt", 1}, {"card", QJsonObject{{"number", "4000000000001234"}}}}), QString());
+        QCOMPARE(subtitle(Item::Login, {{"reprompt", 1}, {"login", QJsonObject{{"username", "sam"}}}}), QString("sam"));
         QCOMPARE(subtitle(Item::Identity, {{"identity", QJsonObject{{"title", "Dr"}, {"firstName", "Ada"},
                                                                     {"middleName", QJsonValue::Null}, {"lastName", "Test"}}}}),
                  QString("Dr Ada Test"));

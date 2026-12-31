@@ -369,6 +369,25 @@ private slots:
         QVERIFY(browser()->asking());
     }
 
+    // Part of a secret is one too, and nobody was asked for the password yet.
+    void repromptCardKeepsItsDigits() {
+        QJsonArray items = Fake::items();
+        items << Fake::thing(3, "vaultcard", "Guarded card",
+                             {{"reprompt", 1}, {"card", QJsonObject{{"brand", "Visa"}, {"number", "4000123412347766"}, {"code", "654"}}}});
+        serve(items);
+        openVault();
+        QVERIFY(anywhere("*2222")); // of the one that asks for none
+        select("vaultcard");
+        settle();
+        QVERIFY(anywhere("Visa"));
+        QVERIFY(!anywhere("7766"));
+        type("gr");
+        answer(Fake::masterPassword);
+        QCOMPARE(value("card.number"), QString("4000123412347766"));
+        type("gr");
+        QVERIFY(!anywhere("7766"));
+    }
+
     void repromptPasswordLeavesNoTrace() {
         QAccessible::setActive(true);
         const auto old = QAccessible::installUpdateHandler(hear);

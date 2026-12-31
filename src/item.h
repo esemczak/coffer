@@ -33,7 +33,7 @@ public:
     QString id() const { return m_id; }
     QString name() const { return m_name; }
     QString folderId() const { return m_folderId; }
-    QString subtitle() const;
+    QString subtitle() const; // nothing that the re-prompt guards
     int type() const { return m_type; } // may be one that Type lacks
 
     bool favourite() const { return m_favourite; }

@@ -127,7 +127,8 @@ QString Item::subtitle() const {
     case SecureNote:
         return tr("Secure note");
     case Card: {
-        const QString digits = lastFourDigits(own["number"].toString());
+        // Part of a secret, which the master password is asked for first.
+        const QString digits = m_reprompt ? QString() : lastFourDigits(own["number"].toString());
         return joined({own["brand"].toString(), digits.isEmpty() ? QString() : '*' + digits}, ", ");
     }
     case Identity:
