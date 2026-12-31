@@ -1,4 +1,4 @@
-// coffer — one line on what it does.
+// Coffer: Bitwarden vault, driven from the keyboard.
 
 #include <QGuiApplication>
 #include <QIcon>

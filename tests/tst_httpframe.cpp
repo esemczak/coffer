@@ -98,14 +98,49 @@ private slots:
         QVERIFY(!parser.broken());
     }
 
+    void keepsPartOfASecondReply() {
+        HttpFrame::Parser parser;
+        const qsizetype half = lengthReply.size() / 2;
+        parser.feed(chunkedReply + lengthReply.left(half));
+        const auto first = parser.take();
+        QVERIFY(first);
+        QCOMPARE(first->body, QByteArray("{\"success\":true}"));
+        QVERIFY(!parser.take());
+        QVERIFY(!parser.idle());
+        parser.feed(lengthReply.mid(half));
+        const auto second = parser.take();
+        QVERIFY(second);
+        QCOMPARE(second->body, QByteArray("{\"success\":true}"));
+        QVERIFY(parser.idle());
+    }
+
+    void idleOnlyBetweenReplies() {
+        HttpFrame::Parser parser;
+        QVERIFY(parser.idle());
+        parser.feed("H");
+        QVERIFY(!parser.idle());
+        parser.feed(lengthReply.mid(1));
+        QVERIFY(!parser.idle()); // not taken yet
+        QVERIFY(parser.take());
+        QVERIFY(parser.idle());
+        // An interim reply promises a real one.
+        parser.feed("HTTP/1.1 100 Continue\r\n\r\n");
+        QVERIFY(!parser.idle());
+        parser.feed(lengthReply);
+        QVERIFY(parser.take());
+        QVERIFY(parser.idle());
+        parser.feed("nonsense\r\n");
+        QVERIFY(!parser.idle());
+    }
+
     void parsesRepliesWithoutBody() {
-        // A 204 has no body whatever it says; a reply that announces none has none.
+        // A 204 or 304 has no body whatever it says, and needs no length.
         HttpFrame::Parser parser;
         parser.feed("HTTP/1.1 204 No Content\r\nContent-Length: 5\r\n\r\n"
-                    "HTTP/1.1 200 OK\r\n\r\n"
+                    "HTTP/1.1 304 Not Modified\r\n\r\n"
                     "HTTP/1.1 100 Continue\r\n\r\n"
                     "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
-        for (const int status : {204, 200, 200}) {
+        for (const int status : {204, 304, 200}) {
             const auto reply = parser.take();
             QVERIFY(reply);
             QCOMPARE(reply->status, status);
@@ -138,6 +173,14 @@ private slots:
         QTest::newRow("empty length") << ok + "Content-Length:\r\n\r\n";
         QTest::newRow("overflowing length") << ok + "Content-Length: 99999999999999999999\r\n\r\n";
         QTest::newRow("two lengths") << ok + "Content-Length: 1\r\nContent-Length: 2\r\n\r\n";
+        QTest::newRow("no length") << ok + "\r\n";
+        QTest::newRow("no length on an error") << QByteArray("HTTP/1.1 400 Bad Request\r\n\r\n");
+        QTest::newRow("unsupported encoding") << ok + "Transfer-Encoding: gzip\r\n\r\n";
+        QTest::newRow("two encodings") << ok + "Transfer-Encoding: gzip, chunked\r\n\r\n";
+        QTest::newRow("encoding, then length") << ok + "Transfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n";
+        QTest::newRow("length, then encoding") << ok + "Content-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n";
+        QTest::newRow("space before colon") << ok + "Content-Length : 2\r\n\r\n";
+        QTest::newRow("tab before colon") << ok + "Content-Length\t: 2\r\n\r\n";
         QTest::newRow("bad chunk size") << chunked + "zz\r\n";
         QTest::newRow("negative chunk size") << chunked + "-1\r\n";
         QTest::newRow("chunk longer than its size") << chunked + "1\r\nab\r\n";

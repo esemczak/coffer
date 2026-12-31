@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Coffer
-Comment=One line on what it does
-Exec=coffer %f
+Comment=Bitwarden vault, driven from the keyboard
+Exec=coffer
 Icon=coffer
 Terminal=false
 Categories=Utility;

@@ -143,6 +143,10 @@ void Parser::readHeader(const QByteArray &line) {
         return;
     }
     const QByteArray name = line.left(colon).toLower();
+    if (name.contains(' ') || name.contains('\t')) {
+        m_state = State::Broken;
+        return;
+    }
     const QByteArray value = line.mid(colon + 1).trimmed();
     if (name == "content-length") {
         const qint64 length = number(value, 10);
@@ -150,13 +154,19 @@ void Parser::readHeader(const QByteArray &line) {
             m_state = State::Broken;
         m_length = length;
     } else if (name == "transfer-encoding") {
-        m_chunked = value.toLower().endsWith("chunked");
+        if (m_chunked || value.toLower() != "chunked")
+            m_state = State::Broken;
+        m_chunked = true;
     }
 }
 
 void Parser::endHeaders() {
-    // An interim reply is followed by the real one, which answers the request.
-    if (m_reply.status < 200) {
+    if (m_chunked && m_length >= 0) {
+        // Two answers to where the body ends.
+        m_state = State::Broken;
+    } else if (m_reply.status < 200) {
+        // An interim reply is followed by the real one, which answers the request.
+        m_interim = true;
         m_state = State::Status;
     } else if (m_reply.status == 204 || m_reply.status == 304) {
         finish();
@@ -165,16 +175,19 @@ void Parser::endHeaders() {
     } else if (m_length > 0) {
         m_remaining = m_length;
         m_state = State::Body;
-    } else {
-        // Without a length the connection would have to close to end the body,
-        // and this one stays open: there is none.
+    } else if (m_length == 0) {
         finish();
+    } else {
+        // Without a length only closing the connection would end the body, and
+        // this one stays open.
+        m_state = State::Broken;
     }
 }
 
 void Parser::finish() {
     m_replies.enqueue(m_reply);
     m_reply = {};
+    m_interim = false;
     m_state = State::Status;
 }
 

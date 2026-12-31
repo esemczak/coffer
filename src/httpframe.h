@@ -27,6 +27,10 @@ public:
     // The stream made no sense, so where the next reply starts is unknown: only
     // a new connection helps.
     bool broken() const { return m_state == State::Broken; }
+    // Between replies: nothing half read, nothing waiting to be taken.
+    bool idle() const {
+        return m_state == State::Status && m_buffer.isEmpty() && !m_interim && m_replies.isEmpty();
+    }
 
 private:
     enum class State { Status, Header, Body, ChunkSize, ChunkData, ChunkEnd, Trailer, Broken };
@@ -47,6 +51,7 @@ private:
     qint64 m_length = -1;  // Content-Length, or -1 without one
     qint64 m_remaining = 0; // bytes left of the body or the chunk
     bool m_chunked = false;
+    bool m_interim = false; // a 1xx came, and the real reply has not
     QQueue<Reply> m_replies;
 };
 

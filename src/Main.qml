@@ -7,7 +7,7 @@ ApplicationWindow {
     id: win
     width: 960
     height: 680
-    minimumWidth: 640
+    minimumWidth: 360
     minimumHeight: 460
     visible: true
     title: "Coffer"
