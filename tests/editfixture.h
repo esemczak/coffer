@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QStyleHints>
+
 #include "browsefixture.h"
 #include "demoengine.h"
 #include "editor.h"
@@ -23,6 +25,7 @@ protected:
     void startEditing() {
         start();
         m_settings->setEditingEnabled(true);
+        QGuiApplication::styleHints()->setMouseDoubleClickInterval(20); // so a box is not waited for long
     }
     void stopEditing() {
         m_qml.reset();
@@ -47,6 +50,13 @@ protected:
     DemoVault *server() { return m_demo->vault(); }
     VaultChanges *changes() { return browser()->vault()->changes(); }
     Editor *editor() { return browser()->editor(); }
+
+    // Once the panels that are open take clicks.
+    void click(const QString &name) {
+        for (const char *panel : {"questionPanel", "conflict", "namePanel", "picker", "settingsPanel"})
+            QTRY_VERIFY(!item(panel)->property("settling").toBool());
+        BrowseFixture::click(name);
+    }
 
     // Until nothing runs any more.
     void done() {

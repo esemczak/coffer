@@ -72,7 +72,7 @@ void TerminalLog::reached(const QString &itemId) {
 
 void TerminalLog::tellReached() {
     if (std::exchange(m_placeDue, false) && m_place != m_vault->filter())
-        placeOpened();
+        tellPlace();
     if (!m_due)
         return;
     m_due = false;
@@ -82,7 +82,17 @@ void TerminalLog::tellReached() {
         say(tr("target acquired: %1").arg(name), Bright);
 }
 
+void TerminalLog::dropItem() {
+    if (std::exchange(m_due, false))
+        m_reached.clear();
+}
+
 void TerminalLog::placeOpened() {
+    dropItem();
+    tellPlace();
+}
+
+void TerminalLog::tellPlace() {
     const Filter filter = m_vault->filter();
     m_place = filter;
     m_placeDue = false;
@@ -93,6 +103,7 @@ void TerminalLog::placeOpened() {
 }
 
 void TerminalLog::placeReached() {
+    dropItem();
     m_placeDue = true;
     m_reaching.start();
 }

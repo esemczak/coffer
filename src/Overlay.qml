@@ -10,6 +10,20 @@ Item {
     readonly property real roomForContent: height - 32 - 32 - title.height - inside.spacing
     signal dismissed()
 
+    // The clicks of the burst that opened this were not meant for what came to
+    // be under them. So none counts before they have been over for a moment.
+    readonly property bool settling: burst.running
+    function meant() {
+        if (settling)
+            burst.restart()
+        return !settling
+    }
+    onVisibleChanged: visible ? burst.restart() : burst.stop()
+    Timer {
+        id: burst
+        interval: Application.styleHints.mouseDoubleClickInterval
+    }
+
     Rectangle {
         anchors.fill: parent
         color: theme.background
@@ -18,8 +32,7 @@ Item {
     MouseArea {
         anchors.fill: parent
         hoverEnabled: true
-        onClicked: overlay.dismissed()
-        onDoubleClicked: {} // the first click opened this, and was not meant for it
+        onClicked: if (overlay.meant()) overlay.dismissed()
         onWheel: wheel => wheel.accepted = true
     }
     Rectangle {

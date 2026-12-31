@@ -21,6 +21,7 @@ Overlay {
         property string label
         property string value
         property bool able: true
+        objectName: "generatorLine" + number
         width: parent.width
         height: 28
         Accessible.role: Accessible.ListItem
@@ -45,7 +46,7 @@ Overlay {
         }
         MouseArea { // unlike a TapHandler, keeps the click from the panes
             anchors.fill: parent
-            onClicked: panel.generator.click(line.number)
+            onClicked: if (panel.meant()) panel.generator.click(line.number)
         }
     }
 
@@ -67,7 +68,7 @@ Overlay {
             objectName: "generatorShow"
             anchors.right: parent.right
             text: panel.generator.shown ? qsTr("hide") : qsTr("show")
-            onClicked: panel.generator.toggleShown()
+            onClicked: if (panel.meant()) panel.generator.toggleShown()
         }
     }
     Column {
@@ -86,7 +87,7 @@ Overlay {
                     font.pixelSize: 14
                     text: "‹"
                     Accessible.name: qsTr("Shorter")
-                    onClicked: panel.generator.changeLength(-1)
+                    onClicked: if (panel.meant()) panel.generator.changeLength(-1)
                 }
                 Mono {
                     height: 28
@@ -101,7 +102,7 @@ Overlay {
                     font.pixelSize: 14
                     text: "›"
                     Accessible.name: qsTr("Longer")
-                    onClicked: panel.generator.changeLength(1)
+                    onClicked: if (panel.meant()) panel.generator.changeLength(1)
                 }
             }
         }

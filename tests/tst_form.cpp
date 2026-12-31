@@ -1,6 +1,9 @@
 #include <QInputMethodEvent>
 
 #include "browsefixture.h"
+
+#include <QStyleHints>
+
 #include "editor.h"
 
 namespace {
@@ -75,6 +78,23 @@ private:
         const auto *rows = editor()->rows();
         return rows->index(rows->rowOf(key)).data(rows->roleNames().key("value")).toString();
     }
+    // As by hand: what the first click opened is there for the next.
+    void quickClicks(const QList<QPoint> &places, int gap = 60) {
+        QTest::lastMouseTimestamp += 5000;
+        for (const QPoint &at : places) {
+            QElapsedTimer time;
+            time.start();
+            for (const bool down : {true, false})
+                qt_handleMouseEvent(m_window, at, m_window->mapToGlobal(at), down ? Qt::LeftButton : Qt::NoButton,
+                                    Qt::LeftButton, down ? QEvent::MouseButtonPress : QEvent::MouseButtonRelease, {},
+                                    QTest::lastMouseTimestamp += down ? gap - 20 : 20);
+            settle();
+            QTest::qWait(int(qMax<qint64>(0, gap - time.elapsed())));
+        }
+        QTest::lastMouseTimestamp += 5000;
+    }
+    // A box takes no click before this.
+    void waitFor(const QString &box) { QTRY_VERIFY(!item(box)->property("settling").toBool()); }
     bool typesHere() {
         auto *field = find(m_window->contentItem(), "formText");
         return field && field->hasActiveFocus();
@@ -91,6 +111,7 @@ private:
     void answerChoice(int row) {
         QVERIFY(shown("choicePanel"));
         QTRY_VERIFY(exists("choice" + QString::number(row))); // it is made with the next frame
+        waitFor("choicePanel");
         click("choice" + QString::number(row));
         settle();
     }
@@ -99,6 +120,7 @@ private slots:
     void initTestCase() { QQuickStyle::setStyle("Material"); }
     void init() {
         start();
+        QGuiApplication::styleHints()->setMouseDoubleClickInterval(200); // so a box is not waited for long
         m_settings->setEditingEnabled(true);
         serve(Fake::items());
         m_answer = {};
@@ -346,6 +368,204 @@ private slots:
         press(Qt::Key_Escape);
         command(":q!");
         QCOMPARE(browser()->item()->id(), QString("alpha"));
+    }
+
+    void waitingClicksKeepTheirRow_data() {
+        QTest::addColumn<QString>("target");
+        QTest::addColumn<bool>("gone");
+        for (const bool gone : {false, true}) {
+            const char *how = gone ? "gone" : "moved";
+            QTest::addRow("folder %s", how) << "place:folder:f-home" << gone;
+            QTest::addRow("item %s", how) << "item:diary" << gone;
+        }
+    }
+    void waitingClicksKeepTheirRow() {
+        QFETCH(QString, target);
+        QFETCH(bool, gone);
+        openVault();
+        edit("alpha");
+        type("x");
+        click(target);
+        QVERIFY(shown("choicePanel"));
+        // Meanwhile a sync puts others above them, or takes them away.
+        QJsonArray items{Fake::login("aaa", "Aaa", {})}, folders{Fake::folder("f-attic", "Attic")};
+        for (const QJsonValue &one : Fake::items())
+            if (!gone || one["id"] != "diary")
+                items << one;
+        for (const QJsonValue &one : Fake::folders())
+            if (!gone || one["id"] != "f-home")
+                folders << one;
+        serve(items, folders);
+        browser()->vault()->load({});
+        settle();
+        answerChoice(1);
+        QVERIFY(!editor()->isOpen());
+        const bool folder = target.startsWith("place:");
+        QCOMPARE(browser()->openPlace(), QString(folder && !gone ? "folder:f-home" : "all"));
+        if (!folder || gone)
+            QCOMPARE(browser()->item()->id(), QString(gone ? "alpha" : "diary"));
+        QCOMPARE(browser()->pane(), int(folder && !gone ? ListKeys::Sidebar : ListKeys::Items));
+        QCOMPARE(message(), !gone ? QString() : folder ? QString("The folder is no longer in this list.")
+                                                       : QString("The item is no longer in this list."));
+    }
+
+    void doubleClickAnswersNothing_data() {
+        QTest::addColumn<int>("under"); // the answer that comes to be there
+        QTest::addColumn<int>("x");
+        QTest::addColumn<int>("clicks");
+        QTest::addColumn<int>("gap"); // between them, in milliseconds
+        const auto row = [](const char *where, int under, int x, int clicks, int gap) {
+            QTest::addRow("%d on %s, %d ms", clicks, where, gap) << under << x << clicks << gap;
+        };
+        for (const int clicks : {2, 3, 4}) {
+            row("Save", 0, 200, clicks, 60);
+            row("Discard", 1, 200, clicks, 60);
+        }
+        row("Discard", 1, 200, 4, 300); // longer in all than a double click may take
+        row("Stay", 2, 200, 3, 60);
+        row("the place beside", 1, 60, 3, 60);
+    }
+    void doubleClickAnswersNothing() {
+        QFETCH(int, under);
+        QFETCH(int, x);
+        QFETCH(int, clicks);
+        QFETCH(int, gap);
+        if (gap > 100)
+            QGuiApplication::styleHints()->setMouseDoubleClickInterval(400);
+        openVault();
+        takeSaves();
+        m_window->resize(700, 500);
+        edit("alpha");
+        type("x");
+        command(":q");
+        QTRY_VERIFY(exists("choice0") && exists("choice2"));
+        settle();
+        const QPoint at(x, middle(item("choice" + QString::number(under))).y());
+        const auto *box = item("choicePanelBox");
+        QCOMPARE(box->contains(box->mapFromScene(at)), x == 200);
+        press(Qt::Key_Escape);
+        settle();
+        QString id;
+        for (const QString &one : browser()->items()->keys())
+            if (auto *row = find(m_window->contentItem(), "item:" + one); row && row->contains(row->mapFromScene(at)))
+                id = one;
+        QVERIFY(!id.isEmpty() && id != "alpha");
+
+        quickClicks(QList<QPoint>(clicks, at), gap);
+        QVERIFY(shown("choicePanel"));
+        QVERIFY(editor()->isOpen() && !editor()->saving());
+        QCOMPARE(m_saves, 0);
+        QCOMPARE(draft("name"), QString("lpha"));
+        // One more click is meant for what is there.
+        waitFor("choicePanel");
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, at);
+        settle();
+        QVERIFY(!shown("choicePanel"));
+        QCOMPARE(m_saves, int(x == 200 && under == 0));
+        QCOMPARE(editor()->isOpen(), x != 200 || under != 1);
+        if (!editor()->isOpen())
+            QCOMPARE(browser()->item()->id(), id);
+        else if (!m_saves)
+            QCOMPARE(draft("name"), QString("lpha"));
+    }
+
+    // The other boxes, opened by the first click of two.
+    void doubleClickLeavesTheBoxOpen() {
+        for (int kinds = 0; kinds < 16; ++kinds) {
+            QByteArray path = "GET /generate?length=20";
+            const char *names[] = {"uppercase", "lowercase", "number", "special"};
+            for (int i = 0; i < 4; ++i)
+                if (kinds & (1 << i))
+                    path += QByteArray("&") + names[i] + "=true";
+            api().reply(path, {ApiReply::Ok, QJsonObject{{"object", "string"}, {"data", "made-FIRST-1"}}, {}});
+        }
+        openVault();
+        quickClicks(QList<QPoint>(3, middle(item("barHints"))));
+        QVERIFY(shown("help"));
+        waitFor("help");
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, {5, 5});
+        QVERIFY(!shown("help"));
+
+        select("guarded");
+        settle();
+        QTest::mouseMove(m_window, middle(item("field:login.password")));
+        settle();
+        quickClicks(QList<QPoint>(3, middle(part("field:login.password", "toggle"))));
+        QVERIFY(shown("askPanel"));
+        waitFor("askPanel");
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, {5, 5});
+        QVERIFY(!shown("askPanel"));
+
+        edit("alpha");
+        reach("generate");
+        press(Qt::Key_Return);
+        settle();
+        // So high that one of the lines comes to be under the button.
+        const int away = middle(item("form:generate")).y() - middle(item("generatorLine2")).y();
+        press(Qt::Key_Escape);
+        m_window->resize(1420, m_window->height() + 2 * away);
+        settle();
+        const QPoint at(800, middle(item("form:generate")).y());
+        quickClicks({at, at, at, at, at}); // an even number of them would undo itself in the panel
+        QVERIFY(shown("generatorPanel"));
+        QString under;
+        for (int i = 0; i < 7; ++i) {
+            const QString line = "generatorLine" + QString::number(i);
+            if (item(line)->contains(item(line)->mapFromScene(at)))
+                under = line;
+            if (i >= 1 && i <= 4)
+                QCOMPARE(item(line)->property("value").toString(), QString("Yes"));
+        }
+        QVERIFY(!under.isEmpty()); // or this shows nothing
+        // Later, quick clicks count one by one, also across a border.
+        waitFor("generatorPanel");
+        const auto digits = [&] { return item("generatorLine3")->property("value").toString(); };
+        const auto symbols = [&] { return item("generatorLine4")->property("value").toString(); };
+        quickClicks(QList<QPoint>(2, middle(item("generatorLine3"))));
+        QCOMPARE(digits(), QString("Yes"));
+        const QPoint border = item("generatorLine4")->mapToScene({100, 0}).toPoint();
+        quickClicks({border - QPoint(0, 2), border + QPoint(0, 2)});
+        QCOMPARE(digits(), QString("No"));
+        QCOMPARE(symbols(), QString("No"));
+        quickClicks({border - QPoint(0, 2), border + QPoint(0, 2)});
+        QCOMPARE(digits() + symbols(), QString("YesYes"));
+        click("generatorLine6");
+        QVERIFY(!shown("generatorPanel"));
+        QCOMPARE(draft("login.password"), QString("made-FIRST-1"));
+    }
+
+    void doubleClickPressesNoButtonOfTheGenerator_data() {
+        QTest::addColumn<QString>("button");
+        for (const char *button : {"generatorShow", "shorter", "longer"})
+            QTest::newRow(button) << button;
+    }
+    void doubleClickPressesNoButtonOfTheGenerator() {
+        QFETCH(QString, button);
+        for (const char *length : {"19", "20", "21"})
+            api().reply(QByteArray("GET /generate?length=") + length + "&uppercase=true&lowercase=true&number=true&special=true",
+                        {ApiReply::Ok, QJsonObject{{"object", "string"}, {"data", "made-FIRST-1"}}, {}});
+        openVault();
+        edit("alpha");
+        reach("generate");
+        press(Qt::Key_Return);
+        settle();
+        // So high that the button comes to be under the one that opens this.
+        const int away = middle(item("form:generate")).y() - middle(item(button)).y();
+        press(Qt::Key_Escape);
+        m_window->resize(1420, m_window->height() + 2 * away);
+        settle();
+        const QPoint at(middle(item(button)).x(), middle(item("form:generate")).y());
+        quickClicks({at, at});
+        QVERIFY(shown("generatorPanel"));
+        QVERIFY(item(button)->contains(item(button)->mapFromScene(at)));
+        QCOMPARE(text("generated"), dots);
+        QCOMPARE(item("generatorLine0")->property("value").toString(), QString("20"));
+        waitFor("generatorPanel");
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, at);
+        settle();
+        QCOMPARE(text("generated"), button == "generatorShow" ? QString("made-FIRST-1") : dots);
+        QCOMPARE(item("generatorLine0")->property("value").toString(),
+                 QString(button == "shorter" ? "19" : button == "longer" ? "21" : "20"));
     }
 
     void closingTheWindowAsksFirst() {

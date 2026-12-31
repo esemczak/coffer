@@ -425,7 +425,7 @@ private slots:
         type("nothing like it\r");
         QCOMPARE(browser()->placeRow(), -1);
         QVERIFY(shown("placesNote"));
-        type("\rjGyy"); // with nothing there
+        type("jGyy"); // with nothing there
         QCOMPARE(browser()->openPlace(), QString("folder:f-servers"));
         QCOMPARE(clip(), QString("before"));
         press(Qt::Key_Slash);
@@ -964,6 +964,53 @@ private slots:
         QCOMPARE(browser()->placeRow(), -1); // not among those found
         press(Qt::Key_Escape);
         checkOpen("favourites", "cleared");
+    }
+
+    void folderGoneFromTheFoundOnesAndBack() {
+        serve(Fake::items());
+        openVault();
+        type("h/or\r");
+        checkOpen("folder:f-work", "found");
+        const auto read = [&](const QJsonArray &folders) {
+            serve(Fake::items(), folders);
+            browser()->vault()->load({});
+            settle();
+        };
+        read({Fake::folder("f-servers", "Work/Servers")});
+        QCOMPARE(browser()->openPlace(), QString("all"));
+        QCOMPARE(browser()->placeRow(), -1);
+        read(Fake::folders());
+        QCOMPARE(browser()->openPlace(), QString("all"));
+        QCOMPARE(browser()->placeRow(), -1); // not on Work, which is not open
+    }
+
+    void clickOnTheTerminalOpensNoFolder() {
+        serve(Fake::items());
+        openVault();
+        type("h/or");
+        QVERIFY(shown("terminal"));
+        click("terminal");
+        QVERIFY(!browser()->searching());
+        QVERIFY(item("placesPane")->hasActiveFocus());
+        QCOMPARE(browser()->openPlace(), QString("all"));
+        QCOMPARE(browser()->placeRow(), -1);
+        type("n"); // it can still be reached
+        checkOpen("folder:f-work", "n");
+    }
+
+    void enterOnNoRowGoesToTheItems_data() { widthsAndVaults(); }
+    void enterOnNoRowGoesToTheItems() {
+        QFETCH(int, width);
+        QFETCH(bool, filled);
+        openAt(width, filled);
+        type("h/nothing like it\r");
+        QCOMPARE(browser()->placeRow(), -1);
+        QCOMPARE(browser()->pane(), int(Folders));
+        press(Qt::Key_Return);
+        QCOMPARE(browser()->openPlace(), QString("all"));
+        const bool stays = width >= 980 && !filled;
+        QCOMPARE(browser()->pane(), int(stays ? Folders : Items));
+        QCOMPARE(message(), stays ? QString("The vault is empty.") : QString());
     }
 
     // It goes on in each place, and one of the whole vault finds the same everywhere.

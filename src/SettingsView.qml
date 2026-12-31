@@ -44,14 +44,8 @@ Overlay {
             color: theme.ink
         }
         MouseArea { // unlike a TapHandler, keeps the click from the panes
-            property bool begun // or the first of two clicks opened the panel
             anchors.fill: parent
-            onVisibleChanged: begun = false
-            onClicked: {
-                begun = true
-                panel.box.click(line.number)
-            }
-            onDoubleClicked: if (begun) panel.box.click(line.number)
+            onClicked: if (panel.meant()) panel.box.click(line.number)
         }
     }
     component Step: TextButton {
@@ -80,7 +74,7 @@ Overlay {
                 anchors { right: more.left; rightMargin: value.implicitWidth + 4 }
                 text: "‹"
                 Accessible.name: qsTr("Shorter")
-                onClicked: panel.box.changeIdle(-1)
+                onClicked: if (panel.meant()) panel.box.changeIdle(-1)
                 Mono { id: value; visible: false; text: idle.value }
             }
             Step {
@@ -89,7 +83,7 @@ Overlay {
                 anchors { right: parent.right; rightMargin: 8 }
                 text: "›"
                 Accessible.name: qsTr("Longer")
-                onClicked: panel.box.changeIdle(1)
+                onClicked: if (panel.meant()) panel.box.changeIdle(1)
             }
         }
         Line {
@@ -121,7 +115,7 @@ Overlay {
             objectName: "settingsClose"
             anchors.right: parent.right
             text: qsTr("close")
-            onClicked: panel.box.close()
+            onClicked: if (panel.meant()) panel.box.close()
         }
     }
 }

@@ -71,8 +71,7 @@ Overlay {
             }
             MouseArea { // unlike a TapHandler, keeps the click from the panes
                 anchors.fill: parent
-                onClicked: panel.picker.click(row.index)
-                onDoubleClicked: {} // the first click may have opened this
+                onClicked: if (panel.meant()) panel.picker.click(row.index)
             }
         }
     }

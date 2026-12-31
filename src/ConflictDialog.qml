@@ -95,8 +95,7 @@ Overlay {
         }
         MouseArea {
             anchors.fill: parent
-            onClicked: panel.conflict.choose(version.row.index, version.side)
-            onDoubleClicked: {}
+            onClicked: if (panel.meant()) panel.conflict.choose(version.row.index, version.side)
         }
     }
     component Answer: Item {
@@ -121,8 +120,7 @@ Overlay {
         }
         MouseArea {
             anchors.fill: parent
-            onClicked: panel.conflict.answer(line.number)
-            onDoubleClicked: {} // the first click may have opened this
+            onClicked: if (panel.meant()) panel.conflict.answer(line.number)
         }
     }
 
@@ -184,7 +182,7 @@ Overlay {
                             anchors { right: parent.right; rightMargin: 8; top: parent.top; topMargin: 3 }
                             visible: row.secret
                             text: panel.conflict.shown ? qsTr("hide") : qsTr("show")
-                            onClicked: panel.conflict.toggleShown()
+                            onClicked: if (panel.meant()) panel.conflict.toggleShown()
                         }
                         Grid {
                             id: sides
