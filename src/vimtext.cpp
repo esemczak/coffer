@@ -251,7 +251,7 @@ VimText::Event VimText::character(const QString &typed) {
         return None;
     case 'j':
     case 'k':
-        if (!m_multiline) {
+        if (key == 'j' ? m_lines.onLastLine(m_cursor) : m_lines.lineStart(m_cursor) == 0) {
             clearPending();
             return key == 'j' ? NextField : PrevField;
         }

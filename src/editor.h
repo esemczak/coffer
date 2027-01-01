@@ -165,7 +165,7 @@ private:
     QList<Option> options(const QString &path) const;
     int optionOf(const QString &path, const QList<Option> &options) const;
 
-    void goTo(QString key); // by value: the rows it may come from change
+    void goTo(QString key, bool fromBelow = false); // to the last line of its text, then // by value: the rows it may come from change
     void startOn(QString key, bool keepPlace = false);
     void endCommand();
     void commitInput();

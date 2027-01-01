@@ -127,11 +127,26 @@ private slots:
         QCOMPARE(vim.mode(), VimText::Normal);
     }
 
-    void singleLineLeavesWithJAndK() {
+    void leavesWithJAndK() {
         VimText vim(false);
         start(vim, "ab|c");
         QCOMPARE(press(vim, "j"), VimText::NextField);
         QCOMPARE(press(vim, "k"), VimText::PrevField);
+        // With several lines, only from the last and the first.
+        VimText several(true);
+        several.setText("one\ntwo\nthree");
+        QCOMPARE(press(several, "k"), VimText::PrevField);
+        QCOMPARE(press(several, "j"), VimText::None);
+        QCOMPARE(press(several, "5j"), VimText::None); // as far as it goes
+        QCOMPARE(several.cursor(), 8);
+        QCOMPARE(press(several, "j"), VimText::NextField);
+        QCOMPARE(press(several, "<Down>"), VimText::NextField);
+        QCOMPARE(press(several, "dj"), VimText::None); // not while a command waits
+        QCOMPARE(press(several, "vj"), VimText::None); // or something is selected
+        QCOMPARE(press(several, "<Esc>k"), VimText::None);
+        QCOMPARE(press(several, "k"), VimText::None);
+        QCOMPARE(press(several, "<Up>"), VimText::PrevField);
+        QCOMPARE(several.text(), QString("one\ntwo\nthree"));
         QCOMPARE(press(vim, "3j"), VimText::NextField);
         QCOMPARE(press(vim, "<Down>"), VimText::NextField);
         QCOMPARE(press(vim, "x"), VimText::None); // the count went with j
@@ -143,7 +158,9 @@ private slots:
 
         VimText lines(true);
         start(lines, "|a\nb");
-        QCOMPARE(press(lines, "jj"), VimText::None);
+        QCOMPARE(press(lines, "j"), VimText::None);
+        QCOMPARE(shown(lines), QString("a\n|b"));
+        QCOMPARE(press(lines, "j"), VimText::NextField);
         QCOMPARE(shown(lines), QString("a\n|b"));
     }
 

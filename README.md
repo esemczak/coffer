@@ -94,6 +94,7 @@ To try it with an invented vault and without `bw`, run `coffer --demo`. Any pass
 | In the form | |
 |---|---|
 | `Tab` `Shift+Tab` | next, previous field |
+| `j` `k` | the same, after the last or before the first line of a note |
 | `i` or `Enter` | type in the field, or show the choices |
 | `h` `l`, `Space` | change a choice, flip a switch |
 | `dd` | on a website or custom field: remove it |

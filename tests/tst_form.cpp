@@ -880,6 +880,25 @@ private slots:
         press(Qt::Key_Escape);
     }
 
+    void jAndKGoThroughTheNoteAndOn() {
+        openVault();
+        edit("diary"); // two lines
+        reach("name");
+        type("j");
+        QCOMPARE(editor()->current(), QString("notes"));
+        type("j");
+        QCOMPARE(editor()->current(), QString("notes"));
+        type("j");
+        QCOMPARE(editor()->current(), QString("folderId"));
+        type("k"); // onto its last line
+        QCOMPARE(editor()->current(), QString("notes"));
+        type("k");
+        QCOMPARE(editor()->current(), QString("notes"));
+        type("k");
+        QCOMPARE(editor()->current(), QString("name"));
+        QVERIFY(!editor()->dirty());
+    }
+
     void notesHaveLines() {
         openVault();
         edit("diary");
@@ -889,8 +908,10 @@ private slots:
         type("x");
         press(Qt::Key_Escape);
         QCOMPARE(draft("notes"), QString("dear diary\r\nnothing happened\nnew line\nx"));
-        type("kkkkk"); // within the text
+        type("kkk"); // within the text
         QCOMPARE(editor()->current(), QString("notes"));
+        type("k");
+        QCOMPARE(editor()->current(), QString("name"));
     }
 
     void generatorMakesPasswords() {

@@ -614,12 +614,14 @@ void Editor::change(int by) {
 
 // Moving about
 
-void Editor::goTo(QString key) {
+void Editor::goTo(QString key, bool fromBelow) {
     if (key == m_current)
         return;
     endCommand();
     commitInput();
     dropText();
+    if (fromBelow)
+        m_textKeys = "G";
     m_entered = false;
     m_current = key;
     m_commands.setText({});
@@ -660,7 +662,7 @@ void Editor::commitInput() {
 void Editor::moveBy(int rows) {
     const Row *const row = find(m_current);
     if (row)
-        goTo(m_rows[qBound(0, int(row - m_rows.constData()) + rows, int(m_rows.size()) - 1)].key);
+        goTo(m_rows[qBound(0, int(row - m_rows.constData()) + rows, int(m_rows.size()) - 1)].key, rows < 0);
 }
 
 void Editor::reveal(const QString &keys) {

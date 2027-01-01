@@ -16,8 +16,9 @@
 // it, or it waits here until the next one.
 //
 // Positions are QString indexes, always between characters as people see them.
-// In a single-line text j and k leave the field, and a line break that came in
-// with setText() is a character like any other.
+// In normal mode j leaves the field from its last line, and k from its first.
+// In a single-line text, a line break that came in with setText() is a
+// character like any other.
 class VimText {
     Q_DECLARE_TR_FUNCTIONS(VimText)
 

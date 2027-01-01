@@ -155,7 +155,7 @@ The keyboard starts in the item list. Where all three panes show and there are n
 
 ### Text fields
 
-Normal, insert and visual (character and line) modes, with the mode shown. A form opens in normal mode; `Tab` and `Shift+Tab` move between fields in any mode, and `j` `k` do so from single-line fields in normal mode.
+Normal, insert and visual (character and line) modes, with the mode shown. A form opens in normal mode; `Tab` and `Shift+Tab` move between fields in any mode, and in normal mode `j` does so from a field's last line and `k` from its first (owner's request: a note is passed line by line, and entered on its last line from below).
 
 - Motions: `h j k l w b e W B E 0 ^ $ gg G f F t T ; ,` and counts.
 - Operators: `d c y` with motions, `iw aw i" a" i( a(`, `dd cc yy D C x r s ~ J p P u Ctrl+R .`

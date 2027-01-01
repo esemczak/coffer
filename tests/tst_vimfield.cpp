@@ -154,11 +154,16 @@ private slots:
         press(Qt::Key_Tab);
         press(Qt::Key_Backtab, Qt::ShiftModifier);
         QCOMPARE(m_left, (QList<int>{0, 0, 1, -1}));
-        type("jk"); // there are no other lines, but it is not a single-line field
-        QCOMPARE(m_left.size(), 4);
-        open("one two", false);
-        type("jk");
-        QCOMPARE(m_left, (QList<int>{0, 0, 1, -1, 1, -1}));
+        for (const bool multiline : {true, false}) {
+            m_left.clear();
+            open("one two", multiline);
+            type("jk");
+            QCOMPARE(m_left, (QList<int>{1, -1}));
+        }
+        m_left.clear();
+        open("one\ntwo");
+        type("jk"); // to the other line and back
+        QCOMPARE(m_left, QList<int>());
     }
 
     // Dead keys and compose sequences arrive this way too.
