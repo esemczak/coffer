@@ -157,4 +157,4 @@ They need `vaultwarden` (`sudo pacman -S vaultwarden`), `openssl` and `ss` (from
 
 ## Licence
 
-Coffer is free software under the [MIT licence](LICENSE).
+Coffer is free software under the [MIT licence](LICENSE). It started from the files of the Omarchy app templates (Omacut, Monologue and the other Omarchy apps), which are under the same licence.
