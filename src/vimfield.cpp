@@ -3,6 +3,7 @@
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QInputMethod>
+#include <QRandomGenerator>
 #include <QTextBoundaryFinder>
 #include <algorithm>
 #include <utility>
@@ -24,7 +25,37 @@ bool onlyMoves(int key, const QString &text) {
         || key == Qt::Key_PageUp || key == Qt::Key_PageDown;
 }
 
+QString clipboardText() {
+    return QGuiApplication::clipboard()->text();
+}
+
+// Tells one clipboard text from another without keeping it: it may be a secret.
+size_t fingerprint(const QString &text) {
+    static const size_t seed = size_t(QRandomGenerator::system()->generate64());
+    return qHash(text, seed);
+}
+
+// Of the clipboard, when the register was last filled.
+size_t seenWithRegister = 0;
+
+// Before a p: what was copied elsewhere since the last y or d in a form goes
+// first, as with nvim's clipboard=unnamedplus.
+void takeNewerClipboard() {
+    const QString text = clipboardText();
+    if (text.isEmpty() || (!VimText::registerIsEmpty() && fingerprint(text) == seenWithRegister))
+        return;
+    VimText::setRegister(text);
+    seenWithRegister = fingerprint(text);
+}
+
 } // namespace
+
+// Ctrl+V, which Omarchy's Super+V sends too, and what terminals have for it.
+bool VimField::pastes(int key, Qt::KeyboardModifiers modifiers) {
+    modifiers &= ~Qt::KeyboardModifiers(Qt::KeypadModifier);
+    return (key == Qt::Key_V && (modifiers == Qt::ControlModifier || modifiers == (Qt::ControlModifier | Qt::ShiftModifier)))
+        || (key == Qt::Key_Insert && modifiers == Qt::ShiftModifier);
+}
 
 VimField::VimField(QQuickItem *parent) : QQuickItem(parent) {
     setFlag(ItemAcceptsInputMethod);
@@ -160,7 +191,7 @@ void VimField::pointAt(int position, bool select) {
 void VimField::press(const QString &keys) {
     QTextBoundaryFinder characters(QTextBoundaryFinder::Grapheme, keys);
     for (int from = 0, to = characters.toNextBoundary(); to >= 0 && m_vim; from = to, to = characters.toNextBoundary())
-        press(0, {}, keys.mid(from, to - from));
+        keys[from] == pasteKey ? paste() : press(0, {}, keys.mid(from, to - from));
 }
 
 void VimField::keyPressEvent(QKeyEvent *event) {
@@ -176,13 +207,14 @@ void VimField::keyPressEvent(QKeyEvent *event) {
         m_fresh = false;
     else if (m_fresh && m_vim->mode() == VimText::Insert)
         return; // it is of the key that led here
-    if (!m_readOnly && event->modifiers() == (Qt::ControlModifier | Qt::ShiftModifier)) {
-        if (event->key() == Qt::Key_C)
-            copy();
-        else if (event->key() == Qt::Key_V)
+    if (!m_readOnly && event->key() == Qt::Key_C && event->modifiers() == (Qt::ControlModifier | Qt::ShiftModifier)) {
+        copy();
+        return;
+    }
+    if (!m_readOnly && pastes(event->key(), event->modifiers())) {
+        if (!event->isAutoRepeat())
             paste();
-        if (event->key() == Qt::Key_C || event->key() == Qt::Key_V)
-            return;
+        return;
     }
     if (event->isAutoRepeat() && m_vim->mode() != VimText::Insert && m_vim->mode() != VimText::Command
         && !scrolling && !onlyMoves(event->key(), event->text()))
@@ -210,7 +242,7 @@ void VimField::copy() {
 }
 
 void VimField::paste() {
-    m_vim->insertText(QGuiApplication::clipboard()->text());
+    m_vim->insertText(clipboardText());
     takeText();
     emit changed();
 }
@@ -258,7 +290,13 @@ void VimField::press(int key, Qt::KeyboardModifiers modifiers, const QString &te
         emit passwordWanted();
         return;
     }
+    const bool typing = m_vim->mode() == VimText::Insert || m_vim->mode() == VimText::Command;
+    if (!m_readOnly && !typing && (text == "p" || text == "P"))
+        takeNewerClipboard();
+    const int before = VimText::registerChanges();
     const VimText::Event event = m_vim->press(key, modifiers, text);
+    if (VimText::registerChanges() != before)
+        seenWithRegister = fingerprint(clipboardText());
     if (!m_readOnly)
         takeText();
     takeYank();

@@ -164,7 +164,7 @@ Normal, insert and visual (character and line) modes, with the mode shown. A for
 
 In the form (builder's call), a hidden secret stays dots when the cursor passes; `Enter` or `i` shows it and puts the text cursor in, and `gr` shows all. On a row without a text, `h` `l` change a choice, `Enter` lists its options, `Space` flips a switch, and `dd` removes the website or custom field. `Esc` never closes the form.
 
-No macros, named registers, marks, plugins or reading of the nvim config. Text yanked or deleted inside a form stays in the app; `Ctrl+Shift+C` and `Ctrl+Shift+V` use the system clipboard. The search field is a plain field without modes.
+No macros, named registers, marks, plugins or reading of the nvim config. Text yanked or deleted inside a form stays in the app, and `Ctrl+Shift+C` copies to the system clipboard. `p` and `P` put in whichever is newer, that text or the system clipboard's (owner's request). `Ctrl+V`, which Omarchy's `Super+V` sends, `Ctrl+Shift+V` and `Shift+Insert` always paste the system clipboard, in any mode. On a hidden secret all of these open it first, as `Enter` does. The search field is a plain field without modes.
 
 The mouse works everywhere.
 

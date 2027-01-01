@@ -1,5 +1,6 @@
 #include "editor.h"
 
+#include <QTimer>
 #include <algorithm>
 #include <utility>
 
@@ -801,6 +802,16 @@ void Editor::press(int key, int modifiers, const QString &text, bool repeated) {
         return;
     }
     m_commands.setText({}); // and its message
+    // Into a hidden secret: opens it, as Enter does.
+    const Row *const at = find(m_current);
+    if (!m_saving && m_pending.isEmpty() && at && isHidden(*at) && (at->kind == "line" || at->kind == "text")) {
+        const bool pasting = VimField::pastes(key, held);
+        if (pasting || text == "p" || text == "P") {
+            say({});
+            reveal(pasting ? QString(QChar(VimField::pasteKey)) : text);
+            return;
+        }
+    }
     const auto [action, count] = m_keys.press(ListKeys::Details, false, key, held, text);
     if (m_saving) {
         const bool down = action == ListKeys::HalfDown || action == ListKeys::Down;
@@ -924,7 +935,14 @@ void Editor::attach(VimField *text) {
         emit copying(name.isEmpty() ? tr("Custom field") : VimField::shown(name, false), part,
                      row.secret || custom || row.key == "notes");
     });
-    text->press(keys);
+    // A change has to wait until QML has made this.
+    if (keys == "p" || keys == "P" || keys == QChar(VimField::pasteKey))
+        QTimer::singleShot(0, text, [this, text, keys] {
+            if (text == m_text && !m_saving)
+                text->press(keys);
+        });
+    else
+        text->press(keys);
     if (place >= 0)
         text->pointAt(place, false);
     // no changed(): QML is in the middle of making this

@@ -1613,6 +1613,91 @@ private slots:
         QVERIFY(clip() != "before" && clipIsSecret());
     }
 
+    void pastesFromTheClipboard() {
+        openVault();
+        edit("alpha");
+        const auto copied = [](const QString &text) { QGuiApplication::clipboard()->setText(text); };
+        copied("XY");
+        type("p");
+        QCOMPARE(draft("name"), QString("AXYlpha"));
+        type("u");
+        press(Qt::Key_V, Qt::ControlModifier); // Super+V sends it
+        QCOMPARE(draft("name"), QString("XYAlpha"));
+        type("u");
+        press(Qt::Key_Insert, Qt::ShiftModifier);
+        QCOMPARE(draft("name"), QString("XYAlpha"));
+        type("u");
+        press(Qt::Key_V, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(draft("name"), QString("XYAlpha"));
+        type("u");
+        type("A");
+        press(Qt::Key_V, Qt::ControlModifier);
+        type("p"); // a letter, while typing
+        press(Qt::Key_Escape);
+        QCOMPARE(draft("name"), QString("AlphaXYp"));
+        type("u");
+        QCOMPARE(draft("name"), QString("Alpha"));
+        type("vp"); // in place of what is selected
+        QCOMPARE(draft("name").count("XY"), 1);
+        type("u");
+
+        // Whichever is newer: what was cut here, or what was copied elsewhere.
+        type("0xp");
+        QCOMPARE(draft("name"), QString("lApha"));
+        copied("new");
+        type("0P");
+        QCOMPARE(draft("name"), QString("newlApha"));
+        type("0xp");
+        QCOMPARE(draft("name"), QString("enwlApha"));
+        QCOMPARE(clip(), QString("new")); // cutting leaves it alone
+        // A break at the end, as a terminal gives it, is no part of a name.
+        copied("end\n");
+        type("$p");
+        QCOMPARE(draft("name"), QString("enwlAphaend"));
+        clearClip();
+    }
+
+    void pastesIntoAHiddenSecret_data() {
+        QTest::addColumn<int>("key");
+        QTest::addColumn<int>("held");
+        QTest::addColumn<QString>("result");
+        QTest::newRow("p") << int(Qt::Key_P) << 0 << "pNEWw-alpha-1234";
+        QTest::newRow("Ctrl+V") << int(Qt::Key_V) << int(Qt::ControlModifier) << "NEWpw-alpha-1234";
+    }
+
+    void pastesIntoAHiddenSecret() {
+        QFETCH(int, key);
+        QFETCH(int, held);
+        QFETCH(QString, result);
+        openVault();
+        edit("alpha");
+        reach("login.password");
+        QGuiApplication::clipboard()->setText("NEW");
+        type("yp"); // means something else
+        QCOMPARE(draft("login.password"), QString("pw-alpha-1234"));
+        press(key, Qt::KeyboardModifiers(held));
+        settle();
+        QCOMPARE(draft("login.password"), result);
+        QCOMPARE(text("barMode"), QString("NORMAL"));
+        type("u");
+        QCOMPARE(draft("login.password"), QString("pw-alpha-1234"));
+        reach("login.uris.0.match"); // no text, so nothing to paste into
+        press(key, Qt::KeyboardModifiers(held));
+        press(Qt::Key_V, Qt::ControlModifier);
+        QVERIFY(!editor()->dirty());
+        clearClip();
+    }
+
+    void pastesLinesIntoANote() {
+        openVault();
+        edit("diary");
+        reach("notes");
+        QGuiApplication::clipboard()->setText("one\ntwo\n");
+        type("p"); // whole lines go below
+        QCOMPARE(draft("notes"), QString("dear diary\r\none\ntwo\nnothing happened").replace("diary\r\none", "diary\none").replace("two\nnothing", "two\r\nnothing"));
+        clearClip();
+    }
+
     void lockingClosesTheForm() {
         openVault();
         takeSaves();

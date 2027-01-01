@@ -58,6 +58,10 @@ public:
 
     // The register is shared by every VimText, and never the system clipboard.
     static void clearRegister();
+    // Puts a text from elsewhere into it, whole lines if it ends with a break.
+    static void setRegister(const QString &text);
+    static bool registerIsEmpty();
+    static int registerChanges(); // how many there were, to tell a new one
 
 private:
     struct Range {

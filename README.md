@@ -99,7 +99,9 @@ To try it with an invented vault and without `bw`, run `coffer --demo`. Any pass
 | `h` `l`, `Space` | change a choice, flip a switch |
 | `dd` | on a website or custom field: remove it |
 | `:w` or `Ctrl+S`, `:q`, `:q!`, `:wq` | save, close, drop the changes, save and close |
-| `Ctrl+Shift+C` `Ctrl+Shift+V` | copy and paste with the system clipboard |
+| `p` `P` | paste after or before the cursor: what you copied elsewhere, or cut in the form since |
+| `Ctrl+V` | paste from the system clipboard, also while typing; `Super+V`, `Ctrl+Shift+V` and `Shift+Insert` do the same |
+| `Ctrl+Shift+C` | copy to the system clipboard |
 
 Text fields know nvim's normal, insert and visual modes, with its usual motions, `d` `c` `y`, words, quotes and brackets (`ciw`, `di"`, `da(`), undo and `.`. There are no macros, marks or named registers.
 

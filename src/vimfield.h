@@ -30,6 +30,8 @@ public:
     void open(const QString &text, bool multiline, bool readOnly);
     void close(); // forgets the text
     void press(const QString &keys); // as if typed
+    static constexpr char16_t pasteKey = 0x16; // in those: Ctrl+V
+    static bool pastes(int key, Qt::KeyboardModifiers modifiers);
     // What an input method is still working on, which shows but isn't in text().
     bool composing() const { return !m_preedit.isEmpty(); }
     void commitInput(); // makes it part of the text

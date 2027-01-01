@@ -10,15 +10,37 @@ struct Register {
     bool lines = false;
 };
 
+int changes = 0;
+
 Register &sharedRegister() {
     static Register shared;
     return shared;
 }
 
+void fill(const Register &with) {
+    sharedRegister() = with;
+    ++changes;
+}
+
 } // namespace
 
 void VimText::clearRegister() {
-    sharedRegister() = {};
+    fill({});
+}
+
+void VimText::setRegister(const QString &text) {
+    QString clean = text;
+    clean.replace("\r\n", "\n").replace('\r', '\n');
+    const bool lines = clean.endsWith('\n');
+    fill({clean.chopped(lines), lines});
+}
+
+bool VimText::registerIsEmpty() {
+    return sharedRegister().text.isEmpty() && !sharedRegister().lines;
+}
+
+int VimText::registerChanges() {
+    return changes;
 }
 
 bool VimText::perform(Change change, bool again) {
@@ -226,7 +248,7 @@ void VimText::operate(const Change &change, Range range) {
     if (range.lines && visual())
         m_cursor = qMin(m_cursor, m_lines.lineStart(m_anchor));
     if (op == 'y' || !nothing)
-        sharedRegister() = {copy(range), range.lines};
+        fill({copy(range), range.lines});
     if (op == 'y') {
         QString text = copy(range);
         // Whole lines come without their last break, so one here is text. A
@@ -316,7 +338,7 @@ bool VimText::putOver(const Change &change, const Range &range) {
     else if (!text.isEmpty() && !(m_multiline && text.contains('\n')))
         m_cursor = m_lines.previous(toBoundary(range.start + text.size()));
     if (change.op == 'p' && (range.lines || range.end > range.start))
-        sharedRegister() = taken;
+        fill(taken);
     return true;
 }
 
