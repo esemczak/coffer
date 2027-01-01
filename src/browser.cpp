@@ -83,6 +83,10 @@ Browser::Browser(VaultApi *api, Session *session, Settings *settings, QObject *p
       m_settingsBox(settings, &m_questions), m_flow(&m_vault, &m_questions, &m_conflict),
       m_organiser(&m_vault, &m_terminal, &m_questions, &m_picker, &m_names) {
     qmlRegisterType<VimField>("Coffer", 1, 0, "VimField");
+    m_hint.setSingleShot(true);
+    m_hint.setInterval(1000); // as long as nvim waits for the next key
+    connect(&m_hint, &QTimer::timeout, this, &Browser::offerKeys);
+    connect(this, &Browser::changed, this, &Browser::watchPending);
     connect(&m_vault, &Vault::changed, this, &Browser::refresh);
     connect(item(), &OpenItem::changed, this, &Browser::updateFields);
     connect(&m_actions, &ItemActions::changed, this, &Browser::changed);
@@ -575,6 +579,71 @@ void Browser::press(int key, int modifiers, const QString &text, bool repeated, 
         act(action, count, rows);
     }
     emit changed();
+}
+
+// Starts waiting for the next key of a command, or stops.
+void Browser::watchPending() {
+    const QString now = pending();
+    if (now == m_hinting)
+        return;
+    m_hinting = now;
+    m_hint.stop();
+    if (!now.isEmpty())
+        m_hint.start();
+    if (!m_pendingHelp.isEmpty()) {
+        m_pendingHelp.clear();
+        emit changed();
+    }
+}
+
+// The next key is long in coming: says which there are.
+void Browser::offerKeys() {
+    if (pending().isEmpty())
+        return;
+    const bool inTrash = m_vault.filter().place == Filter::Trash;
+    QList<std::pair<QString, QString>> all;
+    QStringList words;
+    for (const auto &[keys, action] : m_editor.isOpen() ? m_editor.options() : m_keys.options(ListKeys::Pane(m_pane), inTrash)) {
+        const QString what = whatItDoes(action);
+        if (what.isEmpty() || (action == ListKeys::Delete && inTrash && m_pane != ListKeys::Sidebar))
+            continue;
+        all << std::pair(keys, what);
+        words << (keys + "  " + what).replace(u' ', QChar(QChar::Nbsp)); // a line ends between two
+    }
+    m_terminal.offered(pending(), all);
+    m_pendingHelp = words.join("    ");
+    emit changed();
+}
+
+// In two or three words: there may be little room. Empty for what no command
+// of several keys does here.
+QString Browser::whatItDoes(ListKeys::Action action) const {
+    const bool inForm = m_editor.isOpen();
+    const bool inSidebar = m_pane == ListKeys::Sidebar;
+    switch (action) {
+    case ListKeys::Top: return tr("to the top");
+    case ListKeys::Reveal: return tr("show or hide");
+    case ListKeys::Delete:
+        return inForm ? tr("remove this") : inSidebar ? tr("delete the folder") : tr("move to the trash");
+    default: break;
+    }
+    if (inForm)
+        return {};
+    switch (action) {
+    case ListKeys::SearchAll: return tr("search all");
+    case ListKeys::Copy: return m_pane == ListKeys::Details ? tr("copy this field") : tr("copy this name");
+    case ListKeys::CopyPassword: return tr("copy the password");
+    case ListKeys::CopyUser: return tr("copy the username");
+    case ListKeys::CopyCode: return tr("copy the code");
+    case ListKeys::CopyNotes: return tr("copy the notes");
+    case ListKeys::Drawer: return inSidebar ? tr("back to the items") : tr("to the folders");
+    case ListKeys::OpenUrl: return tr("open website");
+    case ListKeys::OpenUrlAndCopy: return tr("site + password");
+    case ListKeys::Rename: return tr("rename the folder");
+    case ListKeys::Sync: return tr("sync");
+    case ListKeys::Settings: return tr("settings");
+    default: return {};
+    }
 }
 
 void Browser::interrupt() {

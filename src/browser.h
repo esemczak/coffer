@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QTimer>
 
 #include "choicebox.h"
 #include "conflict.h"
@@ -71,6 +72,8 @@ class Browser : public QObject {
     Q_PROPERTY(QString itemsNote READ itemsNote NOTIFY changed)
 
     Q_PROPERTY(QString pending READ pending NOTIFY changed) // the keys of a command begun
+    // What they can become, for where the terminal is not; empty until it took long.
+    Q_PROPERTY(QString pendingHelp READ pendingHelp NOTIFY changed)
     // What the last key did. Stays until the next.
     Q_PROPERTY(QString message READ message NOTIFY changed)
     Q_PROPERTY(bool refused READ refused NOTIFY changed) // it did nothing
@@ -172,6 +175,8 @@ public:
     QString placesNote() const;
     QString itemsNote() const;
     QString pending() const { return m_editor.isOpen() ? m_editor.pending() : m_pending; }
+    QString pendingHelp() const { return m_pendingHelp; }
+    void setHintWait(int ms) { m_hint.setInterval(ms); } // for tests
     QString message() const { return m_message; }
     bool refused() const { return m_refused; }
     QString problem() const;
@@ -260,6 +265,10 @@ private:
     void closeWhenDone();
     QString howToAdd() const;
 
+    void watchPending();
+    void offerKeys();
+    QString whatItDoes(ListKeys::Action action) const;
+
     void say(const QString &message);
     void refuse(const QString &message);
     void refuseEmpty();
@@ -303,6 +312,9 @@ private:
     bool m_wholeVault = false;
 
     QString m_pending, m_message;
+    QTimer m_hint; // since the last key of a command begun
+    QString m_hinting; // pending(), when it started
+    QString m_pendingHelp;
     bool m_refused = false;
     QString m_failure; // of something that ran for a while; stays until Esc
     QString m_folderAfter; // where the cursor goes if the folder it is on is deleted

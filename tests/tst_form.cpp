@@ -254,6 +254,23 @@ private slots:
         QCOMPARE(editor()->current(), keys.first());
     }
 
+    void offersTheKeysOfTheForm() {
+        openVault();
+        edit("alpha");
+        reach("login.password"); // hidden, so the keys are for the form
+        browser()->setHintWait(25);
+        browser()->terminal()->clear();
+        type("g");
+        QTest::qWait(150);
+        QStringList lines;
+        auto *log = browser()->terminal();
+        for (int row = 0; row < log->rowCount(); ++row)
+            lines << log->index(row).data(log->roleNames().key("line")).toString();
+        const QString all = lines.join('|');
+        QVERIFY2(all.contains("gg  to the top") && all.contains("gr  show or hide"), qPrintable(all));
+        QVERIFY2(!all.contains("gx") && !all.contains("gs"), qPrintable(all)); // they do nothing here
+    }
+
     void escInNormalModeDoesNotClose() {
         openVault();
         edit("alpha");

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QList>
 #include <QString>
 
 // Turns the keys pressed in the three panes into actions: counts, commands of
@@ -25,6 +26,14 @@ public:
     // inTrash: the list shows the trash, where r and D have a meaning.
     Result press(Pane pane, bool inTrash, int key, Qt::KeyboardModifiers modifiers, const QString &text);
     void reset();
+
+    // The commands the keys so far can still become, in the order of the table.
+    // None if only a count was typed: anything may follow that.
+    struct Option {
+        QString keys; // all of them
+        Action action;
+    };
+    QList<Option> options(Pane pane, bool inTrash) const;
 
 private:
     QString m_keys; // of an unfinished command

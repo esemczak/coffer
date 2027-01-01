@@ -186,6 +186,115 @@ private slots:
         QVERIFY(says("30 s"));
     }
 
+    // What a command can still become, once its next key is long in coming.
+    void offersTheKeysThatMayFollow() {
+        openVault();
+        browser()->setHintWait(moment);
+        const auto offers = [&](const QString &keys) {
+            log()->clear();
+            type(keys);
+            QTest::qWait(4 * moment);
+            return lines();
+        };
+        QStringList all = offers("y");
+        QCOMPARE(all.value(0), QString("y…"));
+        for (const char *one : {"yy  copy this name", "yp  copy the password", "yu  copy the username",
+                                "yt  copy the code", "yn  copy the notes"})
+            QVERIFY2(all.filter(one).size() == 1, qPrintable(all.join('|')));
+        QVERIFY(all.size() < 6); // side by side, as ls does
+        QCOMPARE(text("barPending"), QString("y…"));
+        QTest::qWait(4 * moment);
+        QCOMPARE(lines(), all); // once is enough
+        type("y"); // and it still waits for the rest
+        QVERIFY(says("copied the name of ALPHA"));
+
+        all = offers("g");
+        for (const char *one : {"gg", "g/", "gr", "gh", "gx", "gX", "gs", "g,"})
+            QVERIFY2(all.filter(one + QString("  ")).size() == 1, one);
+        press(Qt::Key_Escape);
+        QCOMPARE(offers("5d").value(0), QString("5d…"));
+        QVERIFY(says("dd  move to the trash"));
+        press(Qt::Key_Escape);
+
+        // Each pane has its own.
+        browser()->goTo(Details);
+        offers("y");
+        QVERIFY(says("yy  copy this field"));
+        press(Qt::Key_Escape);
+        browser()->goTo(Folders);
+        offers("g");
+        QVERIFY(says("gh  back to the items"));
+        QVERIFY(!says("gx"));
+        press(Qt::Key_Escape);
+        offers("c");
+        QVERIFY(says("cw  rename the folder"));
+        press(Qt::Key_Escape);
+        offers("d");
+        QVERIFY(says("dd  delete the folder"));
+        press(Qt::Key_Escape);
+    }
+
+    void offersNothingWithoutNeed() {
+        openVault();
+        browser()->setHintWait(4 * moment);
+        log()->clear();
+        const auto quiet = [&](const char *why) {
+            QTest::qWait(8 * moment);
+            QVERIFY2(!says("…") && !says("copy the"), qPrintable(why + lines().join('|')));
+        };
+        type("yy");
+        quiet("finished");
+        type("5"); // anything may follow a count
+        quiet("count");
+        press(Qt::Key_Escape);
+        type("y");
+        press(Qt::Key_Escape);
+        quiet("given up");
+        type("y");
+        browser()->clicked();
+        browser()->interrupt();
+        quiet("interrupted");
+        type("y");
+        QTest::keyClick(m_window, Qt::Key_L, Qt::ControlModifier);
+        QTest::qWait(8 * moment);
+        QCOMPARE(log()->rowCount(), 0);
+    }
+
+    // All of them are in sight, in every window with a terminal. Without one
+    // the bottom bar has them.
+    void offersFitTheWindow() {
+        openVault();
+        browser()->setHintWait(moment);
+        for (const int width : {1420, 980, 700, 580, 460, 360}) {
+            m_window->resize(width, 700);
+            settle();
+            log()->clear();
+            type("g");
+            QTest::qWait(4 * moment);
+            settle();
+            const QString where = QString::number(width) + ": " + lines().join('|');
+            checkInside(where);
+            const bool strip = width >= 580;
+            QCOMPARE(shown("terminal"), strip);
+            QString seen = strip ? QString() : text("barPending").replace(QChar(QChar::Nbsp), u' ');
+            auto *list = item("terminalLines");
+            for (auto *line : list->property("contentItem").value<QQuickItem *>()->childItems()) {
+                if (!strip || !line->inherits("QQuickText"))
+                    continue;
+                const qreal top = line->mapToItem(list, {0, 0}).y();
+                if (top >= 0 && top + line->height() <= list->height())
+                    seen += line->property("text").toString() + '\n';
+                QVERIFY2(!line->property("truncated").toBool(), qPrintable(where));
+            }
+            for (const char *one : {"gg  to the top", "g/  search all", "gr  show or hide", "gh  to the folders",
+                                    "gx  open website", "gX  site + password", "gs  sync", "g,  settings"})
+                QVERIFY2(seen.contains(one), qPrintable(where + " lacks " + one + " in " + seen));
+            if (!strip)
+                QVERIFY(!item("barPending")->property("truncated").toBool());
+            press(Qt::Key_Escape);
+        }
+    }
+
     // Holding j passes many items; only where it ends is worth a line.
     void tellsOnlyWhereTheCursorStays() {
         openVault();

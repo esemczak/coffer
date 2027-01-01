@@ -65,11 +65,15 @@ constexpr Command commands[] = {
     {u"?", ListKeys::Help},
 };
 
+bool worksHere(const Command &command, ListKeys::Pane pane, bool inTrash) {
+    const int here = pane == ListKeys::Sidebar ? InSidebar : pane == ListKeys::Items ? InItems : InDetails;
+    return (command.where & here) && (inTrash || !command.trashOnly);
+}
+
 // The action of these keys, Pending if they only start a command, or None.
 ListKeys::Action find(ListKeys::Pane pane, bool inTrash, QStringView keys) {
-    const int here = pane == ListKeys::Sidebar ? InSidebar : pane == ListKeys::Items ? InItems : InDetails;
     for (const Command &command : commands) {
-        if ((command.where & here) && (inTrash || !command.trashOnly) && command.keys.startsWith(keys))
+        if (worksHere(command, pane, inTrash) && command.keys.startsWith(keys))
             return command.keys.size() == keys.size() ? command.action : ListKeys::Pending;
     }
     return ListKeys::None;
@@ -152,6 +156,15 @@ ListKeys::Result ListKeys::press(Pane pane, bool inTrash, int key, Qt::KeyboardM
     const int count = std::exchange(m_count, 0);
     reset();
     return {action, action == None || (count == 0 && action != Bottom) ? 1 : count};
+}
+
+QList<ListKeys::Option> ListKeys::options(Pane pane, bool inTrash) const {
+    QList<Option> all;
+    for (const Command &command : commands) {
+        if (!m_keys.isEmpty() && worksHere(command, pane, inTrash) && command.keys.startsWith(m_keys))
+            all << Option{command.keys.toString(), command.action};
+    }
+    return all;
 }
 
 void ListKeys::reset() {

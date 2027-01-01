@@ -124,6 +124,7 @@ public:
     QString mode() const { return m_commands.mode() == VimText::Command ? "command" : "normal"; }
     QString message() const { return m_commands.commandLine(); }
     QString pending() const { return m_pending; }
+    QList<ListKeys::Option> options() const { return m_keys.options(ListKeys::Details, false); } // for its next key
     QString hint() const;
 
 signals:

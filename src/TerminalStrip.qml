@@ -89,6 +89,21 @@ Rectangle {
         onCountChanged: Qt.callLater(positionViewAtEnd)
         onHeightChanged: positionViewAtEnd()
 
+        FontMetrics {
+            id: letters
+            font { family: "monospace"; pixelSize: 12 }
+        }
+        Binding {
+            target: strip.browser.terminal
+            property: "columns"
+            value: Math.floor(list.width / letters.advanceWidth("0")) - 2 // the prompt
+        }
+        Binding {
+            target: strip.browser.terminal
+            property: "rows"
+            value: list.height / list.lineHeight
+        }
+
         delegate: Decrypt {
             required property string line
             required property int kind
@@ -97,12 +112,12 @@ Rectangle {
 
             width: ListView.view.width
             height: list.lineHeight
-            value: "> " + line
+            value: (kind === 3 ? "  " : "> ") + line
             effects: strip.effects && fresh
             duration: 320
             maximumLineCount: 1
             horizontalAlignment: Text.AlignLeft
-            color: kind === 1 ? theme.ink : kind === 2 ? theme.alarm : theme.dim
+            color: kind === 1 ? theme.ink : kind === 2 ? theme.alarm : kind === 3 ? theme.foreground : theme.dim
             font.pixelSize: 12
             Accessible.ignored: true
             // Not when the list makes it anew, or late.

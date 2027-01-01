@@ -176,6 +176,7 @@ The owner chose this from an animated mockup: a terminal look with a movie-hacke
 - **Unlocking:** full screen. Text pours down, 16 cells lock one by one, "ACCESS GRANTED" slams in, and the vault assembles row by row. It covers the real unlock and finishes only when the vault is open. A wrong password gives a red "ACCESS DENIED" with a shake, and the plain message.
 - **Locking:** names turn to noise and the picture collapses to a line, like an old television.
 - **Terminal strip** along the bottom, 580 wide and 420 high and up: a log that reacts to real events, a wireframe globe that spins after an event and comes to rest, the clipboard countdown, and a pizza eaten slice by slice during a sync. In a smaller window only the countdown stays, in the bottom bar.
+- **Half-typed commands** (owner's request): when the next key of a command such as `g` or `y` has not come for a second, the strip lists the keys that can follow here and what they do, in columns as `ls` prints them. It lists them once, and the command still waits. A count alone lists nothing. Where there is no strip, the bottom bar lists them. Inside a text there is no list.
 - Revealed secrets settle character by character; titles do so briefly when the selection moves.
 
 Rules:

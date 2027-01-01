@@ -3,6 +3,7 @@
 #include <QAbstractListModel>
 #include <QTimer>
 #include <optional>
+#include <utility>
 
 #include "vault.h"
 
@@ -14,9 +15,13 @@
 // finds nothing, and is not repeated. Custom fields it doesn't name.
 class TerminalLog : public QAbstractListModel {
     Q_OBJECT
+    // How many characters a line has room for, and how many lines are in sight.
+    // Set by QML.
+    Q_PROPERTY(int columns MEMBER m_columns)
+    Q_PROPERTY(int rows MEMBER m_rows)
 
 public:
-    enum Kind { Plain, Bright, Bad };
+    enum Kind { Plain, Bright, Bad, Output }; // Output: of a command, without a prompt
     static constexpr int most = 200; // lines
 
     // `vault` must outlive this.
@@ -52,6 +57,10 @@ public:
     void folderMade(const QString &folderId);
     void folderRenamed(const QString &folderId);
 
+    // What the keys typed so far can become: keys and what they do, in columns
+    // as ls prints them. Only for texts of the app's own.
+    void offered(const QString &typed, const QList<std::pair<QString, QString>> &options);
+
     // For locking and quitting.
     void clear();
 
@@ -81,6 +90,7 @@ private:
     const Vault *const m_vault;
     QList<Line> m_lines;
     int m_number = 0;
+    int m_columns = 80, m_rows = 5;
     QTimer m_reaching;
     QString m_reached; // the last item told of, or about to be
     bool m_due = false;

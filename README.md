@@ -6,6 +6,8 @@ Coffer leaves the encryption of your vault, and all contact with Bitwarden, to B
 
 It works with bitwarden.com, bitwarden.eu and servers of your own.
 
+Coffer is an unofficial client. It is not made, endorsed or supported by Bitwarden, and "Bitwarden" is a trademark of Bitwarden Inc. It is young, and nobody has audited it independently, so keep an export of your vault before you turn editing on.
+
 ## Install
 
 Coffer needs these Arch packages:
@@ -55,7 +57,7 @@ To try it with an invented vault and without `bw`, run `coffer --demo`. Any pass
 
 ## Keys
 
-`?` shows them in the app. A number before a key repeats it, as in `5j`. The mouse works everywhere too.
+`?` shows them in the app. If you stop in the middle of a command, such as after `g` or `y`, the terminal strip lists the keys that can follow after a second; where there is no strip, the bottom bar does. A number before a key repeats it, as in `5j`. The mouse works everywhere too.
 
 | Moving | |
 |---|---|
@@ -155,4 +157,4 @@ They need `vaultwarden` (`sudo pacman -S vaultwarden`), `openssl` and `ss` (from
 
 ## Licence
 
-See [LICENSE](LICENSE).
+Coffer is free software under the [MIT licence](LICENSE).

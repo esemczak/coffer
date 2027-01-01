@@ -191,6 +191,38 @@ void TerminalLog::folderRenamed(const QString &folderId) {
     tellOf(tr("sector now goes by: %1"), tidy(m_vault->folderName(folderId)));
 }
 
+void TerminalLog::offered(const QString &typed, const QList<std::pair<QString, QString>> &options) {
+    if (options.isEmpty())
+        return;
+    tellReached();
+    constexpr int gap = 3;
+    QStringList cells;
+    qsizetype longest = 0;
+    for (const auto &[keys, what] : options) {
+        cells << keys + "  " + what;
+        longest = qMax(longest, cells.last().size());
+    }
+    // As many side by side as fit, and more if they would not all be in sight.
+    const int count = int(cells.size());
+    const int room = qMax(1, m_columns) + gap;
+    const int lines = qMax(1, m_rows);
+    const int across = qBound(1, qMax(room / int(longest + gap), (count + lines - 1) / lines), count);
+    const int down = (count + across - 1) / across;
+    const qsizetype width = qMin(longest, qsizetype(qMax(6, room / across - gap)));
+    if (down < lines) // otherwise the bottom bar says it
+        say(typed + u'…');
+    for (int row = 0; row < down; ++row) {
+        QString line;
+        for (int at = row; at < count; at += down) {
+            QString cell = cells[at];
+            if (cell.size() > width)
+                cell = cell.left(width - 1) + u'…';
+            line += cell.leftJustified(width + gap);
+        }
+        say(line.trimmed(), Output);
+    }
+}
+
 void TerminalLog::joke() {
     const QStringList jokes{
         tr("warming up the tubes ........... OK"),

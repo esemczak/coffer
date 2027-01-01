@@ -62,7 +62,8 @@ Rectangle {
         Line {
             objectName: "barPending"
             visible: bar.browser.pending !== ""
-            text: bar.browser.pending + "…"
+            maximumLineCount: 6
+            text: bar.browser.pending + "…" + (bar.countsElsewhere || bar.browser.pendingHelp === "" ? "" : "    " + bar.browser.pendingHelp)
             color: theme.ink
         }
         Line {
