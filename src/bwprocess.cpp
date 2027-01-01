@@ -289,7 +289,10 @@ QProcess *BwProcess::newProcess(const QStringList &arguments, int inheritedFd) {
         // Nothing else of ours is for it. Marked, not closed: QProcess still
         // needs its own pipe up to the exec.
         close_range(3, ~0U, CLOSE_RANGE_CLOEXEC);
-        const rlimit noCore{0, 0};
+        // Not 0: where dumps are piped to a program, as to systemd-coredump, the
+        // kernel minds only 1, and that program logs the environment, which has
+        // the API key at a login.
+        const rlimit noCore{1, 1};
         setrlimit(RLIMIT_CORE, &noCore);
         if (inheritedFd >= 0)
             fcntl(inheritedFd, F_SETFD, 0);

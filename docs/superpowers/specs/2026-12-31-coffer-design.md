@@ -236,7 +236,7 @@ It is ready for daily use only after all five.
 
 ## Release (builder's call)
 
-This is a personal app at first: installed for this user only, no package and no public repository. It follows the scaffold, including its translation files, but ships in English. The name must be final before scaffolding.
+Installed for one user, with no package. The source is public under the MIT licence. It follows the scaffold, including its translation files, but ships in English. The name must be final before scaffolding.
 
 ## Decided by the owner
 

@@ -22,7 +22,7 @@ And the official `bw`:
 bin/get-bw
 ```
 
-This puts Bitwarden's open-source build from their release page into `~/.local/bin`, after checking its checksum. It takes the newest release that is at least a week old. Run it again to update. `~/.local/bin` must be in the `PATH` of your desktop session. Arch's `bitwarden-cli` package should do as well, but it needs one certain Node package, which may conflict with the Node you have.
+This puts Bitwarden's open-source build from their release page into `~/.local/bin`, after checking its checksum. It takes the newest release that is at least a week old. Run it again to update. `~/.local/bin` must be in the `PATH` of your desktop session. Arch's `bitwarden-cli` package should do as well, but it needs one certain Node package, which may conflict with the Node you have. It is also a little less private: other programs you run may be able to open a debugger in a `bw` that runs on the system's Node. The one from `bin/get-bw` just ends when they try.
 
 Then build and install Coffer for your user:
 

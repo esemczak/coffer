@@ -139,7 +139,7 @@ private slots:
         QCOMPARE(arguments.size(), 3);
         QCOMPARE(arguments.mid(0, 2), (QStringList{"serve", "--hostname"}));
         QVERIFY(QRegularExpression("^fd\\+connected://[0-9]+$").match(arguments[2]).hasMatch());
-        QCOMPARE(made[0]["core"].toInt(-1), 0);
+        QCOMPARE(made[0]["core"].toInt(-1), 1); // 0 would still reach systemd-coredump, which logs the environment
         QCOMPARE(made[0]["folder"].toString(), m_data);
         QCOMPARE(made[0]["mode"].toInt(), 0700);
 
